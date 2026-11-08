@@ -974,6 +974,7 @@ void TSheet::prepare_recording()
     }
 
     m_sessionBounce = m_bounceTrack->armed();
+    m_sessionSettings = read_recording_settings();
     start_takes();
 
     if (m_recordingClips.size() == 0) {
@@ -1002,9 +1003,18 @@ void TSheet::start_takes()
         armedTracks = get_armed_tracks();
     }
 
+    // The device's now: after a rate change the takes start at the new rate
+    TAudioDevice& device = audio_device();
+    const TRecordingDevice recordingDevice{
+        .rate = device.get_sample_rate(),
+        .bufferSize = device.get_buffer_size(),
+        .captureLatencyFrames = device.get_capture_latency_frames(),
+        .playbackLatencyFrames = device.get_playback_latency_frames(),
+    };
+
     QList<TAudioClip*> newClips;
     for (TAudioTrack* track : std::as_const(armedTracks)) {
-        TAudioClip* clip = track->init_recording();
+        TAudioClip* clip = track->init_recording(m_sessionSettings, recordingDevice);
         if (!clip) {
             continue;
         }
@@ -1023,6 +1033,24 @@ void TSheet::start_takes()
     step->redo();
     m_sessionSteps.push_back(std::move(step));
     m_sessionTakes.append(newClips);
+}
+
+TRecordingSettings TSheet::read_recording_settings()
+{
+    TRecordingSettings settings;
+    const QString fileFormat = config().get_property("Recording", "FileFormat", "wav").toString();
+    if (fileFormat == "wavpack") {
+        settings.fileFormat = TraversoDAW::FileFormat::WAVPACK;
+        settings.wavpackCompression = config().get_property("Recording", "WavpackCompressionType", "fast").toString();
+        settings.wavpackSkipWvx = config().get_property("Recording", "WavpackSkipWVX", "false").toString();
+    } else if (fileFormat == "w64") {
+        settings.fileFormat = TraversoDAW::FileFormat::W64;
+    } else {
+        settings.fileFormat = TraversoDAW::FileFormat::WAV;
+    }
+    settings.latencyCompensation = config().get_property("Recording", "LatencyCompensation", true).toBool();
+    settings.extraLatencyMilliseconds = config().get_property("Recording", "ExtraLatency", 0.0).toDouble();
+    return settings;
 }
 
 void TSheet::split_takes()

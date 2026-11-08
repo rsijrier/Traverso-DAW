@@ -188,7 +188,7 @@ bool TAudioTrack::armed() T_REALTIME_SAFE
     return m_isArmed;
 }
 
-TAudioClip* TAudioTrack::init_recording()
+TAudioClip* TAudioTrack::init_recording(const TRecordingSettings& settings, const TRecordingDevice& device)
 {
     PENTER2;
 
@@ -221,7 +221,7 @@ TAudioClip* TAudioTrack::init_recording()
     clip->attach_to_sheet();
     clip->move_to_location(m_sheet->get_transport_location());
 
-    if (clip->init_recording(fileName) < 0) {
+    if (clip->init_recording(fileName, settings, device) < 0) {
         PERROR("Could not create AudioClip to record to!");
         resources_manager()->destroy_clip(clip);
         return nullptr;

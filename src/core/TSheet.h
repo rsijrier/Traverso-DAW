@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TIOGroup.h"
 #include "TObjectIdTags.h"
 #include "TSession.h"
+#include "TRecordingSettings.h"
 #include <QDomNode>
 #include "TTypes.h"
 #include "TRealTime.h"
@@ -165,7 +166,10 @@ private:
     QList<TAudioClip*> m_sessionTakes;
     std::vector<std::unique_ptr<QUndoCommand>> m_sessionSteps;
     bool m_sessionBounce{false};
+    // The user's settings, read once when the recording starts
+    TRecordingSettings m_sessionSettings;
     void start_takes();
+    static TRecordingSettings read_recording_settings();
     void split_takes();
     void push_recording_session();
     void drop_empty_take(TAudioClip* clip);

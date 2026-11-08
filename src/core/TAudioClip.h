@@ -42,6 +42,8 @@ class AudioBus;
 class TAudioPluginChain;
 class TFadeCurve;
 class TRtTransaction;
+struct TRecordingSettings;
+struct TRecordingDevice;
 
 class TAudioClip : public TClip
 {
@@ -74,7 +76,7 @@ public:
 
     void set_audio_source(TBufferedAudioStreamReader* source);
     // fileName: the take's file, without its extension (TAudioTrack::init_recording())
-    int init_recording(const QString& fileName);
+    int init_recording(const QString& fileName, const TRecordingSettings& settings, const TRecordingDevice& device);
     int process(TProcessContext &context) T_REALTIME_SAFE;
 
     void move_to_location(const TTimeRef& location) final;

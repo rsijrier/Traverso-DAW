@@ -34,6 +34,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 
 class TSheet;
+struct TRecordingSettings;
+struct TRecordingDevice;
 
 
 
@@ -48,7 +50,7 @@ public :
     TAudioTrack(TrackId id, TSheet* sheet, const QDomNode node);
     ~TAudioTrack();
 
-    TAudioClip* init_recording();
+    TAudioClip* init_recording(const TRecordingSettings& settings, const TRecordingDevice& device);
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
 

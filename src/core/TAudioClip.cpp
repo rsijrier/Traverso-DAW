@@ -47,6 +47,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TProject.h"
 #include "TConfig.h"
 #include "TRecordingLatency.h"
+#include "TRecordingSettings.h"
 #include "TAudioPluginChain.h"
 #include "GainEnvelope.h"
 #include "TInputEventDispatcher.h"
@@ -615,7 +616,7 @@ void TAudioClip::process_capture(TProcessContext &context) T_REALTIME_SAFE
     }
 }
 
-int TAudioClip::init_recording(const QString& fileName)
+int TAudioClip::init_recording(const QString& fileName, const TRecordingSettings& settings, const TRecordingDevice& device)
 {
     Q_ASSERT(m_track);
 
@@ -631,12 +632,10 @@ int TAudioClip::init_recording(const QString& fileName)
     // What is played comes in the capture plus the playback latency after
     // the moment it belongs to: the writer drops that many frames first, so
     // the take lines up with what was heard (doc/design/recording-latency.md)
-    TAudioDevice& device = get_sheet()->audio_device();
-    const uint rate = device.get_sample_rate();
+    const uint rate = device.rate;
     m_captureCompensation = TRecordingLatency::compensation_frames(
-        device.get_capture_latency_frames(), device.get_playback_latency_frames(),
-        config().get_property("Recording", "ExtraLatency", 0.0).toDouble(), rate,
-        bus->get_bus_type() == AudioBus::BusIsHardware, config().get_property("Recording", "LatencyCompensation", true).toBool());
+        device.captureLatencyFrames, device.playbackLatencyFrames, settings.extraLatencyMilliseconds, rate,
+        bus->get_bus_type() == AudioBus::BusIsHardware, settings.latencyCompensation);
     m_capturedFrames.store(0, std::memory_order_relaxed);
     m_captureRate = rate;
     m_sourceStartLocation = TTimeRef();
@@ -654,22 +653,14 @@ int TAudioClip::init_recording(const QString& fileName)
 
     spec->set_export_dir(get_sheet()->get_audio_sources_dir());
 
-    QString fileFormat = config().get_property("Recording", "FileFormat", "wav").toString();
-    if (fileFormat == "wavpack") {
-        spec->set_file_format(TraversoDAW::FileFormat::WAVPACK);
-        QString compression = config().get_property("Recording", "WavpackCompressionType", "fast").toString();
-        QString skipwvx = config().get_property("Recording", "WavpackSkipWVX", "false").toString();
-        spec->add_extra_format("quality", compression);
-        spec->add_extra_format("skip_wvx", skipwvx);
-    }
-    else if (fileFormat == "w64") {
-        spec->set_file_format(TraversoDAW::FileFormat::W64);
-    } else {
-        spec->set_file_format(TraversoDAW::FileFormat::WAV);
+    spec->set_file_format(settings.fileFormat);
+    if (settings.fileFormat == TraversoDAW::FileFormat::WAVPACK) {
+        spec->add_extra_format("quality", settings.wavpackCompression);
+        spec->add_extra_format("skip_wvx", settings.wavpackSkipWvx);
     }
 
     spec->set_recording_state(TExportSpecification::RecordingState::RECORDING);
-    spec->set_block_size(device.get_buffer_size());
+    spec->set_block_size(device.bufferSize);
     spec->set_channel_count(channelcount);
     spec->set_sample_rate(get_sheet()->get_project()->project_rate());
     spec->set_export_start_location(TTimeRef());
@@ -677,7 +668,7 @@ int TAudioClip::init_recording(const QString& fileName)
     spec->set_export_file_name(fileName);
 
     m_writer = new TBufferedAudioStreamWriter(spec->get_export_dir(), spec->get_export_file_name());
-    if (m_writer->prepare_file(spec, device.get_sample_rate()) == -1) {
+    if (m_writer->prepare_file(spec, rate) == -1) {
         TLOG_E("clip", "preparing the write source for recording failed");
         delete m_writer;
         m_writer = nullptr;
