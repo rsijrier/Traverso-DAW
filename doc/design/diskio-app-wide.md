@@ -134,7 +134,7 @@ project drives that song's transport from there.
 Later, for playback only: a loop range, or jumps from one region to the next
 (a composer compares bars 3–5 and 9–12). A play list is an ordered list of
 time ranges, with a loop over the list or not. It belongs to the group,
-published as an immutable snapshot like a curve (`TRtValue`). All clips
+published as an immutable snapshot like a curve (`TRtSnapshot`). All clips
 inside the ranges play. A loop range is a play list of one range.
 
 The reader changes in two places only, and DiskIO not at all:

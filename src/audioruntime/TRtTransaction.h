@@ -32,7 +32,7 @@ public:
 
 /**
  * @brief Base class for state that a TRtTransaction publishes to the audio
- *        thread, see TRtList and TRtValue.
+ *        thread, see TRtList and TRtSnapshot.
  */
 class TRtPublishable
 {

@@ -27,7 +27,7 @@ $Id: FadeCurve.h,v 1.19 2008/01/21 16:22:14 r_sijrier Exp $
 #include "TCurveSnapshot.h"
 #include "TFadeShape.h"
 #include "TObjectIdTags.h"
-#include "TRtValue.h"
+#include "TRtSnapshot.h"
 #include "TChannelBuffer.h"
 #include "TTimeRef.h"
 
@@ -139,7 +139,7 @@ private:
     FadeType	                          m_type;
     std::array<QPointF, 4>                m_controlPoints;
     std::shared_ptr<const TCurveSnapshot> m_shape;
-    TRtValue<TFadeState>                  m_state;
+    TRtSnapshot<TFadeState>               m_state;
     TCurveLookupCache                     m_guiLookupCache;
     TCurveLookupCache                     m_rtLookupCache;
 

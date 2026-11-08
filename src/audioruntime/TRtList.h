@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "TRtValue.h"
+#include "TRtSnapshot.h"
 
 #include <QList>
 #include <algorithm>
@@ -18,14 +18,14 @@
  *
  * The GUI thread owns the list: it is the single source of truth and only the
  * GUI thread changes it. The audio thread reads an immutable snapshot of it, a
- * TRtValue holding a vector of the item pointers. Every change publishes the
+ * TRtSnapshot holding a vector of the item pointers. Every change publishes the
  * list in the TRtTransaction it is given, which builds a new snapshot in the
  * GUI thread and lets the audio thread swap it in.
  *
  * Replaced TRealTimeLinkedList: the audio thread only swaps a pointer, so the
  * cost in the audio thread does not depend on the size of the list.
  *
- * Like TRtValue, the list may be destroyed while a step is pending, but not
+ * Like TRtSnapshot, the list may be destroyed while a step is pending, but not
  * while the audio thread still iterates it.
  */
 template <class T>
@@ -96,5 +96,5 @@ private:
 
     QList<T*>                         m_guiItems;
     LessThan                          m_lessThan;
-    TRtValue<std::vector<T*>>         m_snapshot;
+    TRtSnapshot<std::vector<T*>>      m_snapshot;
 };

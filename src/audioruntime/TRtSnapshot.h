@@ -9,15 +9,18 @@
 #include <memory>
 
 /**
- * @brief A value that the GUI thread and the audio thread both read, but only
- *        the GUI thread changes.
+ * @brief Snapshots of an owner's state that the GUI thread and the audio
+ *        thread both read, but only the GUI thread changes.
  *
- * The value is kept as snapshots: a published snapshot is never changed. A
- * change marks the value changed in a TRtTransaction; the GUI thread builds the
- * new snapshot once, when it needs it or when the transaction publishes it, and
- * the audio thread swaps it in at the start of a process cycle. Both threads may
- * read the same snapshot: the GUI side keeps its newest snapshot, the RT side
- * the one the audio thread uses.
+ * It holds no value of its own: it builds a snapshot from the owner's state
+ * (buildSnapshot), e.g. a curve's nodes.
+ *
+ * The state is kept as snapshots: a published snapshot is never changed. A
+ * change marks the snapshot outdated in a TRtTransaction; the GUI thread builds
+ * the new snapshot once, when it needs it or when the transaction publishes it,
+ * and the audio thread swaps it in at the start of a process cycle. Both
+ * threads may read the same snapshot: the GUI side keeps its newest snapshot,
+ * the RT side the one the audio thread uses.
  *
  * The audio thread never releases a snapshot: the one it swaps out is released
  * by the message queue worker thread, together with the step that carried the
@@ -29,14 +32,14 @@
  * the audio thread still evaluates it.
  */
 template <class T>
-class TRtValue final : public TRtPublishable
+class TRtSnapshot final : public TRtPublishable
 {
 public:
     using BuildSnapshot = std::function<std::shared_ptr<const T>()>;
 
     // buildSnapshot creates a snapshot from the owner's state, in the GUI
     // thread. There is no snapshot until the first change is published.
-    explicit TRtValue(BuildSnapshot buildSnapshot)
+    explicit TRtSnapshot(BuildSnapshot buildSnapshot)
         : m_buildSnapshot(std::move(buildSnapshot))
         , m_rtSide(std::make_shared<RtSide>())
     {
@@ -45,7 +48,7 @@ public:
 
     // Starts with initialSnapshot on both sides, e.g. an empty list, so the
     // audio thread never gets nullptr
-    TRtValue(BuildSnapshot buildSnapshot, std::shared_ptr<const T> initialSnapshot)
+    TRtSnapshot(BuildSnapshot buildSnapshot, std::shared_ptr<const T> initialSnapshot)
         : m_buildSnapshot(std::move(buildSnapshot))
         , m_guiSnapshot(initialSnapshot)
         , m_guiSnapshotOutdated(false)
@@ -54,17 +57,17 @@ public:
         Q_ASSERT(m_buildSnapshot);
     }
 
-    ~TRtValue() override = default;
+    ~TRtSnapshot() override = default;
 
-    TRtValue(const TRtValue&) = delete;
-    TRtValue& operator=(const TRtValue&) = delete;
+    TRtSnapshot(const TRtSnapshot&) = delete;
+    TRtSnapshot& operator=(const TRtSnapshot&) = delete;
 
     // GUI thread
 
     // The owner's state changed, the new snapshot is built when it is needed
     void mark_changed(TRtTransaction& transaction)
     {
-        Q_ASSERT_X(is_gui_thread(), "TRtValue::mark_changed", "GUI side used outside the GUI thread");
+        Q_ASSERT_X(is_gui_thread(), "TRtSnapshot::mark_changed", "GUI side used outside the GUI thread");
         m_guiSnapshotOutdated = true;
         publish_in(transaction);
     }
@@ -72,7 +75,7 @@ public:
     // The newest snapshot, built if the owner changed since the last one
     const std::shared_ptr<const T>& gui_snapshot() const
     {
-        Q_ASSERT_X(is_gui_thread(), "TRtValue::gui_snapshot", "GUI side used outside the GUI thread");
+        Q_ASSERT_X(is_gui_thread(), "TRtSnapshot::gui_snapshot", "GUI side used outside the GUI thread");
         if (m_guiSnapshotOutdated) {
             m_guiSnapshot = m_buildSnapshot();
             m_guiSnapshotOutdated = false;
@@ -85,7 +88,7 @@ public:
     // The snapshot the audio thread uses, nullptr until the first one is published
     const T* rt_snapshot() const T_REALTIME_SAFE
     {
-        Q_ASSERT_X(!is_gui_thread(), "TRtValue::rt_snapshot", "RT side used in the GUI thread");
+        Q_ASSERT_X(!is_gui_thread(), "TRtSnapshot::rt_snapshot", "RT side used in the GUI thread");
         return m_rtSide->snapshot.get();
     }
 
@@ -103,7 +106,7 @@ private:
             : m_rtSide(std::move(rtSide)), m_snapshot(std::move(snapshot)) {}
 
         // Releases the snapshot the audio thread swapped out, in the worker
-        // thread, and the RT side if its TRtValue is gone
+        // thread, and the RT side if its TRtSnapshot is gone
         ~SwapStep() override = default;
 
         // Swapping two shared pointers only exchanges pointers, it does not

@@ -14,7 +14,7 @@
 
 #include "TChannelBuffer.h"
 #include "TCurveSnapshot.h"
-#include "TRtValue.h"
+#include "TRtSnapshot.h"
 #include "TTimeRef.h"
 
 class TSession;
@@ -80,7 +80,7 @@ public:
 private :
     TSession* m_session{};
     QList<TCurveNode*>          m_nodes;
-    TRtValue<TCurveSnapshot>    m_snapshot;
+    TRtSnapshot<TCurveSnapshot> m_snapshot;
     TCurveLookupCache           m_guiLookupCache;
     TCurveLookupCache           m_rtLookupCache;
     double          m_defaultValue{};

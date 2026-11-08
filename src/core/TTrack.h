@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TContextItem.h"
 #include "TObjectIdTags.h"
 #include "TRtList.h"
-#include "TRtValue.h"
+#include "TRtSnapshot.h"
 #include "TTypes.h"
 
 #include <QDomDocument>
@@ -150,9 +150,9 @@ protected:
 
     // The GUI thread's value and the audio thread's view of it, changed
     // together in set_input_bus()
-    AudioBus*            m_inputBus{nullptr};
-    TRtValue<AudioBus*>  m_rtInputBus;
-    QString              m_busInName;
+    AudioBus*              m_inputBus{nullptr};
+    TRtSnapshot<AudioBus*> m_rtInputBus;
+    QString                m_busInName;
 
     void process_post_sends(nframes_t nframes) T_REALTIME_SAFE;
     void process_pre_sends(nframes_t nframes) T_REALTIME_SAFE;

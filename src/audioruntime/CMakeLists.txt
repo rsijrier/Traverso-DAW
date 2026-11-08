@@ -23,7 +23,7 @@ set(TRAVERSO_AUDIORUNTIME_SOURCES
     TTransportControl.h TTransportControl.cpp
     TProcessContext.h
     TRtTransaction.h TRtTransaction.cpp
-    TRtValue.h
+    TRtSnapshot.h
     TRtList.h
     TRtTransportPosition.h
     TTransportPositionEstimator.h
