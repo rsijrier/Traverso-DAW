@@ -196,7 +196,7 @@ TAudioClip* TAudioTrack::init_recording(const TRecordingSettings& settings, cons
         return nullptr;
     }
 
-    if (!m_inputBus) {
+    if (!get_input_bus()) {
         tInformUser().critical(tr("Unable to Record to AudioTrack"));
         tInformUser().warning(tr("AudioDevice doesn't have this Capture Bus: %1 (Track %2)").
                        arg(m_busInName, QString::fromStdString(object_id().to_string())) );
@@ -233,14 +233,14 @@ TAudioClip* TAudioTrack::init_recording(const TRecordingSettings& settings, cons
 void TAudioTrack::set_armed( bool armed )
 {
     m_isArmed = armed;
-    if (m_inputBus) {
+    if (AudioBus* inputBus = get_input_bus()) {
         if (m_isArmed) {
-            for (uint i=0; i<m_inputBus->get_channel_count(); i++) {
-                m_inputBus->get_channel(i)->add_monitor(m_vumonitors.at(int(i)));
+            for (uint i=0; i<inputBus->get_channel_count(); i++) {
+                inputBus->get_channel(i)->add_monitor(m_vumonitors.at(int(i)));
             }
         } else {
-            for (uint i=0; i<m_inputBus->get_channel_count(); i++) {
-                m_inputBus->get_channel(i)->remove_monitor(m_vumonitors.at(int(i)));
+            for (uint i=0; i<inputBus->get_channel_count(); i++) {
+                inputBus->get_channel(i)->remove_monitor(m_vumonitors.at(int(i)));
             }
         }
     }

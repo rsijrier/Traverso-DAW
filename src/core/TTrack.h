@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TContextItem.h"
 #include "TObjectIdTags.h"
 #include "TRtList.h"
-#include "TRtSnapshot.h"
+#include "TRtValue.h"
 #include "TTypes.h"
 
 #include <QDomDocument>
@@ -114,9 +114,9 @@ public:
 
     AudioBus* get_process_bus() const {return m_processBus;}
     // GUI thread
-    AudioBus* get_input_bus() const {return m_inputBus;}
+    AudioBus* get_input_bus() const {return m_inputBus.gui_value();}
     // Audio thread: the input bus the last applied transaction set, may be nullptr
-    AudioBus* rt_input_bus() const {return *m_rtInputBus.rt_snapshot();}
+    AudioBus* rt_input_bus() const T_REALTIME_SAFE {return m_inputBus.rt_value();}
 
     QString get_bus_in_name() const {return m_busInName;}
 
@@ -148,11 +148,9 @@ protected:
     TRtList<TSend>   m_postSends;
     TRtList<TSend>   m_preSends;
 
-    // The GUI thread's value and the audio thread's view of it, changed
-    // together in set_input_bus()
-    AudioBus*              m_inputBus{nullptr};
-    TRtSnapshot<AudioBus*> m_rtInputBus;
-    QString                m_busInName;
+    // Changed in set_input_bus()
+    TRtValue<AudioBus*>  m_inputBus;
+    QString              m_busInName;
 
     void process_post_sends(nframes_t nframes) T_REALTIME_SAFE;
     void process_pre_sends(nframes_t nframes) T_REALTIME_SAFE;

@@ -44,7 +44,6 @@ TTrack::TTrack(TrackId id, TSession* session)
     : TContextItem(session)
     , m_session(session)
     , m_audio(session, this)
-    , m_rtInputBus([this]() { return std::make_shared<AudioBus*>(m_inputBus); }, std::make_shared<AudioBus*>(nullptr))
     , m_objectId(id)
 {
     if (m_session) {
@@ -271,8 +270,7 @@ void TTrack::add_input_bus(AudioBus *bus)
 // start of a process cycle; the GUI sees it at once
 void TTrack::set_input_bus(AudioBus* bus, TRtTransaction& transaction)
 {
-    m_inputBus = bus;
-    m_rtInputBus.mark_changed(transaction);
+    m_inputBus.set(bus, transaction);
     emit routingConfigurationChanged();
 }
 
@@ -681,8 +679,8 @@ bool TTrack::disconnect_from_jack(bool inports, bool outports)
 {
     TProject* project = pm().get_project();
 
-    if (inports && m_inputBus) {
-        project->remove_software_audio_bus(m_inputBus);
+    if (inports && get_input_bus()) {
+        project->remove_software_audio_bus(get_input_bus());
     }
 
     if (outports) {

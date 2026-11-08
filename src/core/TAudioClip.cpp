@@ -598,7 +598,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
 //
 void TAudioClip::process_capture(TProcessContext &context) T_REALTIME_SAFE
 {
-    AudioBus* bus = m_track->get_input_bus();
+    AudioBus* bus = m_track->rt_input_bus();
 
     if (!bus) {
         return;

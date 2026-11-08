@@ -13,7 +13,8 @@
  *        thread both read, but only the GUI thread changes.
  *
  * It holds no value of its own: it builds a snapshot from the owner's state
- * (buildSnapshot), e.g. a curve's nodes.
+ * (buildSnapshot), e.g. a curve's nodes. For one value that the GUI sets, see
+ * TRtValue.
  *
  * The state is kept as snapshots: a published snapshot is never changed. A
  * change marks the snapshot outdated in a TRtTransaction; the GUI thread builds
