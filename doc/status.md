@@ -1560,6 +1560,45 @@ From the GPU waveform test program, clip edges in variant A (branch
   tooltip (the form is open). Also a bus with another channel count than
   the take's (`TBufferedAudioStreamWriter::ringbuffer_write()` asserts it,
   a release build reads past the bus).
+- **T136 The recording session as its own domain, fewer dependencies in
+  `TSheet`, `TAudioTrack` and `TAudioClip`** (Remon, 2026-11-09, after
+  `audio-recorder`; investigate first, then ask). `audio-recorder` moved the
+  recording code out of `TAudioClip` into `TAudioRecorder` and into `TSheet`
+  (decision 4 of `doc/design/audio-recorder.md`: the session stays in
+  `TSheet` on that branch). `TSheet` grew by about 140 code lines
+  (`RunningTake`, `start_takes()`, `start_take()`, `detach_takes()`,
+  `finish_take_files()`, `stop_takes_at_transport_stop()`, `split_takes()`,
+  `finish_take()`, `close_running_takes()`) and by includes (`TSheet.cpp` 45
+  to 48: `TAudioRecorder.h`, `TPeakStream.h`, `TRtTransaction.h`;
+  `TSheet.h` 10 to 11). The aim is fewer dependencies in each class, not
+  more.
+  - Already decided or written down, so not a new direction:
+    `TRecordingSession` as a class of its own, a permanent member of the
+    sheet (composition) with two verbs, `start_takes()` and `end_takes()`
+    (`doc/design/diskio-app-wide.md`, "Later", decided 2026-10-21);
+    decision 4 of `audio-recorder.md`; step 3 of
+    `take-recorder-concept.md` (on master, not committed yet). The overview
+    row "Recording session (`TRecordingSession`) | done" above means the
+    session's behaviour (`recording-session.md`), not the class.
+  - Overlap: the singleton note under T107 (`config()` and
+    `resources_manager()` go with the recording to `TRecordingSession`);
+    T107 (the question "does this clip record", today
+    `TAudioClip::recorder()`); T130 (what `prepare_recording()` counts);
+    T131 (freeing); T134 (the transport the session reacts to:
+    `transportStopped`, `seek_finished()` calls `split_takes()`).
+  - To investigate and to bring to Remon with options, advice and
+    consequence: per class (`TSheet`, `TAudioTrack`, `TAudioClip`, the
+    view) what it includes and calls for recording today and what would
+    remain with a `TRecordingSession` member; which pieces of
+    `TSheet::start_take()` belong to the track (next to
+    `TAudioTrack::new_take()`, as master's `TAudioTrack::init_recording()`)
+    and which to the session; whether `RunningTake::track` can go
+    (`clip->get_track()`); what the session needs of the sheet (DiskIO,
+    resources manager, undo stack, project save, transport signals) and
+    how it gets it without the sheet's header; the library boundary
+    (`TRecordingSession` in core).
+  - Measure before and after: includes per file, the code lines per
+    class.
 - **Note for `TClip`** (Remon, 2026-11-06; `TClip` is planned in his
   brainstorm "Traverso begrippen voor tools, edits en de virtuele cursor",
   § Klassen en ids: `TTimeLineEntity` → `TSplitableTimeLineEntity` → a thin

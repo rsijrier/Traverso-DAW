@@ -107,7 +107,7 @@ Found by the review (Fable, 2026-10-19 evening), not changed:
   redo would bring back a clip without its file. Rare.
 - The start of a recording (not a seek) has the race fixed for the seek: the
   takes reach the audio thread through its queue, rolling starts at once,
-  and the first cycle may miss them. Legacy, unchanged.
+  and the first cycle may miss them. Legacy, unchanged; T134.
 - At project close, the discard question comes before "Save project?"; it
   says the files go "when the project is saved", which stays true when the
   answer to saving is no.
