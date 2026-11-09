@@ -25,25 +25,24 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QDomDocument>
 #include <QDomNode>
 
-#include <atomic>
+#include <memory>
 
 #include "TAudioProcessingNode.h"
 #include "TClip.h"
 #include "TProcessContext.h"
 #include "TRtList.h"
+#include "TRtValue.h"
 #include "TTimeRef.h"
 
 class TSheet;
 class TBufferedAudioStreamReader;
-class TBufferedAudioStreamWriter;
+class TAudioRecorder;
 class TAudioTrack;
 class TWaveform;
 class AudioBus;
 class TAudioPluginChain;
 class TFadeCurve;
 class TRtTransaction;
-struct TRecordingSettings;
-struct TRecordingDevice;
 
 class TAudioClip : public TClip
 {
@@ -68,15 +67,19 @@ public:
     // Its owner: the track it is on while it is in use, nullptr when on none. A
     // removed clip is on none, also while it keeps its track for undo
 
-    enum RecordingStatus {
-        NO_RECORDING,
-        RECORDING,
-        FINISHING_RECORDING
-    };
-
     void set_audio_source(TBufferedAudioStreamReader* source);
-    // fileName: the take's file, without its extension (TAudioTrack::init_recording())
-    int init_recording(const QString& fileName, const TRecordingSettings& settings, const TRecordingDevice& device);
+    // The clip of a take that is recorded (doc/design/audio-recorder.md): saved
+    // as a take, its length is what its recorder captured, it shows the
+    // recording's waveform, and process() leaves it out while it has the
+    // recorder. Before its source is set: its source has no file until
+    // take_file_written(), and it gets no file waveform meanwhile
+    void start_take(const TAudioRecorder* recorder, TRtTransaction& transaction);
+    // The take's file is written: the clip lets go of its recorder and reads
+    // the file through source, whole; the audio thread plays it from the
+    // cycle that applies the transaction
+    void take_file_written(TBufferedAudioStreamReader* source, TRtTransaction& transaction);
+    // GUI thread: the recorder while the take records or finishes, else nullptr
+    const TAudioRecorder* recorder() const { return m_recorder.gui_value(); }
     int process(TProcessContext &context) T_REALTIME_SAFE;
 
     void move_to_location(const TTimeRef& location) final;
@@ -116,8 +119,8 @@ public:
     bool has_fade_out() const {return m_fadeOut != nullptr;}
 
     TTimeRef get_source_length() const;
-    // The location's length; while recording, what was captured so far
-    // past the latency compensation
+    // The location's length; while growing, what was captured so far past
+    // the latency compensation
     TTimeRef get_length() const;
     TTimeRef get_source_start_location() const {return m_sourceStartLocation;}
     TTimeRef get_source_end_location() const {return m_sourceEndLocation;}
@@ -137,16 +140,12 @@ public:
     bool is_locked() const {return m_isLocked;}
     bool has_track() const;
     bool is_readsource_invalid() const {return !m_isReadSourceValid;}
-    // A finished take whose writer put no frames in its file
-    bool is_empty_take() const {return m_emptyTake;}
 
     bool operator<(const TAudioClip &other){
         return this->get_location_start() < other.get_location_start();
     }
 
     bool is_moving() const {return m_isMoving;}
-
-    int recording_state() const T_REALTIME_SAFE;
 
     float calculate_normalization_factor(float targetdB = 0.0);
 
@@ -158,7 +157,6 @@ private:
     TRtList<TFadeCurve>             m_fades;
     TAudioTrack*                    m_track;
     TBufferedAudioStreamReader*     m_readSource;
-    TBufferedAudioStreamWriter*     m_writer;
     TWaveform*                      m_waveform{nullptr};
     TFadeCurve*                     m_fadeIn;
     TFadeCurve*                     m_fadeOut;
@@ -170,22 +168,17 @@ private:
 
     TTimeRef m_sourceEndLocation;
     TTimeRef m_sourceStartLocation;
-    // While recording: the frames the writer drops before what was heard
-    // (TRecordingLatency), the frames captured so far, and their rate (the
-    // device's, which the source's rate need not be until the file is read)
-    qint64 m_captureCompensation{0};
-    std::atomic<qint64> m_capturedFrames{0};
-    static_assert(std::atomic<qint64>::is_always_lock_free, "written in the audio thread");
-    uint m_captureRate{0};
+    // While its take is recorded: the recorder, the session's, which gives
+    // the length (in the device's rate, which the source's need not be until
+    // the file is read); process() returns while it is set
+    TRtValue<const TAudioRecorder*> m_recorder{nullptr};
     TTimeRef m_sourceLength;
 
     bool            m_isTake;
-    bool            m_emptyTake{false};
     bool            m_isLocked;
     bool            m_isReadSourceValid{false};
     bool            m_isMoving;
     bool            m_syncDuringDrag;
-    RecordingStatus m_recordingStatus;
 
     AudioSourceId m_readSourceId;
 
@@ -197,7 +190,6 @@ private:
     void location_set();
     TTimeRef source_range_length() const {return m_sourceEndLocation - m_sourceStartLocation;}
     void set_sources_active_state();
-    void process_capture(TProcessContext &context) T_REALTIME_SAFE;
 
     friend class TResourcesManager;
 
@@ -207,12 +199,9 @@ signals:
     void lockChanged();
     void fadeAdded(TFadeCurve*);
     void fadeRemoved(TFadeCurve*);
-    void recordingFinished(TAudioClip*);
     void edgeMoved(bool);
 
 public slots:
-    void finish_recording();
-    void finish_write_source();
     void set_left_edge(const TTimeRef &location);
     void set_right_edge(const TTimeRef &location);
     void track_audible_state_changed();

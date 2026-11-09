@@ -22,6 +22,9 @@ struct TRecordingSettings
     bool latencyCompensation{true};
     // The user's part of the latency (TRecordingLatency), may be negative
     double extraLatencyMilliseconds{0.0};
+
+    // GUI thread: the user's settings now, from the config
+    static TRecordingSettings from_config();
 };
 
 /**

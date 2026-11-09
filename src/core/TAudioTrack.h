@@ -33,9 +33,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TTrack.h"
 
 
+
 class TSheet;
-struct TRecordingSettings;
-struct TRecordingDevice;
+class TAudioRecorder;
 
 
 
@@ -50,7 +50,18 @@ public :
     TAudioTrack(TrackId id, TSheet* sheet, const QDomNode node);
     ~TAudioTrack();
 
-    TAudioClip* init_recording(const TRecordingSettings& settings, const TRecordingDevice& device);
+    // A clip for a take at the transport location, on this track and its
+    // sheet but not in its clips yet; nullptr when the track does not record
+    // (not armed, or no input bus: the user is told). fileName: the take's
+    // file, without its extension
+    TAudioClip* new_take(QString& fileName);
+    // A take of this track (doc/design/audio-recorder.md): process() calls
+    // its recorder, which the session owns, from the cycle that applies the
+    // transaction
+    void attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction);
+    // The recording stops: process() no longer calls the recorder, from the
+    // cycle that applies the transaction
+    void detach_recorder(TRtTransaction& transaction);
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
 
@@ -97,6 +108,7 @@ private:
     // The GUI thread owns the list, process() reads its snapshot in the audio
     // thread.
     TRtList<TAudioClip>  m_clips;
+    TRtValue<TAudioRecorder*> m_recorder{nullptr};
 
     int             m_numtakes{};
     bool            m_isArmed{};
@@ -124,6 +136,10 @@ public:
 
     TBounceTrack(TrackId id, TSheet* sheet, const QString& name, int height);
     ~TBounceTrack();
+
+    // Audio thread: its input bus silenced, while it is not armed
+    // (TSheet::process())
+    void silence_input() T_REALTIME_SAFE;
 
 private:
     // The bounce track owns its input bus: the master out sends to it

@@ -39,6 +39,8 @@ class TAudioTrack;
 class TBufferedAudioStreamReader;
 class TBufferedAudioStreamWriter;
 class TAudioClip;
+class TAudioRecorder;
+class TRtTransaction;
 class TIOScheduler;
 class TAudioClipManager;
 class TAudioDeviceClient;
@@ -141,7 +143,7 @@ public:
     bool is_changed() const {return m_changed;}
     bool is_recording() const {return m_isRecording;}
     // Takes of the last recording whose files are still being written
-    bool has_unfinished_takes() const {return !m_recordingClips.isEmpty();}
+    bool has_unfinished_takes() const {return !m_runningTakes.empty();}
     qreal minimum_hzoom() const override;
 
     QUndoCommand* create_command_mutate_clips(const QList<TAudioClip*>& clipsToAdd,
@@ -159,7 +161,17 @@ public:
     void discard_undone_recordings();
 
 private:
-    QList<TAudioClip*>	m_recordingClips;   // the takes being written
+    // Session state (doc/design/audio-recorder.md); it moves with the session
+    // out of TSheet (decision 4 there).
+    // The takes being written: each clip with the recorder its clip and its
+    // track hold, until the writer finished the file
+    struct RunningTake
+    {
+        TAudioClip*                     clip;
+        TAudioTrack*                    track;
+        std::unique_ptr<TAudioRecorder> recorder;
+    };
+    std::vector<RunningTake> m_runningTakes;
     // The recording session while it runs (doc/design/recording-session.md):
     // all its takes and the steps that put them in their tracks; one undo
     // step when the last take is written
@@ -169,8 +181,13 @@ private:
     // The user's settings, read once when the recording starts
     TRecordingSettings m_sessionSettings;
     void start_takes();
-    static TRecordingSettings read_recording_settings();
+    std::unique_ptr<TAudioRecorder> start_take(TAudioTrack* track, TAudioClip* clip, const QString& fileName,
+                                               const TRecordingDevice& device, TRtTransaction& transaction);
     void split_takes();
+    void detach_takes(TRtTransaction& transaction);
+    void finish_take_files();
+    void finish_take(TAudioRecorder* recorder);
+    void close_running_takes();
     void push_recording_session();
     void drop_empty_take(TAudioClip* clip);
     TProject*            m_project;
@@ -254,7 +271,7 @@ signals:
 
 private slots:
     void prepare_recording();
-    void clip_finished_recording(TAudioClip* clip);
+    void stop_takes_at_transport_stop();
     void config_changed();
     void update_idle_limit();
 };

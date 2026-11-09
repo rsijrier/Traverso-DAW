@@ -1052,7 +1052,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   (`TAudioClip.cpp:785`) and, in `attach_to_sheet()`, a second `add_stream`
   of a stream `removed_from_track()` only deactivated (`TClipsViewPort.cpp:139-147`;
   the assert at `TIOScheduler.cpp:154-155`, in release a duplicate stream).
-- **T105 The recording state is read in the audio thread without an atomic**
+- **T105 (done on branch `audio-recorder`: `m_recordingStatus` is gone; the track and the take's clip hold the recorder in a `TRtValue`) The recording state is read in the audio thread without an atomic**
   (Fable, 2026-11-07, reviewing the `tclip` length change): `TAudioClip::m_recordingStatus`
   is written in the GUI thread (`init_recording()`, `finish_recording()`,
   `finish_write_source()`) and read in `TAudioClip::process()`; a plain enum,
@@ -1103,6 +1103,9 @@ From the GPU waveform test program, clip edges in variant A (branch
   the growing length and could drive the source range negative, since
   `tclip` it clamps against the empty source range
   (`TAudioClip::set_left_edge()`, `set_right_edge()`).
+  (A take moved to another track while it records no longer reads a source
+  without a file: the clip holds its recorder and `process()` returns,
+  decision 9 of `doc/design/audio-recorder.md`.)
 - **T123 Edits-pijplijn** (Remon, 2026-11-11): tool → edit → changes →
   poort → history step, zie `doc/design/edits.md`. Start met `TSplitEdit`.
   Gevonden op master: stil overslaan in `create_command_split_entities()`
@@ -1448,6 +1451,115 @@ From the GPU waveform test program, clip edges in variant A (branch
     - entity is a clip: `TSelectionService.cpp:22, 41`,
       `TRemoveEntitiesController.cpp:30`, `TSheet.cpp:1348-1353`,
       `TraversoCommands.cpp:520, 625, 642, 744, 841, 917, 927`.
+- **T128 A take that cannot start leaves its recording source behind**
+  (Fable, 2026-11-08, reviewing `audio-recorder`; as before the branch):
+  `TSheet::start_take()` creates the source (`create_recording_source()`
+  registers it and emits `sourceAdded`) before the recorder's file is
+  prepared; when that fails only the clip is destroyed. The source is saved
+  in the project and listed in the resources window.
+- **T129 A start right after a stop records into the ended take**
+  (Fable, 2026-11-08; as on master): the takes leave their tracks when
+  `transportStopped` reaches the GUI thread
+  (`TSheet::stop_takes_at_transport_stop()`), as master's takes ended. A
+  start before that, from the controller or from JACK, rolls with the
+  recorders still attached: frames after the stop go into the ended take,
+  and its writer can be told to finish while the audio thread still
+  writes. Part of T134.
+- **T130 The "Failed to create Bounce recording source" check counts takes
+  that still finish** (Fable, 2026-11-08; as before the branch):
+  `prepare_recording()` tests whether any take runs, so takes of the
+  previous recording that still write their files hide a new recording
+  whose takes all failed. Count what `start_takes()` started.
+- **T131 Free what leaves the project for good, not at its close**
+  (2026-10-13 decision, written down 2026-11-08): a clip removed from its
+  track stays alive on the undo stack and in `TResourcesManager`, discarded
+  takes in its retired lists; all are freed when the project closes,
+  when it is off the audio device. Free them when they can never come back
+  (a clip popped from the undo stack for good) and the audio thread can no
+  longer reach them (after a cycle that applied their removal).
+- **T132** (merged into T134, 2026-11-09) Record mode and the start/stop
+  toggle read state the audio thread owns.
+- **T133** (merged into T134, 2026-11-09) Test: stop and play at once
+  through the controller.
+- **T134 Transport state: one writing thread per field** (work order,
+  Remon 2026-11-08; on a branch of its own after `audio-recorder`, Remon
+  2026-11-09). The fields and the design questions:
+  `doc/design/transport-state.md`.
+  - The problems, as on master. *Start race*: the controller's start sets
+    rolling at once and the takes reach the audio thread through its queue,
+    so the first cycle may miss them (`recording-session.md` section 5).
+    *Stop and play*: a start before `transportStopped` reached the GUI
+    thread records into the ended take (T129). *Record mode*: written by
+    the GUI and, at a JACK stop, by the audio thread (was T132). Also with
+    JACK.
+  - Tried on `audio-recorder` (2026-11-08) and taken off it (Remon
+    2026-11-09: the transport gets its own branch); kept on the branch
+    `audio-recorder-queue`, commits d4b4c4d4 and 9f6cf22c. Every GUI
+    transport change (stop, start, locate, the resume after a seek) went
+    through the audio thread's queue, which is FIFO and drained at the
+    start of a cycle: what the GUI posted before (the takes, a detach) is
+    in place in the first cycle that sees the change. That solved the start
+    race and stop+play for the controller, with
+    `tests/audioruntime/test_transport_order.cpp`. It brought regressions,
+    each with a fix there or a point below: the GUI showed the old location
+    for a cycle after a locate, and a stop sought back up to a buffer (fixed
+    in 9f6cf22c with a `TRtValue<LocateRequest>` the GUI shows while it is
+    pending); the toggle right after a stop posts a second stop (was T132);
+    a second play or record press before the first start was applied
+    (below).
+  - End design. Two kinds of state, kept apart. *Requested*: what the user
+    or the controller wants (rolling, recording, location); only the GUI
+    writes it and the GUI decides on it. *Actual*: what the audio thread
+    does; only the audio thread writes it; the GUI reads it afterwards
+    through `TRtTransportPosition`, also when stopped and after a seek, and
+    no longer reads `m_transportLocation` directly.
+  - Seek while playing: the audio thread reads the existing
+    `TIOGroup::m_seeking` at the start of a cycle; when the seek is done it
+    takes the location, ends `is_seeking`, plays on. No GUI hop, no start
+    from the GUI (today `TSheet::seek_finished()`).
+  - Seek while recording stays through the GUI (`split_takes()` makes
+    clips), with the start through the queue.
+  - `m_resumeTransport`: read and written by the audio thread only.
+  - Record mode: one writer; requested and actual apart (today the GUI
+    sets it and the audio thread writes it at a JACK stop).
+  - The play/stop toggle decides on the requested state, not on
+    `is_transport_rolling()`: a toggle right after a stop is a start.
+  - After a seek the GUI shows the requested location until the audio
+    thread took it over; the play head does not jump back.
+  - Principles: one writing thread per field; the GUI decides on what it
+    asked, the audio thread on what it does; the pattern of the JACK path
+    (`transport_control()` polls `is_seeking()` in the audio thread), no
+    second mechanism; no GUI hop from seek done to playing on; reuse the
+    queue (requested) and `TRtTransportPosition` (actual).
+  - Ask Remon first, with options, advice and consequence: record mode at
+    a JACK stop; every case where behaviour changes (a seek during a seek,
+    a stop during a seek, a toggle right after a stop or a start,
+    record+start, an empty sheet, JACK).
+  - Tests, on order and not timing: a seek while playing plays on with the
+    GUI event loop blocked; a seek while recording splits the takes and the
+    first cycle after it writes the new ones; a toggle right after a stop
+    through the controller is a start; record+start: the first rolling
+    cycle has the takes; after a seek the GUI never gives a location older
+    than the requested one; stop and play at once through the controller:
+    the ended takes get no frame after the stop, the transport rolls again
+    (was T133, waits for the headless runner); `test_transport_order`
+    (branch `audio-recorder-queue`) green.
+  - A second play or record press before the audio thread applied the
+    first start (night review 2026-11-09, a regression of the queued
+    start on `audio-recorder-queue`): `is_transport_rolling()` is still false, so
+    `transport_control_from_gui()` prepares the recording again (two takes
+    per armed track, `TAudioTrack::attach_recorder()` replaces the first
+    recorder, the first take is dropped as empty) and
+    `set_recordable_and_start_transport()` turns record mode off while the
+    takes record (`TProject::is_recording()` false, closing waits forever).
+    Solved by deciding on the requested state, as the toggle.
+- **T135 An armed track without an input is shown to the user**
+  (Remon, 2026-11-09): a track armed for recording without an input bus
+  records nothing, and `TAudioTrack::process()` skips its recorder without
+  a word. The user must see it: visually on the track, a popup or a
+  tooltip (the form is open). Also a bus with another channel count than
+  the take's (`TBufferedAudioStreamWriter::ringbuffer_write()` asserts it,
+  a release build reads past the bus).
 - **Note for `TClip`** (Remon, 2026-11-06; `TClip` is planned in his
   brainstorm "Traverso begrippen voor tools, edits en de virtuele cursor",
   § Klassen en ids: `TTimeLineEntity` → `TSplitableTimeLineEntity` → a thin

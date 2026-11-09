@@ -28,13 +28,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioClip.h"
 #include "TObjectFactory.h"
 #include "TLocation.h"
-#include "TBufferedAudioStreamWriter.h"
 #include "TSheet.h"
 #include "TSnapList.h"
 #include "TAudioTrack.h"
 #include "AudioBus.h"
 #include "TAudioDevice.h"
-#include "TExportSpecification.h"
 #include "TAudioClipManager.h"
 #include "TResourcesManager.h"
 #include "TCurve.h"
@@ -46,8 +44,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TWaveform.h"
 #include "TProject.h"
 #include "TConfig.h"
-#include "TRecordingLatency.h"
-#include "TRecordingSettings.h"
+#include "TAudioRecorder.h"
 #include "TAudioPluginChain.h"
 #include "GainEnvelope.h"
 #include "TInputEventDispatcher.h"
@@ -71,8 +68,6 @@ TAudioClip::TAudioClip(const QString& name)
 
     m_track = nullptr;
     m_readSource = nullptr;
-    m_writer = nullptr;
-    m_recordingStatus = NO_RECORDING;
     m_isReadSourceValid = m_isMoving = false;
     m_isLocked = config().get_property("AudioClip", "LockByDefault", false).toBool();
     m_isTake = false;
@@ -118,12 +113,6 @@ TAudioClip::~TAudioClip()
     if (m_readSource) {
         Q_ASSERT(m_track);
         get_sheet()->remove_audio_source_from_diskio(m_readSource);
-    }
-    // A project closed while a recording still finished its file (between
-    // finish_recording() and finish_write_source())
-    if (m_writer) {
-        Q_ASSERT(m_track);
-        get_sheet()->remove_audio_source_from_diskio(m_writer);
     }
 
     delete m_waveform;
@@ -477,6 +466,11 @@ void TAudioClip::set_selected(bool /*selected*/)
 //
 int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
 {
+    // A take that is recorded has no file to read yet
+    if (m_recorder.rt_value()) {
+        return 0;
+    }
+
     // Handle silence clips
     if (get_channel_count() == 0) {
         return 0;
@@ -486,17 +480,6 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     const TTimeRef startLocation = context.get_start_location();
     const TTimeRef endLocation = context.get_end_location();
     AudioBus* bus = context.get_ringbuffer_read_bus();
-
-    if (m_recordingStatus == RECORDING) {
-        process_capture(context);
-        return 0;
-    }
-
-    // A take being finished has no file to read yet, and no length: a seek
-    // during the recording rolls the transport on before it is done
-    if (m_recordingStatus != NO_RECORDING) {
-        return 0;
-    }
 
     if (!m_isReadSourceValid) {
         return -1;
@@ -593,106 +576,6 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     return 1;
 }
 
-//
-//  Function called in RealTime AudioThread processing path
-//
-void TAudioClip::process_capture(TProcessContext &context) T_REALTIME_SAFE
-{
-    AudioBus* bus = m_track->rt_input_bus();
-
-    if (!bus) {
-        return;
-    }
-
-    context.set_ringbuffer_write_bus(bus);
-    nframes_t written = m_writer->ringbuffer_write(context);
-
-    // The only writer; get_length() reads it in the GUI thread
-    m_capturedFrames.fetch_add(written, std::memory_order_relaxed);
-
-    nframes_t toWrite = context.get_nframes_to_process();
-    if (written != toWrite) {
-        TLOG_RT_W("clip", "recording buffer: could only write {} of {} frames", written, toWrite);
-    }
-}
-
-int TAudioClip::init_recording(const QString& fileName, const TRecordingSettings& settings, const TRecordingDevice& device)
-{
-    Q_ASSERT(m_track);
-
-    AudioBus* bus = m_track->get_input_bus();
-    uint channelcount = bus->get_channel_count();
-
-    if (channelcount == 0) {
-        // Can't record from a Bus with no channels!
-        TLOG_W("clip", "the track's input bus has no channels, not recording");
-        return -1;
-    }
-
-    // What is played comes in the capture plus the playback latency after
-    // the moment it belongs to: the writer drops that many frames first, so
-    // the take lines up with what was heard (doc/design/recording-latency.md)
-    const uint rate = device.rate;
-    m_captureCompensation = TRecordingLatency::compensation_frames(
-        device.captureLatencyFrames, device.playbackLatencyFrames, settings.extraLatencyMilliseconds, rate,
-        bus->get_bus_type() == AudioBus::BusIsHardware, settings.latencyCompensation);
-    m_capturedFrames.store(0, std::memory_order_relaxed);
-    m_captureRate = rate;
-    m_sourceStartLocation = TTimeRef();
-    TLOG_I("recording", "{}: compensating {} frames of latency", m_name.toStdString(), m_captureCompensation);
-    m_isTake = true;
-    m_recordingStatus = RECORDING;
-
-    TBufferedAudioStreamReader* rs = resources_manager()->create_recording_source(
-                get_sheet()->get_audio_sources_dir(),
-                m_name, fileName, channelcount, get_sheet()->object_id());
-
-    resources_manager()->set_source_for_clip(this, rs);
-
-    auto spec = new TExportSpecification;
-
-    spec->set_export_dir(get_sheet()->get_audio_sources_dir());
-
-    spec->set_file_format(settings.fileFormat);
-    if (settings.fileFormat == TraversoDAW::FileFormat::WAVPACK) {
-        spec->add_extra_format("quality", settings.wavpackCompression);
-        spec->add_extra_format("skip_wvx", settings.wavpackSkipWvx);
-    }
-
-    spec->set_recording_state(TExportSpecification::RecordingState::RECORDING);
-    spec->set_block_size(device.bufferSize);
-    spec->set_channel_count(channelcount);
-    spec->set_sample_rate(get_sheet()->get_project()->project_rate());
-    spec->set_export_start_location(TTimeRef());
-    spec->set_export_end_location(TTimeRef());
-    spec->set_export_file_name(fileName);
-
-    m_writer = new TBufferedAudioStreamWriter(spec->get_export_dir(), spec->get_export_file_name());
-    if (m_writer->prepare_file(spec, rate) == -1) {
-        TLOG_E("clip", "preparing the write source for recording failed");
-        delete m_writer;
-        m_writer = nullptr;
-        delete spec;
-        spec = nullptr;
-        return -1;
-    }
-    m_writer->set_process_peaks( true );
-    m_writer->set_recording( true );
-    m_writer->set_frames_to_drop(m_captureCompensation);
-
-    // Painted from level 0 of its peak file until the recording is finished
-    delete m_waveform;
-    m_waveform = new TWaveform(m_writer->get_peaks());
-
-    get_sheet()->add_audio_source_to_diskio(m_writer);
-
-    // Writers fileFinished() signal comes from DiskIO thread, so we have to connect by Qt::QueuedConnection
-    connect(m_writer, &TBufferedAudioStreamWriter::fileFinished, this, &TAudioClip::finish_write_source, Qt::QueuedConnection);
-    connect(get_sheet(), &TSheet::transportStopped, this, &TAudioClip::finish_recording);
-
-    return 1;
-}
-
 TCommand* TAudioClip::lock()
 {
     toggle_lock();
@@ -753,18 +636,17 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     // An empty source range means we are importing stuff instead of reloading from project file.
     // it's a bit weak this way, hopefull I'll get up something better in the future.
     // The positioning-length-offset and such stuff is still a bit weak :(
-    // NOTE: don't change, audio recording (finish_write_source()) empties the range for this check !!!
+    // NOTE: don't change, a finished take (take_file_written()) empties the range for this check !!!
     if (m_sourceEndLocation == m_sourceStartLocation) {
         m_sourceEndLocation = rs->get_length();
     }
 
     set_sources_active_state();
 
-    // A source that is being recorded gets no file waveform: its peak file is
+    // A take that is recorded keeps the recording's waveform: its peak file is
     // the recording's part file until post-processing renames it, and a
-    // build of it would be a second writer of the same peak file. The
-    // recording's own waveform paints meanwhile.
-    if (m_recordingStatus == NO_RECORDING) {
+    // build of it would be a second writer of the same peak file
+    if (!m_recorder.gui_value()) {
         delete m_waveform;
         m_waveform = nullptr;
         if (m_isReadSourceValid) {
@@ -790,78 +672,40 @@ void TAudioClip::sync_location_to_stream()
     m_readSource->set_stream_location_window(get_location_start(), get_location_end());
 }
 
-void TAudioClip::finish_write_source()
-{
-    PENTER;
-
-    Q_ASSERT(m_readSource);
-    Q_ASSERT(this->thread() == QThread::currentThread());
-
-    // The writer completed level 0 of the recording's peak file on DiskIO;
-    // the levels above it follow in the read DiskIO's idle time. Asked for
-    // before the file waveform below asks for its peak file: that one joins
-    // the job and shows level 0 meanwhile.
-    if (const std::shared_ptr<TPeakStream> peaks = m_writer->get_peaks(); peaks && !peaks->write_failed()) {
-        get_sheet()->post_process_peaks(peaks);
-    }
-
-    // No frames in the file: stopped at once, or within the latency
-    // compensation (the writer dropped everything)
-    m_emptyTake = m_writer->get_written_frames() == 0;
-    if (m_readSource->set_file(m_writer->get_filename()) < 0) {
-        if (m_emptyTake) {
-            TLOG_W("recording", "{}: no frames recorded", m_name.toStdString());
-        } else {
-            PERROR("Setting file for ReadSource failed after finishing recording");
-        }
-    } else {
-        get_sheet()->add_audio_source_to_diskio(m_readSource);
-        // re-inits the lenght from the audiofile due calling rsm->set_source_for_clip()
-        m_sourceEndLocation = m_sourceStartLocation;
-    }
-
-    get_sheet()->remove_audio_source_from_diskio(m_writer);
-
-    m_writer = nullptr;
-
-    m_recordingStatus = NO_RECORDING;
-
-    resources_manager()->set_source_for_clip(this, m_readSource);
-
-    emit recordingFinished(this);
-}
-
-void TAudioClip::finish_recording()
-{
-    PENTER;
-
-    m_recordingStatus = FINISHING_RECORDING;
-    m_writer->set_recording(false);
-
-    disconnect(get_sheet(), &TSheet::transportStopped, this, &TAudioClip::finish_recording);
-}
-
 uint TAudioClip::get_channel_count( ) const T_REALTIME_SAFE
 {
     if (m_readSource) {
         return m_readSource->get_channel_count();
     }
 
-    if (m_writer) {
-        return m_writer->get_channel_count();
-    }
-
-
     return 0;
 }
 
 TTimeRef TAudioClip::get_length() const
 {
-    if (m_recordingStatus == NO_RECORDING) {
-        return m_location->get_length();
+    if (const TAudioRecorder* recorder = m_recorder.gui_value()) {
+        return recorder->captured_length();
     }
-    const qint64 visible = TRecordingLatency::visible_frames(m_capturedFrames.load(std::memory_order_relaxed), m_captureCompensation);
-    return TTimeRef(uint64_t(visible), m_captureRate);
+    return m_location->get_length();
+}
+
+void TAudioClip::start_take(const TAudioRecorder* recorder, TRtTransaction& transaction)
+{
+    Q_ASSERT(recorder && !m_recorder.gui_value());
+    m_isTake = true;
+    m_recorder.set(recorder, transaction);
+    // Painted from level 0 of its peak file until the take is finished
+    delete m_waveform;
+    m_waveform = new TWaveform(recorder->peaks());
+}
+
+void TAudioClip::take_file_written(TBufferedAudioStreamReader* source, TRtTransaction& transaction)
+{
+    Q_ASSERT(m_recorder.gui_value() && source);
+    m_recorder.set(nullptr, transaction);
+    // An empty range: set_audio_source() takes the whole file
+    m_sourceEndLocation = m_sourceStartLocation;
+    set_audio_source(source);
 }
 
 TSheet* TAudioClip::get_sheet( ) const
@@ -952,11 +796,6 @@ uint TAudioClip::get_rate( ) const
 TTimeRef TAudioClip::get_source_length( ) const
 {
     return m_sourceLength;
-}
-
-int TAudioClip::recording_state( ) const T_REALTIME_SAFE
-{
-    return m_recordingStatus;
 }
 
 float TAudioClip::calculate_normalization_factor(float targetdB)

@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TSheet.h"
 #include "TProject.h"
 #include "TAudioClip.h"
+#include "TAudioRecorder.h"
 #include "TAudioClipManager.h"
 #include "AudioBus.h"
 #include "TAudioDevice.h"
@@ -188,7 +189,7 @@ bool TAudioTrack::armed() T_REALTIME_SAFE
     return m_isArmed;
 }
 
-TAudioClip* TAudioTrack::init_recording(const TRecordingSettings& settings, const TRecordingDevice& device)
+TAudioClip* TAudioTrack::new_take(QString& fileName)
 {
     PENTER2;
 
@@ -210,24 +211,29 @@ TAudioClip* TAudioTrack::init_recording(const TRecordingSettings& settings, cons
     // (doc/design/object-ids.md); the writer adds the extension of the format
     const QUuid uuid = m_sheet->get_project()->get_uuid();
     Q_ASSERT(!uuid.isNull());
-    const QString fileName = QString("%1-%2-%3-%4")
-                                 .arg(uuid.toString(QUuid::Id128).left(12))
-                                 .arg(m_sheet->object_id().sequence(), 5, 16, QChar('0'))
-                                 .arg(object_id().sequence(), 5, 16, QChar('0'))
-                                 .arg(take, 4, 10, QChar('0'));
+    fileName = QString("%1-%2-%3-%4")
+                   .arg(uuid.toString(QUuid::Id128).left(12))
+                   .arg(m_sheet->object_id().sequence(), 5, 16, QChar('0'))
+                   .arg(object_id().sequence(), 5, 16, QChar('0'))
+                   .arg(take, 4, 10, QChar('0'));
 
     TAudioClip* clip = resources_manager()->new_audio_clip(name);
     clip->set_track(this);
     clip->attach_to_sheet();
     clip->move_to_location(m_sheet->get_transport_location());
 
-    if (clip->init_recording(fileName, settings, device) < 0) {
-        PERROR("Could not create AudioClip to record to!");
-        resources_manager()->destroy_clip(clip);
-        return nullptr;
-    }
-
     return clip;
+}
+
+void TAudioTrack::attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction)
+{
+    Q_ASSERT(recorder);
+    m_recorder.set(recorder, transaction);
+}
+
+void TAudioTrack::detach_recorder(TRtTransaction& transaction)
+{
+    m_recorder.set(nullptr, transaction);
 }
 
 void TAudioTrack::set_armed( bool armed )
@@ -290,13 +296,22 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     float panFactor;
 
 
+    // A take being recorded, also on a muted track; its clip in the list
+    // below returns while it has the recorder. Without an input bus the take
+    // gets nothing, as before (T135).
+    TAudioRecorder* recorder = m_recorder.rt_value();
+    AudioBus* inputBus = m_inputBus.rt_value();
+    if (recorder && inputBus) {
+        context.set_ringbuffer_write_bus(inputBus);
+        recorder->process(context);
+    }
+
     // Read in clip data into process bus.
     for(auto clip : m_clips.rt_items())
     {
-        if (m_isArmed && clip->recording_state() == TAudioClip::NO_RECORDING) {
-            if (m_audio.is_muted() || m_mutedBySolo) {
-                continue;
-            }
+        // Muted and armed: only the recording goes on
+        if (m_isArmed && (m_audio.is_muted() || m_mutedBySolo)) {
+            continue;
         }
 
         result = clip->process(context);
@@ -345,7 +360,7 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     }
 
     if (m_type == BOUNCE) {
-        if (AudioBus* inputBus = rt_input_bus()) {
+        if (AudioBus* inputBus = m_inputBus.rt_value()) {
             inputBus->process_monitoring(m_vumonitors);
             inputBus->silence_buffers();
         }
@@ -503,4 +518,9 @@ TBounceTrack::TBounceTrack(TrackId id, TSheet *sheet, const QString &name, int h
 TBounceTrack::~TBounceTrack()
 {
     delete m_bounceInputBus;
+}
+
+void TBounceTrack::silence_input() T_REALTIME_SAFE
+{
+    m_bounceInputBus->silence_buffers();
 }

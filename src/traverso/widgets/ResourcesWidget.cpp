@@ -399,7 +399,6 @@ ClipTreeItem::ClipTreeItem(SourceTreeItem * parent, TAudioClip * clip)
 {
 	// A drop tells a clip from a source by the type of the id
 	setData(0, Qt::UserRole, QVariant::fromValue(clip->object_id()));
-    connect(clip, &TAudioClip::recordingFinished, this, &ClipTreeItem::clip_state_changed);
 	connect(clip, &TAudioClip::stateChanged, this, &ClipTreeItem::clip_state_changed);
 }
 

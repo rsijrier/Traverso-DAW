@@ -98,7 +98,7 @@ void TBufferedAudioStreamWriter::finish_file()
     // Level 0 of the peaks is on disk already but for its last block; the
     // header follows once the audio file is complete (its size and time are
     // part of the peak file's validation). A recording's peaks are
-    // post-processed in DiskIO's idle time (TAudioClip::finish_write_source());
+    // post-processed in DiskIO's idle time (TSheet::finish_take());
     // an import or a merge does it here, nobody reads its peaks meanwhile.
     if (m_peaks) {
         const bool failedBefore = m_peaks->write_failed();   // said so then

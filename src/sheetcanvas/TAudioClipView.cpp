@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioClip.h"
 #include "TInputEventDispatcher.h"
 #include "TSheet.h"
+#include "TAudioRecorder.h"
 #include "TResourcesManager.h"
 #include "TProjectManager.h"
 #include "TWaveform.h"
@@ -105,9 +106,14 @@ TAudioClipView::TAudioClipView(TSheetView* sv, TAudioTrackView* parent, TAudioCl
     connect(m_clip, &TAudioClip::fadeRemoved, this, &TAudioClipView::remove_fade_curve_view);
     connect(m_clip->get_location(), &TLocation::locationChanged, this, &TAudioClipView::position_changed);
 
-    if (m_clip->recording_state() == TAudioClip::RECORDING) {
-        start_recording();
-        connect(m_clip, &TAudioClip::recordingFinished, this, &TAudioClipView::finish_recording);
+    // A take that records or finishes: the view follows its recorder until
+    // the file is written
+    m_recorder = m_clip->recorder();
+    if (m_recorder) {
+        connect(m_recorder, &TAudioRecorder::finished, this, &TAudioClipView::finish_recording);
+        if (!m_recorder->is_finishing()) {
+            start_recording();
+        }
     }
 
     m_splitCursorTransitionLine = new TLineView(this);
@@ -142,7 +148,8 @@ void TAudioClipView::paint(QPainter* painter, const QStyleOptionGraphicsItem *op
     }
     // While recording the bounding rect is reserved ahead of the clip's
     // length (see update_recording()); everything is drawn up to the play head
-    const QRectF extent = m_clip->recording_state() == TAudioClip::RECORDING
+    const bool recording = m_recorder && !m_recorder->is_finishing();
+    const QRectF extent = recording
         ? QRectF(0, 0, m_recordingDrawn / m_sv->timeref_scalefactor, m_height)
         : m_boundingRect;
 
@@ -167,7 +174,7 @@ void TAudioClipView::paint(QPainter* painter, const QStyleOptionGraphicsItem *op
     bool mousehover = m_clip->has_active_context() || m_clip->is_moving();
 
     if (m_drawbackground) {
-        if (m_clip->recording_state() == TAudioClip::RECORDING) {
+        if (recording) {
             painter->fillRect(fillRect, m_brushBgRecording);
         } else {
             if (m_clip->is_selected()) {
@@ -193,7 +200,7 @@ void TAudioClipView::paint(QPainter* painter, const QStyleOptionGraphicsItem *op
     int channels = m_clip->get_channel_count();
 
     if (channels > 0) {
-        if (m_clip->recording_state() != TAudioClip::FINISHING_RECORDING) {
+        if (!m_recorder || !m_recorder->is_finishing()) {
             draw_columns(painter, option->exposedRect.x(), int(pixelcount));
             //                        PROFILE_END("draw peaks");
         }
@@ -554,6 +561,7 @@ void TAudioClipView::start_recording()
 
 void TAudioClipView::finish_recording()
 {
+    m_recorder = nullptr;
     if (m_recordingClock) {
         disconnect(m_recordingClock, &TFrameClock::frame, this, &TAudioClipView::update_recording);
         m_recordingClock->release(this);
@@ -567,7 +575,7 @@ void TAudioClipView::finish_recording()
 
 void TAudioClipView::update_recording(uint64_t nowNanoseconds)
 {
-    if (m_clip->recording_state() != TAudioClip::RECORDING) {
+    if (!m_recorder || m_recorder->is_finishing()) {
         return;
     }
 

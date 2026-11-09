@@ -115,8 +115,6 @@ public:
     AudioBus* get_process_bus() const {return m_processBus;}
     // GUI thread
     AudioBus* get_input_bus() const {return m_inputBus.gui_value();}
-    // Audio thread: the input bus the last applied transaction set, may be nullptr
-    AudioBus* rt_input_bus() const T_REALTIME_SAFE {return m_inputBus.rt_value();}
 
     QString get_bus_in_name() const {return m_busInName;}
 

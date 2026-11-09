@@ -25,7 +25,44 @@ discarding takes do not change.
 
 5. Decision A: A4, the clip reads its growing length from the recorder
    (section 4).
-6. Decision B: B1 with the stop flag (section 5).
+6. Decision B, changed the same day: no shared pointer and no stop flag
+   (section 5). The transport through the queue that went with it is off
+   the branch since 2026-11-09 (decision 10).
+7. `TSheet::take_state()` with `None`, `Recording`, `Finishing` instead of
+   `is_recording_take()`: the view needs both (section 4). *Replaced by
+   decision 11.*
+8. A take's clip is not processed while it records or finishes: it does
+   not belong in the track's real-time list until its file is open
+   (Remon, after the step 2 review). `TRtList` gets a filter for its
+   snapshot, with three conditions (Remon): it runs only in the GUI thread
+   when the snapshot is built; it reads only GUI state that changes in a
+   transaction; `republish()` publishes again when that state changed and
+   the list did not. *Replaced by decision 9.*
+9. Decision 8 replaced (Remon, 2026-11-09): composition, no filter. The
+   take's clip stays in the track's real-time list and holds its recorder
+   (`TRtValue<const TAudioRecorder*>`); `TAudioClip::process()` returns
+   while it has one, and the clip's length is the recorder's captured
+   length. `finish_take()` takes the recorder from the clip in the
+   transaction that sets its source. `TRtList` stays as on master.
+10. The transport changes go to a branch of their own (Remon,
+    2026-11-09, T134): the GUI's transport through the queue,
+    `test_transport_order` and the locate fix are taken off this branch
+    and kept on `audio-recorder-queue`. The takes end at
+    `transportStopped`, as master's did (section 5).
+11. Composition up to the view (Remon, 2026-11-09): the view takes the
+    clip's recorder (`TAudioClip::recorder()`) and asks it
+    (`is_finishing()`); the recorder is a `QObject` and emits
+    `finished()` once its clip reads the file (decision 12). What is the recorder's is in the recorder (`peaks()`,
+    `file_name()`, `is_empty()`, the captured length; `TCapturedLength`
+    goes), the settings read themselves
+    (`TRecordingSettings::from_config()`), and `TTrack::rt_input_bus()`
+    goes.
+12. The recorder is a `QObject` with a signal `finished()` (Remon,
+    2026-11-09): the take's end is the recorder's, not the clip's. It is
+    deleted once the audio thread applied the transactions that let go of
+    it, through the existing round trip of the queue
+    (`post_rt_task(rtTask, guiCallback)` and `deleteLater()`), not kept
+    until the project closes.
 
 ## 2. What moves
 
@@ -33,8 +70,8 @@ From `TAudioClip` (`TAudioClip.h/.cpp`, master 2e5d4f45):
 
 | Today in the clip | Goes to |
 |---|---|
-| `init_recording()` (`TAudioClip.cpp:632-719`): latency, 5 `config()` reads, the export specification, the writer, DiskIO add | The recorder (writer, latency, count, stop flag) and the session (settings, source, DiskIO) |
-| `process_capture()` (`:612-630`) | `TAudioRecorder::process(context, inputBus)` |
+| `init_recording()` (`TAudioClip.cpp:632-719`): latency, 5 `config()` reads, the export specification, the writer, DiskIO add | The recorder (writer, latency, count) and the session (settings, source, DiskIO) |
+| `process_capture()` (`:612-630`) | `TAudioRecorder::process(context)`, the track puts its input bus in the context |
 | `finish_recording()` (`:859-867`) | The session, on `transportStopped` and in `split_takes()` |
 | `finish_write_source()` (`:820-857`): peak post-processing, empty-take check, opening the written file, DiskIO swap | The session; the clip opens its file through the existing `set_source_for_clip()` path |
 | `m_writer`, `m_captureCompensation`, `m_capturedFrames`, `m_captureRate`, `m_emptyTake`, `m_recordingStatus`, `RecordingStatus`, `recording_state()`, `recordingFinished` | The recorder, or gone (except what decision A keeps) |
@@ -43,9 +80,12 @@ From `TAudioClip` (`TAudioClip.h/.cpp`, master 2e5d4f45):
 
 Stays in the clip: `m_isTake` (the saved `take` attribute) and the read
 source of `create_recording_source()`: during the recording the take is
-a clip whose source has no file yet. Its `process()` returns -1 at
-`:514` every cycle until the file is opened; `TAudioTrack.cpp:288-290`
-skips it. That is the intended state. `get_channel_count()` gets its
+a clip whose source has no file yet. That source counts as valid
+(`TBufferedAudioStreamReader.cpp:86-98` sets no error), so the clip must
+not be processed until its file is open (the early returns of `:503-512`
+today). The clip holds its recorder until its file is open, and
+`process()` returns while it does; `finish_take()` takes the recorder
+from it in the transaction that sets its source (decision 9). `get_channel_count()` gets its
 count from that source (`TBufferedAudioStreamReader.cpp:91`), no longer
 from the writer.
 
@@ -64,9 +104,10 @@ session keeps.
 |---|---|---|
 | `TRecordingSettings` (core, value struct) | GUI | The user's settings, filled once in `prepare_recording()`: file format, WavPack options, latency compensation on/off, extra latency. Every take of one recording gets the same |
 | Device facts | GUI | Rate, block size, capture and playback latency: read in every `start_takes()`, also after a seek, so the takes after a rate change are written at the new rate (`recording-session.md` 1.2 and 4) |
-| `TAudioRecorder` (core) | GUI + audio | One take: the writer, its peak stream, the frames to drop, `std::atomic<qint64>` captured frames, the rate, `std::atomic<bool>` stopped. `process(context, inputBus)` runs in the audio thread |
-| `TSheet` (the session) | GUI | Makes recorders and take clips in `start_takes()`, attaches each recorder to its track in the transaction that adds the clips, stops and detaches at stop and in `split_takes()`, finishes them on the writer's `fileFinished`, drops empty takes, pushes the undo step |
-| `TAudioTrack` | audio | `TRtValue` with its recorder; `process()` passes its `rt_input_bus()` (`TTrack.h:115`, as at `:332`), not the GUI-side `get_input_bus()` that `process_capture()` reads today (`:614`) |
+| `TAudioRecorder` (core) | GUI + audio | One take: the writer, its peak stream, the frames to drop, `std::atomic<qint64>` captured frames, the rate. `process(context)` runs in the audio thread; the track puts its input bus in the context |
+| `TSheet` (the session) | GUI | Makes recorders and take clips in `start_takes()`, attaches each recorder to its clip and track in the transaction that adds the clips, detaches and finishes them at `transportStopped` and in `split_takes()`, finishes them on the writer's `fileFinished`, drops empty takes, pushes the undo step |
+| `TAudioClip` | GUI + audio | The take's clip holds its recorder (`TRtValue`) while it records and finishes: its length from it, `process()` returns; the view gets it through `recorder()` |
+| `TAudioTrack` | audio | `TRtValue` with its recorder; `process()` puts the audio thread's side of its input bus (`m_inputBus.rt_value()`) in the context, not the GUI-side `get_input_bus()` that `process_capture()` reads today (`:614`) |
 
 The encoding stays as today: `TExportSpecification`, filled by the
 recorder. `TAudioEncodeSettings` gets no new user.
@@ -110,9 +151,9 @@ changes, and the hook is one member. It is not "the clip knows nothing
 about recording" of the concept: the clip knows its length can grow.
 
 With A4 the view keeps its own questions: "is this a take that records"
-becomes `TSheet::is_recording_take(const TAudioClip*)` and
-`recordingFinished` a sheet signal `takeFinished(TAudioClip*)`. That is
-new public API of `TSheet`, used by sheetcanvas and traverso.
+and "is it finished". Since decision 11 the view asks the recorder it got
+from the clip (`is_finishing()`) and connects to its `finished()`, as
+master's `recording_state()` and `recordingFinished`.
 
 The waveform during the recording: the session gives the clip a
 waveform of the recorder's peaks (`set_waveform()`), and keeps the
@@ -121,56 +162,59 @@ peak file before post-processing renamed it.
 
 ## 5. Decision B: stopping and freeing a recorder
 
-The audio thread calls a recorder only while the transport rolls
-(`TSheet::process()`, `:533`). The session detaches only when it does
-not roll: after `transportStopped` (posted after the audio thread
-stopped, `:537-545`) and during a seek (`seek_finished()`, `:893-900`,
-where the detach and the new attach are one transaction ahead of the
-queued `start_transport_rolling(true)`).
+Remon's decisions (2026-11-08, after the step 2 review; they replace the
+first version's shared pointer and stop flag; the transport part changed
+2026-11-09, decision 10):
 
-A cycle can still run with the old snapshot: the transport started
-directly from the GUI thread (`start_transport_rolling(false)`, `:917`)
-before the detach is applied, e.g. play right after a stop. Its frames
-would go into the ended take's file. Two parts:
+- The session owns each recorder as a `std::unique_ptr`; the track and
+  the take's clip read it through a `TRtValue`.
+- At `transportStopped`, when the audio thread no longer rolls, the
+  session detaches the recorders from their tracks and the writers
+  finish their files (`TSheet::stop_takes_at_transport_stop()`), from
+  the controller and from JACK. Master's takes ended at the same moment.
+- A finished recorder is deleted when the audio thread can no longer
+  reach it (decision 12, below).
 
-1. **Stopping.** The session sets the recorder's `std::atomic<bool>`
-   stopped synchronously, before it posts the detach; `process()`
-   returns at once when it is set. This replaces the synchronous
-   `FINISHING_RECORDING` of today and is where T105's atomic goes.
-2. **Freeing.** Options:
-   - B1: the track's snapshot holds a `std::shared_ptr<TAudioRecorder>`;
-     the recorder is no QObject. The session and the snapshot share it;
-     the last one to let go frees it: the session after `fileFinished`,
-     or the message queue worker with the swapped-out snapshot. So the
-     recorder, and its stop flag, live as long as the audio thread can
-     reach them. The writer is not freed through the recorder: once the
-     flag is set the audio thread no longer touches it, so the session
-     removes and deletes it in the GUI thread at `fileFinished`, with the
-     existing `remove_audio_source_from_diskio()`. The recorder's
-     destructor frees only plain memory.
-   - B2: the recorder is a QObject owned by the session, which waits with
-     `TAudioDevice::wait_until_changes_applied()` before it frees the
-     recorders: two cycles in the GUI thread, once per stop.
+The recorder is called only while the transport rolls (`TSheet::process()`
+returns before the tracks). A start before `transportStopped` reached the
+GUI thread rolls with the recorders still attached: frames after the stop
+go into the ended take (T129), as on master. The fix, every GUI transport
+change through the audio thread's queue behind the detach, is T134; it
+was tried on this branch and is kept on `audio-recorder-queue`.
 
-Proposed: **B1** with the stop flag.
+A seek during a recording: the transport does not roll; detach, the end
+of the files and the new takes are one transaction, posted before the
+start that resumes the transport (master's `seek_finished()`).
 
-At project close while takes finish (reachable: `TProject::is_save_to_close()`
-refuses only while rolling, `TProject.cpp:1627-1637`), the session
-removes each writer from its scheduler and closes it synchronously, so
-the file gets its header; the order against `~TProject` (resources
-manager first, `:151-156`) is checked in the implementation.
+The audio thread may read a recorder its track or clip let go of in the
+cycle before that is applied. Its writer is deleted at `fileFinished`,
+which comes after `transportStopped`, when the audio thread no longer
+calls the recorder. The recorder itself goes after `finish_take()`: the
+track's detach and the clip's transaction are in the queue before it, and
+the queue is FIFO; an empty task posted after them has a callback that
+the worker thread runs once the audio thread processed it, and that
+callback calls `deleteLater()`, which deletes the recorder in the GUI
+thread (`TAudioThreadMessageQueue.h`). When the worker's queue is full the
+callback is dropped and counted (`queueOverflowDetected`): the recorder
+leaks, nothing reads freed memory.
 
-Device restart while recording: it goes through the seek path; the
-detach is applied by the next driver's thread, which B1 allows.
+At project close while takes finish (`TProject::is_save_to_close()`
+refuses only while rolling), `~TSheet` removes each writer from its
+scheduler and deletes it, which closes the file with its header. The
+project is off the audio device by then: `TProject::set_project_closed()`
+calls `disconnect_from_audio_device()`, which waits until the audio
+thread let go of the project's client, and only then does the project
+delete itself (`audio_device_removed_client()` -> `deleteLater()`).
 
 ## 6. Out of scope
 
 - `TRecordingSession` out of `TSheet` (decision 4).
 - T107 (refusing edits on a take that records): this branch gives it one
-  question, `TSheet::is_recording_take()`. A take removed from its track,
+  question, `TAudioClip::recorder()`. A take removed from its track,
   or a track removed during a recording, keeps today's behaviour (the
   recorder runs on, resp. a gap); both belong to T107.
-- The race at the start of a recording (`recording-session.md` 5).
+- The race at the start of a recording (`recording-session.md` 5) and
+  stop+play (T129): T134.
 - `TBufferedAudioStreamWriter::m_isRecording`, a plain `bool` between the
   GUI and the DiskIO thread: a new task.
 
@@ -181,11 +225,11 @@ detach is applied by the next driver's thread, which B1 allows.
    device. No behaviour change.
 2. `TAudioRecorder`, `TAudioTrack`'s RT value, the session makes, stops,
    detaches and finishes the recorders; the clip's recording code goes;
-   the view and the resources widget ask the sheet. One commit: the
+   the view asks the clip's recorder. One commit: the
    clip's code and the recorder cannot run side by side without a second
    code path.
 3. Headless test of `TAudioRecorder` in `tests/recording/` (writer into a
-   temporary directory, latency drop, count, stop flag, empty take). The
+   temporary directory, latency drop, count, empty take). The
    session logic in `TSheet` stays runtime-tested.
 
 Each choice of the implementation goes to `doc/decisions.md`. Each
