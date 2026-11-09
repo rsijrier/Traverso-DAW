@@ -52,7 +52,7 @@ public:
         : m_buildSnapshot(std::move(buildSnapshot))
         , m_guiSnapshot(initialSnapshot)
         , m_guiSnapshotOutdated(false)
-        , m_rtSide(std::make_shared<RtSide>(RtSide{std::move(initialSnapshot)}))
+        , m_rtSide(std::make_shared<RtSide>(RtSide{initialSnapshot}))
     {
         Q_ASSERT(m_buildSnapshot);
     }
@@ -125,6 +125,8 @@ private:
 
     BuildSnapshot                    m_buildSnapshot;
     mutable std::shared_ptr<const T> m_guiSnapshot;
+    // true: the one-argument constructor has no snapshot until the first
+    // change; the two-argument one starts with its initial snapshot
     mutable bool                     m_guiSnapshotOutdated{true};
     std::shared_ptr<RtSide>          m_rtSide;
 };
