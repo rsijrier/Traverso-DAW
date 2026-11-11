@@ -77,7 +77,7 @@ TAudioClip::TAudioClip(const QString& name)
     m_audio.get_fader()->automate_port(0, true);
     // Its state shows its gain; muted, it reads nothing from disk until unmuted
     connect(&m_audio, &TAudioProcessingNode::gainChanged, this, &TAudioClip::stateChanged);
-    connect(&m_audio, &TAudioProcessingNode::muteChanged, this, &TAudioClip::set_sources_active_state);
+    connect(&m_audio, &TAudioProcessingNode::muteChanged, this, &TAudioClip::process_callbacks_changed);
 
     update_global_configuration();
     connect(&config(), &TConfig::configChanged, this, &TAudioClip::update_global_configuration);
@@ -279,36 +279,26 @@ void TAudioClip::toggle_lock()
     emit lockChanged();
 }
 
-void TAudioClip::track_audible_state_changed()
+void TAudioClip::process_callbacks_changed()
 {
-    set_sources_active_state();
+    if (m_track) {
+        // Joins the transaction of a larger change, if one is open
+        TRtTransaction transaction;
+        m_track->build_process_callbacks(transaction);
+    }
 }
 
-void TAudioClip::set_sources_active_state()
+bool TAudioClip::plays_on_track() const
 {
-    if (! m_track) {
-        return;
-    }
+    const bool stopSyncDueMove = m_isMoving && !m_syncDuringDrag;
+    return !m_recorder && !m_audio.is_muted() && !stopSyncDueMove;
+}
 
-    if (! m_readSource) {
-        return;
+void TAudioClip::set_source_active(bool active)
+{
+    if (m_readSource) {
+        m_readSource->set_active(active);
     }
-
-    bool stopSyncDueMove;
-    if (m_isMoving && m_syncDuringDrag) {
-        stopSyncDueMove = false;
-    } else if (m_isMoving && !m_syncDuringDrag){
-        stopSyncDueMove = true;
-    } else {
-        stopSyncDueMove = false;
-    }
-
-    if ( m_track->audio()->is_muted() || m_track->is_muted_by_solo() || m_audio.is_muted() || stopSyncDueMove) {
-        m_readSource->set_active(false);
-    } else {
-        m_readSource->set_active(true);
-    }
-
 }
 
 void TAudioClip::removed_from_track()
@@ -466,11 +456,6 @@ void TAudioClip::set_selected(bool /*selected*/)
 //
 int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
 {
-    // A take that is recorded has no file to read yet
-    if (m_recorder.rt_value()) {
-        return 0;
-    }
-
     // Handle silence clips
     if (get_channel_count() == 0) {
         return 0;
@@ -482,7 +467,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     AudioBus* bus = context.get_ringbuffer_read_bus();
 
     if (!m_isReadSourceValid) {
-        return -1;
+        return 0;
     }
 
     if (!m_readSource->is_active()) {
@@ -641,12 +626,12 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
         m_sourceEndLocation = rs->get_length();
     }
 
-    set_sources_active_state();
+    process_callbacks_changed();
 
     // A take that is recorded keeps the recording's waveform: its peak file is
     // the recording's part file until post-processing renames it, and a
     // build of it would be a second writer of the same peak file
-    if (!m_recorder.gui_value()) {
+    if (!m_recorder) {
         delete m_waveform;
         m_waveform = nullptr;
         if (m_isReadSourceValid) {
@@ -683,26 +668,26 @@ uint TAudioClip::get_channel_count( ) const T_REALTIME_SAFE
 
 TTimeRef TAudioClip::get_length() const
 {
-    if (const TAudioRecorder* recorder = m_recorder.gui_value()) {
-        return recorder->captured_length();
+    if (m_recorder) {
+        return m_recorder->captured_length();
     }
     return m_location->get_length();
 }
 
-void TAudioClip::start_take(const TAudioRecorder* recorder, TRtTransaction& transaction)
+void TAudioClip::start_take(const TAudioRecorder* recorder)
 {
-    Q_ASSERT(recorder && !m_recorder.gui_value());
+    Q_ASSERT(recorder && !m_recorder);
     m_isTake = true;
-    m_recorder.set(recorder, transaction);
+    m_recorder = recorder;
     // Painted from level 0 of its peak file until the take is finished
     delete m_waveform;
     m_waveform = new TWaveform(recorder->peaks());
 }
 
-void TAudioClip::take_file_written(TBufferedAudioStreamReader* source, TRtTransaction& transaction)
+void TAudioClip::take_file_written(TBufferedAudioStreamReader* source)
 {
-    Q_ASSERT(m_recorder.gui_value() && source);
-    m_recorder.set(nullptr, transaction);
+    Q_ASSERT(m_recorder && source);
+    m_recorder = nullptr;
     // An empty range: set_audio_source() takes the whole file
     m_sourceEndLocation = m_sourceStartLocation;
     set_audio_source(source);
@@ -748,14 +733,10 @@ void TAudioClip::attach_to_sheet()
 //      thread, but we use m_track in ::process(). Could this result in an invalid pointer?
 void TAudioClip::set_track( TAudioTrack * track )
 {
-    if (m_track) {
-        disconnect(m_track, &TTrack::audibleStateChanged, this, &TAudioClip::track_audible_state_changed);
-    }
-
+    // The track's own mute and solo build its process callbacks
+    // (TAudioTrack::init()); the clip is in them once it is in the track's
+    // clips
     m_track = track;
-
-    connect(m_track, &TTrack::audibleStateChanged, this, &TAudioClip::track_audible_state_changed);
-    set_sources_active_state();
 }
 
 bool TAudioClip::is_selected( )
@@ -901,7 +882,7 @@ void TAudioClip::set_as_moving(bool moving)
 {
     m_isMoving = moving;
     m_location->set_snappable(!m_isMoving);
-    set_sources_active_state();
+    process_callbacks_changed();
 
     // if moving is false, then the user stopped moving this audioclip
     // this is the point where we have to emit locationChanged() to notify

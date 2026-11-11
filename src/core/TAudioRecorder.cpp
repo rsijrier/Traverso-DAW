@@ -3,17 +3,19 @@
 
 #include "TAudioRecorder.h"
 
+#include "AudioBus.h"
 #include "TBufferedAudioStreamWriter.h"
 #include "TExportSpecification.h"
 #include "TLog.h"
 #include "TRecordingLatency.h"
 #include "TRecordingSettings.h"
 
-std::unique_ptr<TAudioRecorder> TAudioRecorder::create(const QString& dir, const QString& fileName, uint channelCount, uint fileRate,
-                                                       const TRecordingSettings& settings, const TRecordingDevice& device,
-                                                       bool hardwareInput)
+std::unique_ptr<TAudioRecorder> TAudioRecorder::create(const QString& dir, const QString& fileName, AudioBus* inputBus,
+                                                       uint fileRate, const TRecordingSettings& settings,
+                                                       const TRecordingDevice& device, bool hardwareInput)
 {
-    Q_ASSERT(channelCount > 0);
+    Q_ASSERT(inputBus && inputBus->get_channel_count() > 0);
+    const uint channelCount = inputBus->get_channel_count();
 
     // What is played comes in the capture plus the playback latency after
     // the moment it belongs to: the writer drops that many frames first, so
@@ -47,11 +49,13 @@ std::unique_ptr<TAudioRecorder> TAudioRecorder::create(const QString& dir, const
     writer->set_recording(true);
     writer->set_frames_to_drop(compensation);
 
-    return std::unique_ptr<TAudioRecorder>(new TAudioRecorder(std::move(writer), compensation, device.rate));
+    return std::unique_ptr<TAudioRecorder>(new TAudioRecorder(std::move(writer), inputBus, compensation, device.rate));
 }
 
-TAudioRecorder::TAudioRecorder(std::unique_ptr<TBufferedAudioStreamWriter> writer, qint64 compensation, uint rate)
+TAudioRecorder::TAudioRecorder(std::unique_ptr<TBufferedAudioStreamWriter> writer, AudioBus* inputBus, qint64 compensation,
+                               uint rate)
     : m_writer(std::move(writer))
+    , m_inputBus(inputBus)
     , m_compensation(compensation)
     , m_rate(rate)
 {
@@ -59,8 +63,9 @@ TAudioRecorder::TAudioRecorder(std::unique_ptr<TBufferedAudioStreamWriter> write
 
 TAudioRecorder::~TAudioRecorder() = default;
 
-void TAudioRecorder::process(TProcessContext& context) T_REALTIME_SAFE
+int TAudioRecorder::process(TProcessContext& context) T_REALTIME_SAFE
 {
+    context.set_ringbuffer_write_bus(m_inputBus);
     const nframes_t written = m_writer->ringbuffer_write(context);
     m_captured.fetch_add(written, std::memory_order_relaxed);
 
@@ -68,6 +73,7 @@ void TAudioRecorder::process(TProcessContext& context) T_REALTIME_SAFE
     if (written != toWrite) {
         TLOG_RT_W("recording", "recording buffer: could only write {} of {} frames", written, toWrite);
     }
+    return 0;
 }
 
 void TAudioRecorder::finish_file()

@@ -106,7 +106,8 @@ static float ramp(qint64 frame, uint channel)
 }
 
 // The audio thread's side, as a track's process() and the sheet's tick: the
-// ramp into the bus, the bus into the recorder, as many cycles as asked
+// ramp into the bus (the recorder's input bus), the recorder's process callback, as many
+// cycles as asked
 struct Input
 {
     TIOScheduler& scheduler;
@@ -130,7 +131,6 @@ struct Input
                 samples[frame] = ramp(nextFrame + frame, channel);
             }
         }
-        context.set_ringbuffer_write_bus(&bus);
         take->process(context);
         nextFrame += nframes;
         cyclesLeft.fetch_sub(1);
@@ -166,7 +166,7 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
     std::printf("-- %s\n", take.name);
     const TRecordingSettings settings;   // WAV (float), latency compensated
     const TRecordingDevice device{Rate, BufferSize, CaptureLatency, PlaybackLatency};
-    std::unique_ptr<TAudioRecorder> recorder = TAudioRecorder::create(dir, QString::fromUtf8(take.name), ChannelCount, Rate, settings,
+    std::unique_ptr<TAudioRecorder> recorder = TAudioRecorder::create(dir, QString::fromUtf8(take.name), &input.bus, Rate, settings,
                                                                       device, take.hardwareInput);
     check(recorder != nullptr, "the recorder prepares its file");
     if (!recorder) {

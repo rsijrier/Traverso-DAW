@@ -1646,6 +1646,11 @@ From the GPU waveform test program, clip edges in variant A (branch
     (`TRecordingSession` in core).
   - Measure before and after: includes per file, the code lines per
     class.
+  - Question for the session (Remon, 2026-11-11, from the track
+    process-callback PoC): a take's recorder gets its track's input bus
+    when it is made, so an input change during a take does not reach that
+    take (`doc/design/track-process-callbacks.md`). Does the session follow
+    an input change (end the take, start a new one), or does it stay so?
 - **Note for `TClip`** (Remon, 2026-11-06; `TClip` is planned in his
   brainstorm "Traverso begrippen voor tools, edits en de virtuele cursor",
   § Klassen en ids: `TTimeLineEntity` → `TSplitableTimeLineEntity` → a thin

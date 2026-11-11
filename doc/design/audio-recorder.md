@@ -110,10 +110,10 @@ session keeps.
 |---|---|---|
 | `TRecordingSettings` (core, value struct) | GUI | The user's settings, filled once in `prepare_recording()`: file format, WavPack options, latency compensation on/off, extra latency. Every take of one recording gets the same |
 | Device facts | GUI | Rate, block size, capture and playback latency: read in every `start_takes()`, also after a seek, so the takes after a rate change are written at the new rate (`recording-session.md` 1.2 and 4) |
-| `TAudioRecorder` (core) | GUI + audio | One take: the writer, its peak stream, the frames to drop, `std::atomic<qint64>` captured frames, the rate. `process(context)` runs in the audio thread; the track puts its input bus in the context |
+| `TAudioRecorder` (core) | GUI + audio | One take: the writer, its peak stream, the frames to drop, `std::atomic<qint64>` captured frames, the rate. `process(context)` runs in the audio thread; the track puts its input bus in the context. *Since `track-process-callbacks.md`: it gets the track's input bus at its creation and is one of its track's process callbacks* |
 | `TSheet` (the session) | GUI | Makes recorders and take clips in `start_takes()`, attaches each recorder to its clip and track in the transaction that adds the clips, detaches and finishes them at `transportStopped` and in `split_takes()`, finishes them on the writer's `fileFinished`, drops empty takes, pushes the undo step |
-| `TAudioClip` | GUI + audio | The take's clip holds its recorder (`TRtValue`) while it records and finishes: its length from it, `process()` returns; the view gets it through `recorder()` |
-| `TAudioTrack` | audio | `TRtValue` with its recorder; `process()` puts the audio thread's side of its input bus (`m_inputBus.rt_value()`) in the context, not the GUI-side `get_input_bus()` that `process_capture()` reads today (`:614`) |
+| `TAudioClip` | GUI + audio | The take's clip holds its recorder (`TRtValue`) while it records and finishes: its length from it, `process()` returns; the view gets it through `recorder()`. *Since `track-process-callbacks.md`: a plain pointer, the clip is not in its track's process callbacks while it has one* |
+| `TAudioTrack` | audio | `TRtValue` with its recorder; `process()` puts the audio thread's side of its input bus (`m_inputBus.rt_value()`) in the context, not the GUI-side `get_input_bus()` that `process_capture()` reads today (`:614`). *Since `track-process-callbacks.md`: the recorder is one of the track's process callbacks* |
 
 The encoding stays as today: `TExportSpecification`, filled by the
 recorder. `TAudioEncodeSettings` gets no new user.

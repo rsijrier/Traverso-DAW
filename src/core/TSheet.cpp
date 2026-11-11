@@ -1026,7 +1026,7 @@ void TSheet::start_takes()
         if (!clip) {
             continue;
         }
-        std::unique_ptr<TAudioRecorder> recorder = start_take(track, clip, fileName, recordingDevice, transaction);
+        std::unique_ptr<TAudioRecorder> recorder = start_take(track, clip, fileName, recordingDevice);
         if (!recorder) {
             resources_manager()->destroy_clip(clip);
             continue;
@@ -1053,7 +1053,7 @@ void TSheet::start_takes()
 // The take's file, its recorder and its clip's source; nullptr when the take
 // cannot start, the user is told why
 std::unique_ptr<TAudioRecorder> TSheet::start_take(TAudioTrack* track, TAudioClip* clip, const QString& fileName,
-                                                   const TRecordingDevice& device, TRtTransaction& transaction)
+                                                   const TRecordingDevice& device)
 {
     AudioBus* bus = track->get_input_bus();
     Q_ASSERT(bus);
@@ -1066,14 +1066,14 @@ std::unique_ptr<TAudioRecorder> TSheet::start_take(TAudioTrack* track, TAudioCli
     TBufferedAudioStreamReader* source = resources_manager()->create_recording_source(get_audio_sources_dir(), clip->get_name(),
                                                                                        fileName, channelCount, object_id());
     std::unique_ptr<TAudioRecorder> recorder = TAudioRecorder::create(
-        get_audio_sources_dir(), fileName, channelCount,
+        get_audio_sources_dir(), fileName, bus,
         m_project->project_rate(), m_sessionSettings, device, bus->get_bus_type() == AudioBus::BusIsHardware);
     if (!recorder) {
         tInformUser().warning(tr("Track %1 does not record: its file could not be created").arg(track->get_name()));
         return nullptr;
     }
 
-    clip->start_take(recorder.get(), transaction);
+    clip->start_take(recorder.get());
     resources_manager()->set_source_for_clip(clip, source);
 
     add_audio_source_to_diskio(recorder->writer());
@@ -1256,7 +1256,7 @@ void TSheet::finish_take(TAudioRecorder* recorder)
 
     {
         TRtTransaction transaction;
-        clip->take_file_written(source, transaction);
+        clip->get_track()->take_file_written(clip, source, transaction);
     }
     // Ours from here; deleted at the end
     it->recorder.release();

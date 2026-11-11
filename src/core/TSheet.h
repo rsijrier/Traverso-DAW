@@ -182,7 +182,7 @@ private:
     TRecordingSettings m_sessionSettings;
     void start_takes();
     std::unique_ptr<TAudioRecorder> start_take(TAudioTrack* track, TAudioClip* clip, const QString& fileName,
-                                               const TRecordingDevice& device, TRtTransaction& transaction);
+                                               const TRecordingDevice& device);
     void split_takes();
     void detach_takes(TRtTransaction& transaction);
     void finish_take_files();
