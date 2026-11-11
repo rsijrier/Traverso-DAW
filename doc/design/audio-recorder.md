@@ -187,9 +187,11 @@ of the files and the new takes are one transaction, posted before the
 start that resumes the transport (master's `seek_finished()`).
 
 The audio thread may read a recorder its track or clip let go of in the
-cycle before that is applied. Its writer is deleted at `fileFinished`,
-which comes after `transportStopped`, when the audio thread no longer
-calls the recorder. The recorder itself goes after `finish_take()`: the
+cycle before that is applied. The recorder owns its writer; at
+`fileFinished`, which comes after `transportStopped`, when the audio
+thread no longer calls the recorder, the session takes the writer out of
+the disk io, and the writer goes with the recorder. The recorder goes
+after `finish_take()`: the
 track's detach and the clip's transaction are in the queue before it, and
 the queue is FIFO; an empty task posted after them has a callback that
 the worker thread runs once the audio thread processed it, and that
@@ -200,7 +202,8 @@ leaks, nothing reads freed memory.
 
 At project close while takes finish (`TProject::is_save_to_close()`
 refuses only while rolling), `~TSheet` removes each writer from its
-scheduler and deletes it, which closes the file with its header. The
+scheduler and deletes the recorders, whose writers close the files with
+their headers. The
 project is off the audio device by then: `TProject::set_project_closed()`
 calls `disconnect_from_audio_device()`, which waits until the audio
 thread let go of the project's client, and only then does the project

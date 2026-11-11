@@ -1251,7 +1251,7 @@ void TSheet::finish_take(TAudioRecorder* recorder)
         add_audio_source_to_diskio(source);
     }
 
-    // The audio thread no longer reaches it: the recorder was stopped first
+    // The writer is done: out of the disk io, it goes with the recorder
     remove_audio_source_from_diskio(recorder->writer());
 
     {
@@ -1286,7 +1286,8 @@ void TSheet::finish_take(TAudioRecorder* recorder)
 }
 
 // A project closed while takes still finish their files: each file gets
-// what was written and its header now (the writer's destructor closes it).
+// what was written and its header now (the writer's destructor closes it,
+// with its recorder).
 // The project is off the audio device by now (TProject::set_project_closed()
 // waits for it before the project deletes itself), so nothing writes.
 void TSheet::close_running_takes()
@@ -1365,9 +1366,8 @@ void TSheet::add_audio_source_to_diskio(TBufferedAudioStreamWriter *source) cons
 }
 
 void TSheet::remove_audio_source_from_diskio(TBufferedAudioStreamWriter *source) const {
-    // Once the scheduler let go of it
+    // Returns once the scheduler let go of it; its recorder deletes it
     m_writeScheduler->remove_stream(source);
-    delete source;
 }
 
 int TSheet::get_read_lowest_buffer_fill()

@@ -38,25 +38,26 @@ std::unique_ptr<TAudioRecorder> TAudioRecorder::create(const QString& dir, const
     spec.set_export_end_location(TTimeRef());
     spec.set_export_file_name(fileName);
 
-    auto* writer = new TBufferedAudioStreamWriter(spec.get_export_dir(), spec.get_export_file_name());
+    auto writer = std::make_unique<TBufferedAudioStreamWriter>(spec.get_export_dir(), spec.get_export_file_name());
     if (writer->prepare_file(&spec, device.rate) == -1) {
         TLOG_E("recording", "{}: preparing the file failed", fileName.toStdString());
-        delete writer;
         return nullptr;
     }
     writer->set_process_peaks(true);
     writer->set_recording(true);
     writer->set_frames_to_drop(compensation);
 
-    return std::unique_ptr<TAudioRecorder>(new TAudioRecorder(writer, compensation, device.rate));
+    return std::unique_ptr<TAudioRecorder>(new TAudioRecorder(std::move(writer), compensation, device.rate));
 }
 
-TAudioRecorder::TAudioRecorder(TBufferedAudioStreamWriter* writer, qint64 compensation, uint rate)
-    : m_writer(writer)
+TAudioRecorder::TAudioRecorder(std::unique_ptr<TBufferedAudioStreamWriter> writer, qint64 compensation, uint rate)
+    : m_writer(std::move(writer))
     , m_compensation(compensation)
     , m_rate(rate)
 {
 }
+
+TAudioRecorder::~TAudioRecorder() = default;
 
 void TAudioRecorder::process(TProcessContext& context) T_REALTIME_SAFE
 {

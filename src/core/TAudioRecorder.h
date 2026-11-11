@@ -28,7 +28,8 @@ struct TRecordingSettings;
  * audio thread while the transport rolls (TAudioTrack::attach_recorder()). The
  * session detaches it at the stop, finishes its file when the transport
  * stopped, and at the writer's fileFinished() takes the writer out of the disk
- * io and deletes it. Once the take's clip reads the file, the session calls
+ * io; the writer goes with the recorder. Once the take's clip reads the file,
+ * the session calls
  * file_opened() and deletes the recorder after the audio thread applied the
  * transactions that let go of it (doc/design/audio-recorder.md, section 5).
  */
@@ -44,6 +45,8 @@ public:
     static std::unique_ptr<TAudioRecorder> create(const QString& dir, const QString& fileName, uint channelCount, uint fileRate,
                                                   const TRecordingSettings& settings, const TRecordingDevice& device,
                                                   bool hardwareInput);
+    // GUI thread, once the writer is out of the disk io
+    ~TAudioRecorder() override;
 
     // Audio thread: the frames of this cycle of the context's write bus (the
     // track's input) into the writer
@@ -53,9 +56,8 @@ public:
     // writes what it has and then emits fileFinished()
     void finish_file();
 
-    // GUI thread. The writer's (writer(), peaks(), file_name(), is_empty())
-    // until the session deleted it after fileFinished()
-    TBufferedAudioStreamWriter* writer() const { return m_writer; }
+    // GUI thread: the recorder's writer, and what it knows
+    TBufferedAudioStreamWriter* writer() const { return m_writer.get(); }
     std::shared_ptr<TPeakStream> peaks() const;
     QString file_name() const;
     // The take's length while it records: what was captured past the
@@ -70,14 +72,14 @@ public:
     bool is_empty() const;
 
 private:
-    TAudioRecorder(TBufferedAudioStreamWriter* writer, qint64 compensation, uint rate);
+    TAudioRecorder(std::unique_ptr<TBufferedAudioStreamWriter> writer, qint64 compensation, uint rate);
 
     // Traverso is built for 32-bit ARM too
     static_assert(std::atomic<qint64>::is_always_lock_free, "written in the audio thread");
 
-    // The session's: valid until it deletes it at fileFinished(), which comes
-    // after finish_file(), so the audio thread no longer reaches it then
-    TBufferedAudioStreamWriter* m_writer;
+    // In the disk io from the session's add until its remove at fileFinished()
+    // (or at project close); deleted with the recorder
+    const std::unique_ptr<TBufferedAudioStreamWriter> m_writer;
     // Audio thread the only writer, the GUI thread reads it
     std::atomic<qint64>         m_captured{0};
     const qint64                m_compensation;
