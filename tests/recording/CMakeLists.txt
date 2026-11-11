@@ -13,3 +13,16 @@ add_executable(traverso_recording_command_test test_recording_command.cpp ${CMAK
 target_include_directories(traverso_recording_command_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
 target_link_libraries(traverso_recording_command_test PRIVATE traverso_compiler_settings Qt6::Gui Qt6::Core)
 add_test(NAME recording_command COMMAND traverso_recording_command_test)
+
+# Headless test of TAudioRecorder: takes recorded by the Dummy driver's
+# cycles, the writer on the real write scheduler; the recorder's and the
+# writer's own sources, not traversocore
+add_executable(traverso_audio_recorder_test test_audio_recorder.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.h ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.h ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.cpp)
+get_target_property(TRAVERSO_CORE_INCLUDES traversocore INCLUDE_DIRECTORIES)
+target_include_directories(traverso_audio_recorder_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+target_link_libraries(traverso_audio_recorder_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
+add_test(NAME audio_recorder COMMAND traverso_audio_recorder_test)

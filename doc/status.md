@@ -449,6 +449,20 @@ Other open tasks:
   dialog takes the configured backend (`Conversion/Resampler`), but a
   recording keeps the constructor's soxr whatever the config says. Choosing
   the backend in the GUI is planned (settings page).
+- **T137 Split `TExportSpecification`: the file apart from the project
+  export** (Remon, 2026-11-11; proposed low). One class holds two things:
+  what a written file is (format, rate, channels, block size, the extra
+  formats, `get_encode_settings()`), all a writer needs for a recording,
+  an import or a merge; and the export of a project (sheets and ranges,
+  `prepare_export()`, the CD's table of contents, `is_valid()`'s warnings
+  through `tInformUser()`), which needs `TProject`, `TSession` and
+  `TTimeLineRuler`. Because of the second part every writer depends on the
+  project: the headless `TAudioRecorder` test
+  (`tests/recording/test_audio_recorder.cpp`) defines those functions as
+  stubs that abort. After the split the writer takes only the file part and
+  the stubs go. Overlap: T41 (export through the bounce track, which
+  reworks the project export), T45 (the encoder's defaults, made by
+  `TExportSpecification` today). Advice: with or after T41.
 - **T46 FLAC 8 bit reports 2^32 - 1 frames** (proposed medium): a FLAC file
   written by `TAudioWriter` at 8 bit reads back with a frame count of
   4294967295 (writer or reader, libsndfile; 16 and 24 bit are right). Found

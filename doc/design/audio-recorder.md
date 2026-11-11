@@ -233,7 +233,9 @@ delete itself (`audio_device_removed_client()` -> `deleteLater()`).
    code path.
 3. Headless test of `TAudioRecorder` in `tests/recording/` (writer into a
    temporary directory, latency drop, count, empty take). The
-   session logic in `TSheet` stays runtime-tested.
+   session logic in `TSheet` stays runtime-tested. Done in
+   `tests/recording/test_audio_recorder.cpp`: the Dummy driver's cycles
+   and the real write scheduler.
 
 Each choice of the implementation goes to `doc/decisions.md`. Each
 commit builds with GCC and Clang, ctest green. Runtime test before the

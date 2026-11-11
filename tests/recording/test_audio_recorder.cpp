@@ -1,0 +1,295 @@
+// SPDX-FileCopyrightText: 2026 Remon Sijrier
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// Headless test of TAudioRecorder (doc/design/audio-recorder.md): a take
+// recorded by the Dummy driver's cycles into a file in a temporary
+// directory, its writer on the real write scheduler. The input is a ramp,
+// every sample the number of its frame, so the file shows which frames it
+// holds. Checked: the length while it records (the count past the latency
+// compensation), the frames in the file and the first of them (the
+// compensation dropped), an empty take (stopped at once, or within the
+// compensation), finished() once. The session around it (TSheet) is
+// runtime-tested.
+
+#include "AudioBus.h"
+#include "TAudioBusConfiguration.h"
+#include "TAudioBuffer.h"
+#include "TAudioDevice.h"
+#include "TAudioDeviceClient.h"
+#include "TAudioDeviceSetup.h"
+#include "TAudioReader.h"
+#include "TAudioRecorder.h"
+#include "TBufferedAudioStreamWriter.h"
+#include "TInformUser.h"
+#include "TIOScheduler.h"
+#include "TPeakCache.h"
+#include "TProcessContext.h"
+#include "TProject.h"
+#include "TRecordingLatency.h"
+#include "TRecordingSettings.h"
+#include "TSession.h"
+#include "TTimeLineRuler.h"
+#include "TWaveform.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QThread>
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+
+// What the writer needs of core. TExportSpecification's project export
+// (prepare_export(), the CD's table of contents) and its warnings for a
+// specification that is not valid are not reached by a recording. They go
+// when the file's part of TExportSpecification is split off (T137).
+[[noreturn]] static void not_reached(const char* what)
+{
+    std::printf("not reached in this test: %s\n", what);
+    std::abort();
+}
+TInformUser& tInformUser()
+{
+    not_reached("tInformUser()");
+}
+void TInformUser::warning(const QString&)
+{
+    not_reached("TInformUser::warning()");
+}
+QString TProject::get_title() const { not_reached("TProject"); }
+QString TProject::get_discid() const { not_reached("TProject"); }
+QString TProject::get_performer() const { not_reached("TProject"); }
+QString TProject::get_arranger() const { not_reached("TProject"); }
+QString TProject::get_songwriter() const { not_reached("TProject"); }
+QString TProject::get_message() const { not_reached("TProject"); }
+QString TProject::get_upc_ean() const { not_reached("TProject"); }
+int TProject::get_genre() { not_reached("TProject"); }
+TTimeLineRuler* TSession::get_timeline_ruler() const
+{
+    not_reached("TSession::get_timeline_ruler()");
+}
+QString TTimeLineRuler::get_cdrdao_tracklist(TExportSpecification*, QString, bool)
+{
+    not_reached("TTimeLineRuler::get_cdrdao_tracklist()");
+}
+// The writer's peak file: TWaveform.cpp's own line
+QString TWaveform::peak_path(const TBufferedAudioStream* source)
+{
+    return TPeakCache::path_for(source->get_filename());
+}
+
+static int failures = 0;
+
+static void check(bool ok, const char* what)
+{
+    std::printf("%s: %s\n", what, ok ? "ok" : "FAILED");
+    if (!ok) {
+        ++failures;
+    }
+}
+
+static constexpr uint Rate = 48000;
+static constexpr nframes_t BufferSize = 256;
+static constexpr uint ChannelCount = 2;
+// What ALSA reports at 256 frames and 3 periods (test_recording_latency.cpp)
+static constexpr nframes_t CaptureLatency = 256;
+static constexpr nframes_t PlaybackLatency = 512;
+// 2^24: a float holds every frame number below it exactly
+static constexpr float RampScale = 16777216.0f;
+
+static float ramp(qint64 frame, uint channel)
+{
+    // The second channel is the first one negated: the channels stay apart
+    return (channel == 0 ? 1.0f : -1.0f) * float(frame) / RampScale;
+}
+
+// The audio thread's side, as a track's process() and the sheet's tick: the
+// ramp into the bus, the bus into the recorder, as many cycles as asked
+struct Input
+{
+    TIOScheduler& scheduler;
+    AudioBus& bus;
+    std::atomic<TAudioRecorder*> recorder{nullptr};
+    std::atomic<int> cyclesLeft{0};
+    // Set by the GUI thread before recorder, read by the audio thread after it
+    qint64 nextFrame{0};
+
+    int process(TProcessContext& context) T_REALTIME_SAFE
+    {
+        scheduler.tick();
+        TAudioRecorder* take = recorder.load(std::memory_order_acquire);
+        if (!take || cyclesLeft.load() <= 0) {
+            return 0;
+        }
+        const nframes_t nframes = context.get_nframes_to_process();
+        for (uint channel = 0; channel < ChannelCount; ++channel) {
+            audio_sample_t* samples = bus.get_buffer(channel).get_data(nframes);
+            for (nframes_t frame = 0; frame < nframes; ++frame) {
+                samples[frame] = ramp(nextFrame + frame, channel);
+            }
+        }
+        context.set_ringbuffer_write_bus(&bus);
+        take->process(context);
+        nextFrame += nframes;
+        cyclesLeft.fetch_sub(1);
+        return 0;
+    }
+};
+
+// Lets the device, the scheduler and the queued signals run until done() or
+// 5 seconds
+template <typename Done>
+static bool wait_for(QCoreApplication& app, Done done)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!done() && timer.elapsed() < 5000) {
+        app.processEvents();
+        QThread::msleep(2);
+    }
+    return done();
+}
+
+struct Take
+{
+    const char* name;
+    bool hardwareInput;
+    int cycles;
+};
+
+// One take as the session runs it: create, into the write scheduler, cycles,
+// detached, finish_file(), fileFinished(), out of the scheduler, the file
+static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input, const QString& dir, const Take& take)
+{
+    std::printf("-- %s\n", take.name);
+    const TRecordingSettings settings;   // WAV (float), latency compensated
+    const TRecordingDevice device{Rate, BufferSize, CaptureLatency, PlaybackLatency};
+    std::unique_ptr<TAudioRecorder> recorder = TAudioRecorder::create(dir, QString::fromUtf8(take.name), ChannelCount, Rate, settings,
+                                                                      device, take.hardwareInput);
+    check(recorder != nullptr, "the recorder prepares its file");
+    if (!recorder) {
+        return;
+    }
+
+    const qint64 compensation = take.hardwareInput ? qint64(CaptureLatency + PlaybackLatency) : 0;
+    const qint64 captured = qint64(take.cycles) * BufferSize;
+    const qint64 expected = TRecordingLatency::visible_frames(captured, compensation);
+
+    TBufferedAudioStreamWriter* writer = recorder->writer();
+    bool fileFinished = false;
+    QObject::connect(writer, &TBufferedAudioStreamWriter::fileFinished, &app, [&fileFinished]() { fileFinished = true; });
+    int finished = 0;
+    QObject::connect(recorder.get(), &TAudioRecorder::finished, &app, [&finished]() { ++finished; });
+    scheduler.add_stream(writer);
+
+    check(recorder->captured_length() == TTimeRef(), "nothing captured before the first cycle");
+    input.nextFrame = 0;
+    input.cyclesLeft.store(take.cycles);
+    input.recorder.store(recorder.get(), std::memory_order_release);
+    check(wait_for(app, [&] { return input.cyclesLeft.load() <= 0; }), "the cycles ran");
+    // Detached: the audio thread checks cyclesLeft before it calls process()
+    input.recorder.store(nullptr);
+    check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length is what was captured past the compensation");
+
+    check(!recorder->is_finishing(), "not finishing while it records");
+    recorder->finish_file();
+    check(recorder->is_finishing(), "finishing after finish_file()");
+    check(wait_for(app, [&] { return fileFinished; }), "the writer finishes the file");
+    check(recorder->is_empty() == (expected == 0), expected == 0 ? "the take is empty" : "the take is not empty");
+    check(writer->get_written_frames() == expected, "the file holds the length's frames");
+    const QString fileName = recorder->file_name();
+    check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length stays after the file is finished");
+
+    // As TSheet::finish_take(): out of the scheduler (the writer goes with
+    // the recorder), the clip opens the file, then file_opened()
+    scheduler.remove_stream(writer);
+    recorder->file_opened();
+    check(finished == 1, "finished() once, at file_opened()");
+
+    if (expected == 0) {
+        return;
+    }
+    auto reader = TAudioReader::open(fileName);
+    check(reader.has_value(), "the file opens");
+    if (!reader) {
+        return;
+    }
+    check((*reader)->file_frame_count() == nframes_t(expected), "the file's frame count is the length");
+    TAudioBuffer buffer;
+    buffer.check_capacity(nframes_t(expected), ChannelCount);
+    const TAudioFileResult read = (*reader)->read_file_frames(buffer, 0, nframes_t(expected));
+    check(read.frames == nframes_t(expected), "the file reads");
+    bool right = true;
+    for (uint channel = 0; channel < ChannelCount; ++channel) {
+        const audio_sample_t* samples = buffer.get_channel_buffer(channel).get_data(nframes_t(expected));
+        for (qint64 frame = 0; frame < expected; ++frame) {
+            right = right && samples[frame] == ramp(compensation + frame, channel);
+        }
+    }
+    check(right, "the file starts with the first frame past the compensation, every frame in order");
+}
+
+static TAudioDeviceSetup dummy_setup()
+{
+    TAudioDeviceSetup setup;
+    setup.set_driver_type("Dummy");
+    setup.set_sample_rate(Rate);
+    setup.set_buffer_size(BufferSize);
+    return setup;
+}
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    QTemporaryDir dir;
+    if (!dir.isValid()) {
+        std::printf("no temporary directory\n");
+        return 1;
+    }
+    // The takes' peaks into the temporary directory, not the user's cache
+    TPeakCache::set_directory(dir.filePath(QStringLiteral("peaks")));
+
+    TAudioDevice device;
+    device.set_parameters(dummy_setup());
+    check(device.get_buffer_size() == BufferSize, "the Dummy driver starts");
+
+    TIOScheduler scheduler;
+    scheduler.set_output_sample_rate(Rate);
+    scheduler.set_buffer_size(BufferSize);
+    scheduler.start();
+
+    TAudioBusConfiguration config;
+    config.name = QStringLiteral("test input");
+    config.type = QStringLiteral("input");
+    config.bustype = QStringLiteral("software");
+    config.channelcount = int(ChannelCount);
+    config.isInternalBus = true;
+    {
+        AudioBus bus(device, config);
+        Input input{scheduler, bus};
+        TAudioDeviceClient client(QStringLiteral("test recorder"));
+        client.set_process_callback(TProcessCallBack::from_method<Input, &Input::process>(&input));
+        device.add_client(&client);
+
+        const QString takeDir = dir.path() + QLatin1Char('/');
+        // No compensation for a software input: every frame
+        record(app, scheduler, input, takeDir, {"software input", false, 10});
+        // A hardware input: the first 768 frames dropped, in the third buffer
+        record(app, scheduler, input, takeDir, {"hardware input", true, 10});
+        // Stopped within the compensation, and stopped at once
+        record(app, scheduler, input, takeDir, {"within the compensation", true, 2});
+        record(app, scheduler, input, takeDir, {"stopped at once", true, 0});
+
+        device.remove_client(&client);
+    }
+    check(device.shutdown() != 0, "the device shuts down");
+
+    if (failures) {
+        std::printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("all audio recorder tests passed\n");
+    return 0;
+}
