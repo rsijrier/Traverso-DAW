@@ -1761,7 +1761,20 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   `traversosupport`).
   - **The output of that failure is lost:** later ctest runs overwrote
     `Testing/Temporary/LastTest.log`; only the name is left in
-    `LastTestsFailed.log`. Which check failed is not known.
+    `LastTestsFailed.log`.
+  - **Seen again, with its output** (2026-11-11 night, the per-commit check
+    of `night/mute-ramp` c4dfb282, GCC and Clang Debug, `ctest -j6
+    --output-on-failure` while the other compiler's build had just run):
+    one check failed, the rest passed:
+
+        13/46 Test #23: transport_position ...***Failed    0.31 sec
+        a concurrent reader never sees fields of two publishes: ok
+        the reader is not starved by the writer: FAILED
+        1 check(s) failed
+
+    So it is the suspect below (`test_transport_position.cpp:94`, more
+    than 1000 reads in 300 ms), not the estimator. Rerun in the same build
+    directories: 20 runs alone and a full `ctest -j6` green, on both.
   - **Not reproduced:** passed 25 times on its own, 3 full `ctest -j8`
     runs, and 150 runs under full CPU load (12 busy loops on 12 cores).
   - **First suspect, timing under load:** the estimator checks
