@@ -11,6 +11,12 @@ recorders) in one branch, without the concept's intermediate step 2.
 `recording-session.md` stays as it is: the session, its undo step and
 discarding takes do not change.
 
+**Approved (Remon, 2026-11-11):** the isolation of `TAudioRecorder` out of
+`TAudioClip`, as on the branch at 4ca77d09 (kdiff3 of the whole branch
+against its base 2e5d4f45). Before the merge still: the Fable review of
+the commits of 2026-11-11, the runtime test of section 7, the rebase on
+master.
+
 ## 1. Decisions (Remon, 2026-11-08)
 
 1. The class is called `TAudioRecorder`.
