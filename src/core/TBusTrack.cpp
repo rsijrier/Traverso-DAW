@@ -25,7 +25,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioPluginChain.h"
 #include "TSession.h"
 #include "TAudioDevice.h"
-#include "TFloatCompare.h"
 
 TBusTrack::TBusTrack(TrackId id, TSession* session, const QString& name, int channelCount)
         : TTrack(id, session)
@@ -101,16 +100,6 @@ void TBusTrack::set_name( const QString & name )
 
 int TBusTrack::process(TProcessContext &context) T_REALTIME_SAFE
 {
-    // Real-time Accumulation Protection: If the bus is muted or resting at absolute silence,
-    // we MUST evacuate the streaming buffers to prevent scaling explosions from incoming track sends.
-    if (m_audio.is_muted() || (TFloatCompare::is_zero(m_audio.get_gain()))) {
-        if (m_processBus) {
-            // Instantly wipe the shared summing bus clean for this hardware block duration
-            m_processBus->silence_buffers();
-        }
-        return 0; // Terminate early safely; buffer is clear and zeroed
-    }
-
     nframes_t nframes = context.get_nframes_to_process();
     const TTimeRef startLocation = context.get_start_location();
     const TTimeRef endLocation = context.get_end_location();
@@ -135,6 +124,11 @@ int TBusTrack::process(TProcessContext &context) T_REALTIME_SAFE
     m_audio.get_fader()->process_gain(m_processBus, startLocation, endLocation, nframes, m_processBus->get_channel_count());
 
     m_audio.get_plugin_chain()->process_post_fader(m_processBus, nframes);
+
+    // The mute point, as an audio track's: mute and solo after the
+    // post-fader plugins, before the meters and the post sends. A muted bus
+    // runs its pre-fader sends and plugins too; a fader at 0 gives silence
+    m_audio.apply_mute(context, m_processBus, m_processBus->get_channel_count());
 
     m_processBus->process_monitoring(m_vumonitors);
 

@@ -1612,7 +1612,10 @@ From the GPU waveform test program, clip edges in variant A (branch
   and the track's constructor a `TSheet` (session, project, render bus).
   Overlap: the singleton note under T107, T136.
 - **T142 `TBusTrack`: mute through the node's ramp** (Remon, 2026-11-11,
-  from the mute gain ramp of `track-steps-poc`). Remove the early return of
+  from the mute gain ramp of `track-steps-poc`). **Done on
+  `night/mute-ramp` (2026-11-11):** the whole early return goes (mute and
+  gain 0, Remon's answer 4a); `apply_mute()` after the post-fader plugins;
+  the masters are bus tracks and ramp too. Remove the early return of
   `TBusTrack::process()` with the plain bool read in the audio thread
   (`TBusTrack.cpp:106`: muted or gain 0 returns at once, a click and a
   read of GUI state), and call `TAudioProcessingNode::apply_mute()` at the
