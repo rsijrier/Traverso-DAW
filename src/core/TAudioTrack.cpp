@@ -81,11 +81,6 @@ void TAudioTrack::init()
     m_type = TRACKTYPE::AUDIO;
     m_isArmed = false;
     m_processBus = m_sheet->get_render_bus();
-    // The track's mute and solo decide which clips play
-    connect(this, &TTrack::audibleStateChanged, this, [this]() {
-        TRtTransaction transaction;
-        build_process_callbacks(transaction);
-    });
 }
 
 void TAudioTrack::sort_clips()
@@ -297,10 +292,6 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
 {
     int processResult = 0;
 
-    if ( (m_audio.is_muted() || m_mutedBySolo) && ( ! m_isArmed) ) {
-        return 0;
-    }
-
     nframes_t nframes = context.get_nframes_to_process();
     const TTimeRef startLocation = context.get_start_location();
     const TTimeRef endLocation = context.get_end_location();
@@ -314,7 +305,7 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     float panFactor;
 
 
-    // The recorder of a take, also on a muted track, and the clips that play
+    // The recorder of a take, and the clips that play
     // into the process bus (build_process_callbacks())
     for (const TProcessCallBack& callback : m_processCallbacks.rt_value()) {
         processResult |= callback(context);
@@ -344,6 +335,11 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
 
     // Post fader plugins now
     processResult |= m_audio.get_plugin_chain()->process_post_fader(m_processBus, nframes);
+
+    // The mute point: mute and solo, after the post-fader plugins, before the
+    // meters and the post sends. The pre-fader sends and the plugins run on
+    // a muted track too
+    m_audio.apply_mute(context, m_processBus, m_processBus->get_channel_count());
 
     // TODO: is there a situation where we still want to call process_post_sends
     // even if processresult == 0?
@@ -495,14 +491,14 @@ void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, cons
 
 void TAudioTrack::build_process_callbacks(TRtTransaction& transaction)
 {
-    const bool audible = !(m_audio.is_muted() || m_mutedBySolo);
     std::vector<TProcessCallBack> callbacks;
     callbacks.reserve(size_t(m_clips.size()) + 1);
     if (m_recorder) {
         callbacks.push_back(TProcessCallBack::from_method<TAudioRecorder, &TAudioRecorder::process>(m_recorder));
     }
     for (TAudioClip* clip : std::as_const(m_clips)) {
-        const bool plays = audible && clip->plays_on_track();
+        const bool plays = clip->is_playable();
+        // A clip's source reads from disk exactly while the clip is in them
         clip->set_source_active(plays);
         if (plays) {
             callbacks.push_back(TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip));

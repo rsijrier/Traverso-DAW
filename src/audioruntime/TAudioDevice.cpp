@@ -281,7 +281,9 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
     // can differ
     m_processCallBackData.set_real_time(m_isRealTime.load(std::memory_order_relaxed));
 
-    TLog::set_audio_cycle(m_cycleCount.load(std::memory_order_relaxed) + 1);
+    const quint64 cycle = m_cycleCount.load(std::memory_order_relaxed) + 1;
+    TLog::set_audio_cycle(cycle);
+    m_processCallBackData.set_cycle(cycle);
 
     if (nframes != m_bufferSize) {
         TLOG_RT_W("audio", "late driver wakeup: {} frames to process instead of {}", nframes, m_bufferSize);

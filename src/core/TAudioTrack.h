@@ -105,7 +105,8 @@ public :
     void clip_position_changed(TAudioClip* clip);
     // GUI thread: the callbacks process() calls, built from the clips and the
     // recorder: the recorder while it is attached, then every clip that plays
-    // (an audible track, TAudioClip::plays_on_track()) in the clips' order;
+    // (TAudioClip::is_playable()) in the clips' order; mute and solo do not
+    // change them (the mute ramp in process());
     // a clip's source reads from disk exactly while the clip is in them. The
     // one place that decides it; every change that does calls it
     void build_process_callbacks(TRtTransaction& transaction);

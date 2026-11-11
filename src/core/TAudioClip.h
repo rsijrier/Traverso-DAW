@@ -82,8 +82,9 @@ public:
     const TAudioRecorder* recorder() const { return m_recorder; }
     // GUI thread, for its track's process callbacks
     // (TAudioTrack::build_process_callbacks()): the clip plays unless it is
-    // muted, recorded, or dragged without SyncDuringDrag
-    bool plays_on_track() const;
+    // recorded or dragged without SyncDuringDrag. Its mute does not decide
+    // it: a muted clip plays at gain 0 (its mute ramp)
+    bool is_playable() const;
     // GUI thread: the track says whether the clip is in its process callbacks;
     // its source reads from disk exactly then
     void set_source_active(bool active);

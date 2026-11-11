@@ -75,9 +75,9 @@ TAudioClip::TAudioClip(const QString& name)
     m_fadeIn = nullptr;
     m_fadeOut = nullptr;
     m_audio.get_fader()->automate_port(0, true);
-    // Its state shows its gain; muted, it reads nothing from disk until unmuted
+    // Its state shows its gain; muted, it plays at gain 0 (its node's mute
+    // ramp) and keeps reading
     connect(&m_audio, &TAudioProcessingNode::gainChanged, this, &TAudioClip::stateChanged);
-    connect(&m_audio, &TAudioProcessingNode::muteChanged, this, &TAudioClip::process_callbacks_changed);
 
     update_global_configuration();
     connect(&config(), &TConfig::configChanged, this, &TAudioClip::update_global_configuration);
@@ -288,10 +288,10 @@ void TAudioClip::process_callbacks_changed()
     }
 }
 
-bool TAudioClip::plays_on_track() const
+bool TAudioClip::is_playable() const
 {
     const bool stopSyncDueMove = m_isMoving && !m_syncDuringDrag;
-    return !m_recorder && !m_audio.is_muted() && !stopSyncDueMove;
+    return !m_recorder && !stopSyncDueMove;
 }
 
 void TAudioClip::set_source_active(bool active)
@@ -474,7 +474,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
         return 0;
     }
 
-    if (m_audio.is_muted() || (TFloatCompare::is_zero(m_audio.get_gain())) ) {
+    if (TFloatCompare::is_zero(m_audio.get_gain())) {
         return 0;
     }
 
@@ -545,6 +545,11 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
 
     // FIXME: offset is no longer given to fader, so how to deal with partial buffer processing?
     m_audio.get_fader()->process_gain(bus, fileLocation, faderEndLocation, readFrames, channelcount);
+
+    // Its mute, after its fader: muted, it has read and plays nothing
+    if (m_audio.apply_mute(context, bus, channelcount)) {
+        return 0;
+    }
 
     AudioBus* processBus = m_track->get_process_bus();
 

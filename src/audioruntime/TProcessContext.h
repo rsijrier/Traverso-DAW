@@ -82,6 +82,9 @@ public:
     }
     // When this cycle started, on the clock of TClock::now_nanoseconds()
     uint64_t get_cycle_start_nanoseconds() const {return m_cycleStartNanoseconds;}
+    // The number of this audio cycle, TAudioDevice's cycle count (the one
+    // the session log shows): consecutive cycles have consecutive numbers
+    uint64_t get_cycle() const {return m_cycle;}
 
     void add_ringbuffer_read_wait_time(trav_time_t time) {
         m_ringBufferReadWaitTime += time;
@@ -98,6 +101,7 @@ private:
     bool        m_realTime;
     uint        m_sampleRate;
     uint64_t    m_cycleStartNanoseconds{0};
+    uint64_t    m_cycle{0};
 
     void set_nframes_to_process(nframes_t nframes) {
         m_nFramesToProcess = nframes;
@@ -107,6 +111,9 @@ private:
     }
     void set_cycle_start_nanoseconds(uint64_t nanoseconds) {
         m_cycleStartNanoseconds = nanoseconds;
+    }
+    void set_cycle(uint64_t cycle) {
+        m_cycle = cycle;
     }
     void set_sample_rate(uint rate) {
         m_sampleRate= rate;

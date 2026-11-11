@@ -17,3 +17,10 @@ add_test(NAME audio_buffer COMMAND traverso_audio_buffer_test)
 add_executable(traverso_buffer_operations_test test_buffer_operations.cpp)
 target_link_libraries(traverso_buffer_operations_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
 add_test(NAME buffer_operations COMMAND traverso_buffer_operations_test)
+
+# Headless test of TGainRamp, the click-free mute and solo gain: monotonic,
+# at the target after its length at buffer sizes 32 to 4096, a reversal, a flat
+# gain at the target, a cycle that does not follow the last one
+add_executable(traverso_gain_ramp_test test_gain_ramp.cpp)
+target_link_libraries(traverso_gain_ramp_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME gain_ramp COMMAND traverso_gain_ramp_test)
