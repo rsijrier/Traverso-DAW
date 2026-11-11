@@ -1574,6 +1574,24 @@ From the GPU waveform test program, clip edges in variant A (branch
   tooltip (the form is open). Also a bus with another channel count than
   the take's (`TBufferedAudioStreamWriter::ringbuffer_write()` asserts it,
   a release build reads past the bus).
+- **T138 A finished recorder's delete does not depend on an open
+  transaction** (Remon, 2026-11-11; Fable review of `audio-recorder`,
+  2026-11-09; proposed medium). `TSheet::finish_take()` lets go of the
+  recorder in a transaction (the clip's `take_file_written()`; the track's
+  detach came before in `stop_takes_at_transport_stop()` or `split_takes()`)
+  and then posts an empty task whose callback calls `deleteLater()`
+  (`doc/design/audio-recorder.md`, section 5). That order holds only when
+  no transaction is open: a transaction opened inside another one is posted
+  when the outermost one ends, after the empty task, and the audio thread
+  would call a deleted recorder (`TAudioTrack::process()`). No path does
+  that today (the three are queued slots). An assert
+  (`!TRtTransaction::is_open()`, as `TAudioDevice::remove_client()`) only
+  detects it; Remon wants it solved (2026-11-11). Direction to investigate:
+  the transaction itself carries what comes after it is applied, so the
+  delete cannot come before what lets go of the recorder; what exists
+  already (the queue's GUI callback, `TRtSnapshot`'s retired snapshots,
+  the retired lists of `TResourcesManager`). Overlap: T131 (freeing), T136
+  (the session as its own class).
 - **T136 The recording session as its own domain, fewer dependencies in
   `TSheet`, `TAudioTrack` and `TAudioClip`** (Remon, 2026-11-09, after
   `audio-recorder`; investigate first, then ask). `audio-recorder` moved the
