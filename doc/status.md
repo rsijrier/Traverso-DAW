@@ -1574,6 +1574,21 @@ From the GPU waveform test program, clip edges in variant A (branch
   tooltip (the form is open). Also a bus with another channel count than
   the take's (`TBufferedAudioStreamWriter::ringbuffer_write()` asserts it,
   a release build reads past the bus).
+- **T139 Dragging the play head during a recording makes no new
+  recorders** (Remon, 2026-11-11; proposed medium). Seen in the runtime
+  test of 2026-11-11 (`audio-recorder`): one drag of the play head while
+  recording gave 17 seeks within 0.3 s and so 18 takes; the 16 between the
+  seeks got no frames, were dropped and their files deleted. Each mouse
+  move with the transport rolling seeks (`PlayHeadMove::jog()`,
+  `PlayHeadMove.cpp:115-117`, when the setting `AudioClip/SyncDuringDrag`
+  is on, default off), and every seek during a
+  recording ends the takes and starts new ones (`TSheet::seek_finished()` ->
+  `split_takes()`). Remon: during a recording a drag must not make new
+  recorders. Open: what a drag does then (no seek until the release, or no
+  seek at all while recording), and the same question for the other
+  callers of `set_transport_location()` while recording (`TSheetView.cpp:839`,
+  `TTransport`, `TTimeLineRulerView.cpp:234`). Overlap: T134 (the
+  transport's requested state).
 - **T138 A finished recorder's delete does not depend on an open
   transaction** (Remon, 2026-11-11; Fable review of `audio-recorder`,
   2026-11-09; proposed medium). `TSheet::finish_take()` lets go of the
