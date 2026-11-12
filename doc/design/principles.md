@@ -14,6 +14,23 @@ Every structure answers one question. From that follow its single owner,
 its single reason to change, and one publish path. A structure that starts
 answering a second question is the signal to split it, not to add a check.
 
-It applies beyond the audio path: the IO scheduler, the object pool, the
-controllers. Its application on the audio path:
-`realtime-audio-path.md`, section 2.1.
+Two layers, with a different weight:
+
+- **The rule** (one question, one owner, one reason to change): a
+  guideline for all code, the GUI and the controllers included.
+- **The consequences** (a snapshot per change, immutable after publish,
+  one publish path): a hard rule for structures another thread reads
+  without a lock: the core, the audio runtime, the IO scheduler, audio
+  file IO. There a structure with two questions is not untidy but a race.
+- **The GUI and the controllers:** the boundary is the only hard point. A
+  user action that changes something the audio thread reads is one
+  transaction, through the owner's single path (e.g.
+  `TAudioClip::location_set()`). The controller opens it through an
+  action scope named in the edit domain; no `TRt` types appear in
+  controller or GUI code.
+  Today (2026-11-12) that is the goal, not the state: there is no action
+  scope yet, and `TRtTransaction` appears directly in `src/commands`
+  (`CommandGroup`, `Fade`, `MoveCurveNode`, `TAddRemoveCommand`,
+  `TFadeRangeCommand`), `AudioClipEditDialog.cpp` and `TMainWindow.cpp`.
+
+Its application on the audio path: `realtime-audio-path.md`, section 2.1.
