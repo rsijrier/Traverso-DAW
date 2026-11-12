@@ -111,6 +111,7 @@ private:
 
     static int _xrun_callback(void *arg);
     static int  _process_callback (nframes_t nframes, void *arg);
+    static void _thread_init_callback(void *arg);
     static int _bufsize_callback(jack_nframes_t nframes, void *arg);
     static void _freewheel_callback(int starting, void* arg);
     static void _on_jack_shutdown_callback(void* arg);

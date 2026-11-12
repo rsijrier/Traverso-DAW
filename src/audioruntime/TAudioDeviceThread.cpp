@@ -83,7 +83,8 @@ TAudioDeviceThread::TAudioDeviceThread(TAudioDevice* device, bool realTime)
 
 void TAudioDeviceThread::run()
 {
-    TLog::name_thread("audio");
+    // The log names the audio thread after its driver (alsa, dummy, …)
+    TLog::name_thread(m_device->get_driver_type().toLower().toUtf8().constData());
     run_on_cpu( 0 );
 
 	

@@ -216,6 +216,8 @@ int TJackDriver::attach( )
     m_device->set_buffer_size( jack_get_buffer_size(m_jackClient) );
     m_device->set_sample_rate (jack_get_sample_rate(m_jackClient));
 
+    // In JACK's process thread, before its first cycle
+    jack_set_thread_init_callback (m_jackClient, _thread_init_callback, this);
     jack_set_process_callback (m_jackClient, _process_callback, this);
     jack_set_xrun_callback (m_jackClient, _xrun_callback, this);
     jack_set_buffer_size_callback (m_jackClient, _bufsize_callback, this);
@@ -352,10 +354,14 @@ int TJackDriver::_xrun_callback( void * arg )
     return 0;
 }
 
+void TJackDriver::_thread_init_callback(void* /*arg*/)
+{
+    TLog::name_thread("jack");
+}
+
 int TJackDriver::_process_callback (nframes_t nframes, void *arg)
 {
     TJackDriver* driver  = static_cast<TJackDriver *> (arg);
-    TLog::name_thread("audio");
     if (!driver->is_running()) {
         return 0;
     }

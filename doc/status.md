@@ -1275,6 +1275,21 @@ From the GPU waveform test program, clip edges in variant A (branch
   does, so references inside the copy follow; later also for copy and
   paste. Until then the dialog makes the copy through the load path (no
   second send to the project master).
+- **T128 TLog on the real-time threads of PortAudio and CoreAudio** (medium;
+  Remon, 2026-11-12; needed for the other platforms). A real-time thread is
+  prepared for the log before its real-time part (`TLog::name_thread()`:
+  name and the release of its buffer at thread exit, which may allocate):
+  `TAudioDeviceThread` (ALSA, dummy) does it before `become_realtime()`,
+  JACK in `jack_set_thread_init_callback()`, PipeWire through
+  `pw_loop_invoke()` on the stream's data loop. PortAudio and CoreAudio make
+  their real-time thread themselves and offer no hook that runs on it before
+  the first callback, so their thread logs unnamed (`t<n>`), without
+  allocating, and keeps its log buffer for good. Notes in the code at
+  `TPortAudioDriver::_process_callback()` (a stub today: it processes
+  nothing) and `TCoreAudioDriver::render_callback()`. Find a hook per
+  platform (CoreAudio: the device's I/O thread or workgroup properties;
+  PortAudio: per host API), or name the thread from a first call outside
+  the real-time part. Cannot be built or tested on this machine.
 - **T126 Projects known by their UUID, not by their title** (medium; Remon,
   2026-11-11, found at the v4 runtime test). The project dropdown does not
   tell two projects with the same title apart, also when they are separate

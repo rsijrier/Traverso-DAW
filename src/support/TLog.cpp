@@ -55,8 +55,9 @@ static std::atomic<quint32>   s_unclaimedDropped{0};
 
 static thread_local TLogThreadBuffer* t_buffer = nullptr;
 
-// Gives the thread's slot back when the thread ends. Made at the claim, not
-// before: a thread that never logs registers nothing
+// Gives the thread's slot back when the thread ends. Registered by
+// register_release(), never in real time: a thread_local with a destructor
+// is registered with the C library at its first use, which allocates
 struct TLogRelease
 {
     ~TLogRelease()
@@ -68,6 +69,7 @@ struct TLogRelease
     }
 };
 static thread_local TLogRelease t_release;
+static thread_local bool        t_releaseRegistered = false;
 
 // The seconds in the log count from the start of the process, so records
 // from before start() have no negative time
@@ -76,10 +78,11 @@ static const int64_t s_processStartWallMs = QDateTime::currentMSecsSinceEpoch();
 
 // The calling thread's buffer, claimed from the pool on the first call: the
 // first free slot. nullptr while all MaxThreads slots are owned; a later call
-// tries again, as an ended thread frees its slot. Real-time safe once
-// claimed: the thread_local pointer is constant initialised. The claim
-// itself registers the slot's release at thread exit, which may allocate:
-// a real-time thread logs a first time before its real-time part
+// tries again, as an ended thread frees its slot. Real-time safe: the
+// thread_local pointer is constant initialised and the claim is a scan of
+// atomics. It does not register the release (register_release()): a thread
+// whose only records are real-time ones and that never called name_thread()
+// keeps its slot
 static TLogThreadBuffer* thread_buffer() T_REALTIME_SAFE
 {
     TLogThreadBuffer* buffer = nullptr;
@@ -88,16 +91,40 @@ static TLogThreadBuffer* thread_buffer() T_REALTIME_SAFE
         return buffer;
     }
     for (int i = 0; i < MaxThreads; ++i) {
+        // Read first: a failing exchange still takes the line of a live buffer
+        if (s_buffers[i].state.load(std::memory_order_relaxed) != TLogThreadBuffer::Free) {
+            continue;
+        }
         int expected = TLogThreadBuffer::Free;
         if (s_buffers[i].state.compare_exchange_strong(expected, TLogThreadBuffer::Owned, std::memory_order_acq_rel)) {
             int claimed = s_claimed.load(std::memory_order_relaxed);
             while (claimed < i + 1 && !s_claimed.compare_exchange_weak(claimed, i + 1, std::memory_order_acq_rel)) {
             }
-            T_REALTIME_SAFE_BY_CONTRACT(t_buffer = &s_buffers[i]; (void)&t_release;)
+            T_REALTIME_SAFE_BY_CONTRACT(t_buffer = &s_buffers[i];)
             return &s_buffers[i];
         }
     }
     return nullptr;
+}
+
+// The release of the thread's slot at thread exit, registered once per thread
+// (doc/design/realtime-audio-path.md §5, "made once"): the odr-use of
+// t_release registers its destructor with the C library, which allocates.
+// Never called from real-time code: only from the entries for other threads
+// (name_thread(), write(), write_text(), write_printf())
+static void register_release() T_BLOCKING
+{
+    if (t_releaseRegistered || !t_buffer) {
+        return;
+    }
+    t_releaseRegistered = true;
+    (void)&t_release;
+}
+
+void TLog::claim_thread()
+{
+    thread_buffer();
+    register_release();
 }
 
 void TLog::set_level(TLogLevel level)
@@ -118,6 +145,7 @@ bool TLog::level_from_name(std::string_view name, TLogLevel& level)
 
 void TLog::name_thread(const char* name)
 {
+    claim_thread();
     TLogThreadBuffer* buffer = thread_buffer();
     if (!buffer || buffer->named.load(std::memory_order_relaxed)) {
         return;
@@ -176,6 +204,7 @@ void TLog::write_text(TLogLevel level, const char* category, const char* text)
     if (!enabled(level)) {
         return;
     }
+    claim_thread();
     Record* record = begin_record(level, category);
     if (!record) {
         return;
@@ -203,6 +232,7 @@ void TLog::write_printf(TLogLevel level, const char* category, const char* fmt, 
     if (!enabled(level)) {
         return;
     }
+    claim_thread();
     Record* record = begin_record(level, category);
     if (!record) {
         return;

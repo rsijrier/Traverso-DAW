@@ -431,6 +431,11 @@ void TPortAudioDriver::_on_pa_shutdown_callback(void * arg)
     Q_UNUSED(arg);
 }
 
+// TLog (T128): when this callback processes audio, PortAudio's real-time
+// thread is not prepared for the log: PortAudio has no hook that runs on it
+// before the first callback. It would log unnamed, without allocating, and
+// keep its log buffer. A thread-init hook belongs here, calling
+// TLog::name_thread("portaudio") before the real-time part
 int TPortAudioDriver::_process_callback(
     const void *inputBuffer,
     void *outputBuffer,
