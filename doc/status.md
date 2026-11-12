@@ -1765,6 +1765,14 @@ From the GPU waveform test program, clip edges in variant A (branch
     disarming a track during a take means (punch-out, or ignored until the
     stop). Today the recorder runs while it is attached, armed or not; mute
     does not affect it (`doc/decisions.md`, the fix of 2026-11-11).
+    Edge case (Fable 2026-11-12, finding 1): a take that cannot start.
+    Check first, then create: whether the folder is writable and the
+    input has channels is checked before a clip exists, and a failure is
+    reported (CLAUDE.md), so nothing has to be cleaned up. Today
+    `TSheet::start_recording()` makes the clip first and destroys it
+    inside the open transaction when `start_take()` fails; since
+    2026-11-13 the clip's publishables withdraw themselves from it
+    (`~TRtPublishable()`), so that is safe, but not the design.
 - **Note for `TClip`** (Remon, 2026-11-06; `TClip` is planned in his
   brainstorm "Traverso begrippen voor tools, edits en de virtuele cursor",
   § Klassen en ids: `TTimeLineEntity` → `TSplitableTimeLineEntity` → a thin

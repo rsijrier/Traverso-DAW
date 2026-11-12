@@ -91,6 +91,12 @@ Consequences:
 - A move changes two structures (the clip list and the clip's
   ProcessView). Both are published through `TAudioClip::location_set()`,
   in the same transaction: one user action, one cycle.
+- Lifetime (Remon calls it rule 6; written out here 2026-11-13): whatever a
+  published pointer points to stays alive until the audio thread no longer
+  sees that snapshot; and whatever is still in an open transaction may die
+  before the commit: it deregisters itself (`~TRtPublishable()` withdraws
+  it from the outermost open `TRtTransaction`, GUI thread), and what it
+  changed is not published.
 - The call graph answered two questions until step 5 of `timeline-index`
   (`TAudioTrack::build_process_callbacks()` held every clip and was
   rebuilt on every move); now it holds the recorder and the clip list's

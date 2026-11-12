@@ -37,7 +37,9 @@ public:
 class TRtPublishable
 {
 public:
-    virtual ~TRtPublishable() = default;
+    // Withdraws itself from the open transaction it is in, if any: an object
+    // that dies before the commit drops out of it (GUI thread, as transactions)
+    virtual ~TRtPublishable();
 
     // Used by debug assertions to check that each side is only used from its
     // own thread. Real-time safe: the audio thread's side asserts it too
@@ -68,7 +70,8 @@ private:
  *     } // one event posted for everything changed above
  *
  * A transaction created while another one is open joins it, and only the
- * outermost one publishes. Undo commands rely on that: QUndoCommand::redo()
+ * outermost one publishes. A publishable destroyed before the commit leaves
+ * the transaction (~TRtPublishable()): what it changed is not published. Undo commands rely on that: QUndoCommand::redo()
  * takes no arguments, so a command opens its own transaction, which joins
  * the one of a command or hold it runs in.
  *
@@ -99,6 +102,8 @@ private:
     friend class TRtPublishable;
 
     void publish_at_end(TRtPublishable* publishable);
+    // A publishable that dies while a transaction is open leaves it
+    static void withdraw(TRtPublishable* publishable);
     void commit();
 
     TRtTransaction*         m_outer{nullptr};

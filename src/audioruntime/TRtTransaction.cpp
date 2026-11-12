@@ -62,6 +62,15 @@ bool TRtPublishable::is_gui_thread() T_REALTIME_SAFE
     return gui;
 }
 
+TRtPublishable::~TRtPublishable()
+{
+    // Transactions live in the GUI thread only: a publishable destroyed in
+    // another thread was never in one (publish_in() asserts the thread)
+    if (is_gui_thread()) {
+        TRtTransaction::withdraw(this);
+    }
+}
+
 void TRtPublishable::publish_in(TRtTransaction& transaction)
 {
     Q_ASSERT_X(is_gui_thread(), "TRtPublishable::publish_in", "Real-time state can only be changed in the GUI thread");
@@ -101,6 +110,18 @@ void TRtTransaction::publish_at_end(TRtPublishable* publishable)
 
     if (!outermost->m_toPublish.contains(publishable)) {
         outermost->m_toPublish.append(publishable);
+    }
+}
+
+void TRtTransaction::withdraw(TRtPublishable* publishable)
+{
+    // Only the outermost transaction holds publishables
+    TRtTransaction* outermost = s_current;
+    while (outermost && outermost->m_outer) {
+        outermost = outermost->m_outer;
+    }
+    if (outermost) {
+        outermost->m_toPublish.removeAll(publishable);
     }
 }
 
