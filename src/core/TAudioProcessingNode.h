@@ -8,10 +8,16 @@
 #include "TCommand.h"
 #include "TContextItem.h"
 
+#include "TGainRamp.h"
+#include "TRealTime.h"
+#include "TRtValue.h"
+
 #include <QPointer>
 #include <QPropertyAnimation>
 
+class AudioBus;
 class TAudioPlugin;
+class TProcessContext;
 class TAudioPluginChain;
 class TSession;
 class GainEnvelope;
@@ -38,15 +44,30 @@ public:
     float get_pan() const {return m_pan;}
 
     void set_muted(bool muted);
+    // GUI thread: its track's solo mutes it (TTrack); a clip has no solo
+    void set_muted_by_solo(bool muted);
     void set_pan(float pan);
 
     bool is_muted() const {return m_isMuted;}
+
+    // Audio thread: mute and solo as a gain on the first channelCount
+    // channels of bus, ramped (TGainRamp); the owner calls it at its mute
+    // point, in a cycle in which it plays. Always applied to the buffers;
+    // true when the whole cycle is silent (the owner may skip its mix)
+    bool apply_mute(const TProcessContext& context, AudioBus* bus, uint channelCount) T_REALTIME_SAFE;
 
 private:
     // Made with the node and never replaced: the audio thread reads them
     TAudioPluginChain* const      m_pluginChain;
     GainEnvelope* const           m_fader;
     bool                          m_isMuted;
+    bool                          m_isMutedBySolo{false};
+    // Mute as a gain: the GUI sets the target (0 muted or muted by solo, 1
+    // not), the audio thread alone ramps to it (apply_mute())
+    TRtAtomic<float>              m_muteGainTarget{1.0f};
+    TGainRamp                     m_muteRamp;
+
+    void update_mute_gain_target();
     float                         m_pan;
     QPointer<QPropertyAnimation>  m_gainAnimation;
 

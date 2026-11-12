@@ -6,7 +6,9 @@
 #include "TGain.h"
 #include "TAudioProcessingNode.h"
 #include <cmath>
+#include "AudioBus.h"
 #include "TAudioPluginChain.h"
+#include "TProcessContext.h"
 #include "GainEnvelope.h"
 #include "Debugger.h"
 
@@ -43,7 +45,33 @@ void TAudioProcessingNode::set_pan(float pan)
 void TAudioProcessingNode::set_muted( bool muted )
 {
     m_isMuted = muted;
+    update_mute_gain_target();
     emit muteChanged(m_isMuted);
+}
+
+void TAudioProcessingNode::set_muted_by_solo(bool muted)
+{
+    m_isMutedBySolo = muted;
+    update_mute_gain_target();
+}
+
+void TAudioProcessingNode::update_mute_gain_target()
+{
+    // Joins the transaction of a larger change, if one is open
+    TRtTransaction transaction;
+    m_muteGainTarget.set((m_isMuted || m_isMutedBySolo) ? 0.0f : 1.0f, transaction);
+}
+
+bool TAudioProcessingNode::apply_mute(const TProcessContext& context, AudioBus* bus, uint channelCount) T_REALTIME_SAFE
+{
+    m_muteRamp.start_cycle(m_muteGainTarget.rt_value(), context.get_cycle(), context.get_sample_rate(),
+                           context.get_nframes_to_process());
+    // Always on the buffers: an owner that mixes them on (the track) must
+    // get silence; an owner that can skip its mix (the clip) asks the result
+    for (uint chan = 0; chan < channelCount; ++chan) {
+        m_muteRamp.apply(bus->get_buffer(chan));
+    }
+    return m_muteRamp.is_silent();
 }
 
 TCommand* TAudioProcessingNode::mute()

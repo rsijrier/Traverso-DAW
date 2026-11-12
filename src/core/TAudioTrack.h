@@ -26,9 +26,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QDomDocument>
 #include <QList>
 
+#include <vector>
+
 #include "TContextItem.h"
 #include "TProcessContext.h"
-#include "TRtList.h"
+#include "TRealTimeCallBack.h"
+#include "TRtValue.h"
 #include "TTimeRef.h"
 #include "TTrack.h"
 
@@ -36,6 +39,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 class TSheet;
 class TAudioRecorder;
+class TBufferedAudioStreamReader;
 
 
 
@@ -55,13 +59,16 @@ public :
     // (not armed, or no input bus: the user is told). fileName: the take's
     // file, without its extension
     TAudioClip* new_take(QString& fileName);
-    // A take of this track (doc/design/audio-recorder.md): process() calls
-    // its recorder, which the session owns, from the cycle that applies the
+    // A take of this track (doc/design/audio-recorder.md): its recorder, which
+    // the session owns, is in its process callbacks from the cycle that applies the
     // transaction
     void attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction);
-    // The recording stops: process() no longer calls the recorder, from the
-    // cycle that applies the transaction
+    // The recording stops: the recorder leaves the process callbacks, from the cycle that
+    // applies the transaction
     void detach_recorder(TRtTransaction& transaction);
+    // The take of clip is written: the clip reads it through source and is in
+    // the process callbacks from the cycle that applies the transaction
+    void take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction);
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
 
@@ -73,7 +80,7 @@ public :
 
     TSheet* get_sheet() const {return m_sheet;}
     QDomNode get_state(QDomDocument doc, bool istemplate=false);
-    QList<TAudioClip*> get_audioclips() const {return m_clips.gui_items();}
+    QList<TAudioClip*> get_audioclips() const {return m_clips;}
 
     // Return the rightmost AudioClip track end location
     TTimeRef get_end_location() const;
@@ -96,6 +103,13 @@ public :
     }
 
     void clip_position_changed(TAudioClip* clip);
+    // GUI thread: the callbacks process() calls, built from the clips and the
+    // recorder: the recorder while it is attached, then every clip that plays
+    // (TAudioClip::is_playable()) in the clips' order; mute and solo do not
+    // change them (the mute ramp in process());
+    // a clip's source reads from disk exactly while the clip is in them. The
+    // one place that decides it; every change that does calls it
+    void build_process_callbacks(TRtTransaction& transaction);
 
 
 protected:
@@ -104,11 +118,16 @@ protected:
 private:
     TSheet*          m_sheet;
 
-    // Sorted by TSplitableTimeLineEntity::starts_before, see the constructors.
-    // The GUI thread owns the list, process() reads its snapshot in the audio
-    // thread.
-    TRtList<TAudioClip>  m_clips;
-    TRtValue<TAudioRecorder*> m_recorder{nullptr};
+    // Sorted by TSplitableTimeLineEntity::starts_before (stable, so equal
+    // starts keep their order). GUI thread only: the audio thread calls
+    // m_processCallbacks
+    QList<TAudioClip*>   m_clips;
+    // GUI thread: the attached take's recorder
+    TAudioRecorder*      m_recorder{nullptr};
+    // Built by build_process_callbacks(); the audio thread calls those of
+    // the last applied transaction, the message queue worker frees the old
+    // vector
+    TRtValue<std::vector<TProcessCallBack>> m_processCallbacks;
 
     int             m_numtakes{};
     bool            m_isArmed{};
@@ -116,6 +135,7 @@ private:
 
     void set_armed(bool armed);
     void init();
+    void sort_clips();
 
 public slots:
     TCommand* toggle_arm();

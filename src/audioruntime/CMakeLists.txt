@@ -20,6 +20,7 @@ set(TRAVERSO_AUDIORUNTIME_SOURCES
     memops.cpp
     TAudioThreadMessageQueue.h TAudioThreadMessageQueue.cpp
     TRealTimeClosure.h
+    TRealTimeCallBack.h
     TTransportControl.h TTransportControl.cpp
     TProcessContext.h
     TRtTransaction.h TRtTransaction.cpp

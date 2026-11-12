@@ -24,3 +24,5 @@ Checked against `master` at `9aa3cdfe` (the merge of `new-ids`), 2026-11-11.
 | `TProjectFileConversion3To4`: v3 project files to v4 on load | `src/core/TProjectFileConversion3To4.h/.cpp`, `tests/projectfile/` | `TProject::load()` (every v3 file, template and backup) | one release after v4 | in use (temporary by nature) |
 | `TObjectPool::id_of()` (an object's id through the pool) | `src/core/TObjectPool.h` | none: every object with an id has `object_id()`; its one user, the owner check, was removed | — | removed (Remon, 2026-11-11) |
 | `std::hash<TObjectId>` | `src/support/TObjectId.h` | none: the code uses `qHash`; comes back with a Qt-free library that needs it, as its user | — | removed (Remon, 2026-11-11) |
+| `TRtAtomic<T>::gui_value()`: the value the GUI last set | `src/audioruntime/TRtValue.h` | T43: the fader's gain target as a `TRtAtomic`, read back on the GUI side | merge of T43 | waiting (no caller) |
+| `TGainRamp::current()`, `target()`, `frames_remaining()` | `src/dsp/TGainRamp.h` | T43: the fader ramp, which starts from where the gain is | merge of T43 | waiting (callers only in tests) |

@@ -1,0 +1,100 @@
+# The audio track's process callbacks (PoC, 2026-11-11)
+
+Branch `track-steps-poc`, on top of `audio-recorder`. Scope:
+`TAudioTrack` only; for mute also `TAudioClip`, `TTrack` and
+`TAudioProcessingNode`. Remon's work order of 2026-11-11 and his answers of
+the same day.
+
+## The design
+
+- `TAudioTrack::m_clips` is a plain `QList<TAudioClip*>`, sorted by
+  `TSplitableTimeLineEntity::starts_before` (stable), GUI thread only.
+  `TRtList` is no longer used by the track.
+- `TAudioTrack::m_processCallbacks`, a
+  `TRtValue<std::vector<TProcessCallBack>>`, holds what the audio thread
+  calls. `process()` walks it without a condition: `processResult |=
+  callback(context)`. The message queue worker frees an old vector
+  (`TRtSnapshot`), never the audio thread.
+- One function builds it:
+  `TAudioTrack::build_process_callbacks(transaction)`. In order: the
+  attached take's recorder, then every clip that plays, in the clips'
+  order. A clip plays when `TAudioClip::is_playable()`: it has no
+  recorder and is not dragged without SyncDuringDrag. Mute and solo do
+  not change the vector (the mute gain, below).
+- The source of a clip reads from disk exactly while the clip is in the
+  process callbacks: the build sets it
+  (`TAudioClip::set_source_active()`). The existing active flag of
+  `TBufferedAudioStreamReader` stays (Remon, option a);
+  `removed_from_track()` still turns it off.
+- Who calls the build: `apply_clip_mutation()`,
+  `clip_position_changed()`, `attach_recorder()`, `detach_recorder()`,
+  `take_file_written()`, and the clip when whether it plays changes
+  (`set_as_moving()`, `set_audio_source()`). Arm and mute decide nothing
+  in the build; the recorder runs whenever it is attached.
+- Nothing before the walk. Stays inside a clip's `process()`: the time of
+  the cycle, its file not valid (returns 0 now, was -1), no channels,
+  gain 0, its source not active.
+- The recorder gets the track's input bus at its creation
+  (`TAudioRecorder::create()`) and puts it in the context itself; its
+  `process()` returns 0. An input change during a take does not reach that
+  take. Input buses live as long as their project (hardware buses are
+  deleted at the project's close, after the takes; tracks are not
+  deleted).
+- A take ends in two transactions, as before: the recorder leaves the
+  process callbacks at the stop (`detach_recorder()`), the clip enters
+  them when its file is written (`TSheet::finish_take()` calls
+  `TAudioTrack::take_file_written()`; later `TRecordingSession`, T136).
+- `TRealTimeCallBack` and its aliases live in
+  `src/audioruntime/TRealTimeCallBack.h`; its call asserts a bound
+  function.
+
+## Mute and solo as a gain (Remon, 2026-11-11)
+
+- Mute and solo are a value, never a structural change: a toggle sets a
+  gain target, nothing is rebuilt, no source is turned off.
+- The mute lives in `TAudioProcessingNode`, the audio of a track (every
+  `TTrack`) and of a clip: its target and its ramp; `set_muted()` and
+  `set_muted_by_solo()` set the target themselves, no connect. The track
+  tells its node its solo (`TTrack::set_muted_by_solo()`,
+  `set_solo()`); a clip has no solo. The node offers `apply_mute(context,
+  bus, channelCount)`; where it is called stays with the owner. Bus tracks
+  (also the song's and the project's master) call it after their
+  post-fader plugins, as audio tracks (T142).
+- `TGainRamp` (`src/dsp/TGainRamp.h`) holds the ramp: 20 ms from 0 to 1
+  (`RampMilliseconds`), across cycles. Its state is a linear position;
+  only `apply_ramp()` turns it into the gain, a smoothstep
+  (`x * x * (3 - 2 * x)`, 0 and 1 stay exact); a new target while it
+  ramps turns the position around from where it is; at its end the gain
+  is the target exactly. It is keyed on the audio cycle (`TProcessContext::get_cycle()`,
+  `TAudioDevice`'s cycle count): a cycle that does not follow the one of
+  its last use means there was no audio in between (the first cycle, a
+  stopped transport, a clip out of range, a clip back by undo, a seek
+  (tracks are not processed while it seeks)), and the gain is at the
+  target at once, so a track or clip loaded muted is silent from its
+  first cycle.
+- The target is a `TRtAtomic<float>` (`TRtValue.h`), set on the GUI
+  thread: `(muted || mutedBySolo) ? 0 : 1`. The audio thread alone writes
+  the current gain.
+- The track's mute point: after the post-fader plugins, before the
+  meters and the post sends, one place in `process()`. The pre-fader
+  sends and the plugins run on a muted track too.
+- The clip's mute: after its fader, before it mixes into the track; it
+  replaces the clip's hard mute check. A muted clip keeps reading from
+  disk (correctness over disk and CPU); turning its source off is the
+  future structural switch.
+
+## Behaviour changes
+
+- The source of a take's clip is not active while it records (before: as
+  its track's audibility). It has no file until the take is written.
+- A muted track's clips play into its pre-fader sends (before: skipped).
+- A muted clip reads from disk (reverses 76ca2324).
+- A recorder runs whenever it is attached; a muted track disarmed during
+  a take no longer loses the take's frames (a fix, see
+  `doc/decisions.md`).
+
+## Not in the PoC
+
+The track's fixed chain (sends, plugins, pan, gain, monitoring) as
+process callbacks; process callbacks for bus tracks (their mute is in:
+they ramp through the node, T142); `TSheet`; `TRecordingSession`.

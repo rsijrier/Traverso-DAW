@@ -226,14 +226,17 @@ void TTrack::set_muted_by_solo(bool muted)
 {
     PENTER;
     m_mutedBySolo = muted;
+    m_audio.set_muted_by_solo(m_mutedBySolo);
     emit audibleStateChanged();
 }
 
 void TTrack::set_solo(bool solo)
 {
     m_isSolo = solo;
-    if (solo)
+    if (solo) {
         m_mutedBySolo = false;
+        m_audio.set_muted_by_solo(false);
+    }
     emit soloChanged(m_isSolo);
     emit audibleStateChanged();
 }

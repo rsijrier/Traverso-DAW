@@ -70,16 +70,24 @@ public:
     void set_audio_source(TBufferedAudioStreamReader* source);
     // The clip of a take that is recorded (doc/design/audio-recorder.md): saved
     // as a take, its length is what its recorder captured, it shows the
-    // recording's waveform, and process() leaves it out while it has the
-    // recorder. Before its source is set: its source has no file until
+    // recording's waveform, and its track leaves it out of its process callbacks while it
+    // has the recorder. Before its source is set: its source has no file until
     // take_file_written(), and it gets no file waveform meanwhile
-    void start_take(const TAudioRecorder* recorder, TRtTransaction& transaction);
+    void start_take(const TAudioRecorder* recorder);
     // The take's file is written: the clip lets go of its recorder and reads
-    // the file through source, whole; the audio thread plays it from the
-    // cycle that applies the transaction
-    void take_file_written(TBufferedAudioStreamReader* source, TRtTransaction& transaction);
+    // the file through source, whole (TAudioTrack::take_file_written() puts
+    // it in the track's process callbacks)
+    void take_file_written(TBufferedAudioStreamReader* source);
     // GUI thread: the recorder while the take records or finishes, else nullptr
-    const TAudioRecorder* recorder() const { return m_recorder.gui_value(); }
+    const TAudioRecorder* recorder() const { return m_recorder; }
+    // GUI thread, for its track's process callbacks
+    // (TAudioTrack::build_process_callbacks()): the clip plays unless it is
+    // recorded or dragged without SyncDuringDrag. Its mute does not decide
+    // it: a muted clip plays at gain 0 (its mute ramp)
+    bool is_playable() const;
+    // GUI thread: the track says whether the clip is in its process callbacks;
+    // its source reads from disk exactly then
+    void set_source_active(bool active);
     int process(TProcessContext &context) T_REALTIME_SAFE;
 
     void move_to_location(const TTimeRef& location) final;
@@ -170,8 +178,9 @@ private:
     TTimeRef m_sourceStartLocation;
     // While its take is recorded: the recorder, the session's, which gives
     // the length (in the device's rate, which the source's need not be until
-    // the file is read); process() returns while it is set
-    TRtValue<const TAudioRecorder*> m_recorder{nullptr};
+    // the file is read); GUI thread only, the track's process callbacks leave the clip
+    // out while it is set
+    const TAudioRecorder* m_recorder{nullptr};
     TTimeRef m_sourceLength;
 
     bool            m_isTake;
@@ -189,7 +198,8 @@ private:
     void set_track_end_location(const TTimeRef& location);
     void location_set();
     TTimeRef source_range_length() const {return m_sourceEndLocation - m_sourceStartLocation;}
-    void set_sources_active_state();
+    // Whether it plays changed: its track builds its process callbacks
+    void process_callbacks_changed();
 
     friend class TResourcesManager;
 
@@ -204,7 +214,6 @@ signals:
 public slots:
     void set_left_edge(const TTimeRef &location);
     void set_right_edge(const TTimeRef &location);
-    void track_audible_state_changed();
     void toggle_lock();
 
     TCommand* lock();

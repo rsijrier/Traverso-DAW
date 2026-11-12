@@ -437,10 +437,22 @@ Other open tasks:
   earlier one, which overwrites it (or, once the writer never overwrites, is
   refused). Options: save the bounce track's take count with the song, or
   another name scheme for bounce files. Latent until the bounce track is
-  armed.
+  armed. **The bounce track goes** (Remon, 2026-11-12): a `TAudioRecorder`
+  takes its place. That also settles: `TSheet::process()` returns before
+  the bounce track when no track gave sound (`TSheet.cpp`, the early
+  return after the tracks), so the bounce recorder would miss those cycles
+  and the bounce shift (Fable 2026-11-11, finding 3).
 - **T42 Project file converter**: upgrade when the version is bumped; removes the
   default fades of older versions.
-- **T43 Gain ramp**: click-free mute, solo and fader (ramp state per transport).
+- **T43 Gain ramp of the fader**: a click-free fader change. Mute and
+  solo ramp through `TGainRamp` (T142, `night/mute-ramp`); start, stop and
+  seek are T143. Not checked yet whether a fader change clicks today.
+  The clip still cuts hard at gain 0 (`TAudioClip::process()`, the check
+  `TFloatCompare::is_zero(m_audio.get_gain())` returns 0): a plain read
+  of the GUI-written gain, a click when the fader crosses 0; T142 removed
+  the same cut from the bus track (Fable 2026-11-11, finding 11). The
+  ramp state per transport (multi-transport §9.3) is dropped (Remon
+  2026-11-11: no second pass per cycle).
 - **T45 Encode settings come with sane defaults** (proposed low; Remon
   2026-10-28): whoever makes a `TAudioEncodeSettings` is forced to start from
   sane defaults, never undefined; what the user then chooses is the user's.
@@ -1567,6 +1579,14 @@ From the GPU waveform test program, clip edges in variant A (branch
     `set_recordable_and_start_transport()` turns record mode off while the
     takes record (`TProject::is_recording()` false, closing waits forever).
     Solved by deciding on the requested state, as the toggle.
+- **T143 Click-free start, stop and seek of the transport** (low; Remon,
+  2026-11-12; a milestone of the transport branch, T134). Starting,
+  stopping and seeking cut the sound hard: a click at the cut, heard on
+  the 30/40 Hz test project of the mute ramp (`TGainRamp`, 20 ms
+  smoothstep, covers mute and solo only). With the transport design of
+  T134 the audio thread decides on stopping itself, so it can ramp out
+  first and then stop; at a seek ramp out, jump, ramp in; at a start ramp
+  in. Audible but loses no data, so it waits for the transport branch.
 - **T135 An armed track without an input is shown to the user**
   (Remon, 2026-11-09): a track armed for recording without an input bus
   records nothing, and `TAudioTrack::process()` skips its recorder without
@@ -1589,6 +1609,42 @@ From the GPU waveform test program, clip edges in variant A (branch
   callers of `set_transport_location()` while recording (`TSheetView.cpp:839`,
   `TTransport`, `TTimeLineRulerView.cpp:234`). Overlap: T134 (the
   transport's requested state).
+- **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
+  (Remon, 2026-11-11; milestone *core headless*). From the track
+  process-callback PoC (`doc/design/track-process-callbacks.md`): two tests
+  that need the real classes. For the PoC a test with stand-ins was green
+  (a template of the callback build, then moved back into `TAudioTrack`,
+  Remon 2026-11-11). Not covered by an automated test now: the two-clip
+  case of `tests/dsp/test_gain_ramp.cpp` tests `TGainRamp` alone, and
+  `build_process_callbacks()` and `TAudioProcessingNode::apply_mute()`
+  have only the manual runtime check (Fable 2026-11-11, finding 2; Remon
+  2026-11-12: the tests come when the core objects are headless testable):
+  - a track with two clips and a recorder: which process callbacks
+    `TAudioTrack::build_process_callbacks()` publishes before, during and
+    after a recording, and that mute and solo do not change them;
+  - two clips on one track, one muted: `TAudioClip::process()` ramps only
+    its own contribution, the other clip is not affected.
+  Blocked by the singletons the classes reach (16 uses):
+  - `TTrack.cpp`: `pm()` at `:66`, `:252`, `:253`, `:529`, `:619`, `:680`
+    (the project, its capture buses, `track_property_changed()`);
+  - `TAudioTrack.cpp`: `resources_manager()` at `:154`, `:231`;
+    `tInformUser()` at `:157`, `:212`, `:213`;
+  - `TAudioClip.cpp`: `config()` at `:72`, `:83`, `:127` (lock by default,
+    SyncDuringDrag); `resources_manager()` at `:246`, `:247` (the split).
+  Besides: a clip's `process()` needs a read source with its ring buffer,
+  and the track's constructor a `TSheet` (session, project, render bus).
+  Overlap: the singleton note under T107, T136.
+- **T142 `TBusTrack`: mute through the node's ramp** (Remon, 2026-11-11,
+  from the mute gain ramp of `track-steps-poc`). **Done on
+  `night/mute-ramp` (2026-11-11):** the whole early return goes (mute and
+  gain 0, Remon's answer 4a); `apply_mute()` after the post-fader plugins;
+  the masters are bus tracks and ramp too. Remove the early return of
+  `TBusTrack::process()` with the plain bool read in the audio thread
+  (`TBusTrack.cpp:106`: muted or gain 0 returns at once, a click and a
+  read of GUI state), and call `TAudioProcessingNode::apply_mute()` at the
+  bus track's mute point instead, as `TAudioTrack` does after its
+  post-fader plugins. The node already keeps the target and the ramp
+  (`doc/design/track-process-callbacks.md`).
 - **T138 A finished recorder's delete does not depend on an open
   transaction** (Remon, 2026-11-11; Fable review of `audio-recorder`,
   2026-11-09; proposed medium). `TSheet::finish_take()` lets go of the
@@ -1646,6 +1702,15 @@ From the GPU waveform test program, clip edges in variant A (branch
     (`TRecordingSession` in core).
   - Measure before and after: includes per file, the code lines per
     class.
+  - Question for the session (Remon, 2026-11-11, from the track
+    process-callback PoC): a take's recorder gets its track's input bus
+    when it is made, so an input change during a take does not reach that
+    take (`doc/design/track-process-callbacks.md`). Does the session follow
+    an input change (end the take, start a new one), or does it stay so?
+  - Question for the session (Remon, 2026-11-11, step 5 question 6): what
+    disarming a track during a take means (punch-out, or ignored until the
+    stop). Today the recorder runs while it is attached, armed or not; mute
+    does not affect it (`doc/decisions.md`, the fix of 2026-11-11).
 - **Note for `TClip`** (Remon, 2026-11-06; `TClip` is planned in his
   brainstorm "Traverso begrippen voor tools, edits en de virtuele cursor",
   § Klassen en ids: `TTimeLineEntity` → `TSplitableTimeLineEntity` → a thin
@@ -1711,6 +1776,41 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - **If allowed**: the `Q_OS_LINUX` branches fall away there without a word
     (`TAudioDeviceThread.cpp`, `TProject.cpp`, `Main.cpp`, among others), and
     ALSA does not belong there; none of it can be built on this machine.
+- **T141 The test `transport_position` failed once** (low; Remon,
+  2026-11-11: a test that fails now and then teaches everyone to ignore
+  failing tests, a silent failure). Seen once on branch `track-steps-poc`
+  (Clang Debug build, full `ctest -j8`, 2026-11-11 about 20:40); the change
+  under test (`TGainRamp`) is not linked into it (the test links only
+  `traversosupport`).
+  - **The output of that failure is lost:** later ctest runs overwrote
+    `Testing/Temporary/LastTest.log`; only the name is left in
+    `LastTestsFailed.log`.
+  - **Seen again, with its output** (2026-11-11 night, the per-commit check
+    of `night/mute-ramp` c4dfb282, GCC and Clang Debug, `ctest -j6
+    --output-on-failure` while the other compiler's build had just run):
+    one check failed, the rest passed:
+
+        13/46 Test #23: transport_position ...***Failed    0.31 sec
+        a concurrent reader never sees fields of two publishes: ok
+        the reader is not starved by the writer: FAILED
+        1 check(s) failed
+
+    So it is the suspect below (`test_transport_position.cpp:94`, more
+    than 1000 reads in 300 ms), not the estimator. Rerun in the same build
+    directories: 20 runs alone and a full `ctest -j6` green, on both.
+  - **Not reproduced:** passed 25 times on its own, 3 full `ctest -j8`
+    runs, and 150 runs under full CPU load (12 busy loops on 12 cores).
+  - **First suspect, timing under load:** the estimator checks
+    (`TTransportPositionEstimator`) take fixed times as arguments and use
+    no clock. The clock is in the seqlock test
+    (`test_transport_position.cpp:56-95`): a writer thread publishes
+    without pause while the reader reads for 300 ms of wall-clock time and
+    must get more than 1000 consistent reads (`:94`, "the reader is not
+    starved by the writer"). A loaded or preempted reader, or a writer that
+    keeps the sequence odd, gives fewer.
+  - To do: run ctest with `--output-on-failure` (or keep the test's
+    output) so the next failure shows which check; then make that check
+    independent of load, e.g. a count of reads instead of a time window.
 
 ## Plans
 
@@ -1811,8 +1911,6 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
 - **Multi-transport** (`doc/design/multi-transport.md`, Ben's plan): reference
   only, not a leading design. Ask before a design choice that makes it
   significantly harder.
-- **Gain ramp per transport**: the ramp state belongs to the transport
-  (multi-transport §9.3), not to the track.
 - **Multichannel playback**: clips with more than 2 channels read and draw,
   playback plays the first 2 (`7cc72041`); idea: a channel mapping onto mono
   or stereo.
