@@ -89,8 +89,8 @@ Consequences:
 - The call graph stays dumb (call every step, no conditions); the clip
   list is smart (a time search); a clip still decides its own overlap.
 - A move changes two structures (the clip list and the clip's
-  ProcessView). Both are published through `TAudioClip::location_set()`,
-  in the same transaction: one user action, one cycle.
+  ProcessView). Both are published through
+  `TAudioClip::publish_process_view()`, in the same transaction: one user action, one cycle.
 - Lifetime (Remon calls it rule 6; written out here 2026-11-13): whatever a
   published pointer points to stays alive until the audio thread no longer
   sees that snapshot; and whatever is still in an open transaction may die
@@ -122,14 +122,17 @@ struct ProcessView
 TRtValue<ProcessView> m_processView;
 ```
 
-- One publish point: `TAudioClip::location_set()`, which every position
-  setter ends in. It opens a `TRtTransaction`, which joins the one of the
-  user action, so an edit of several values (both edges of a cut,
+- One publish path: `TAudioClip::publish_process_view()`, called by
+  `location_set()` (which every position setter ends in) and by the drop
+  (`set_as_moving(false)`). It opens a `TRtTransaction`, which joins the
+  one of the user action, so an edit of several values (both edges of a cut,
   `TAudioClip::move_cut()`; the source start and the start at a left edge)
   lands in one cycle.
 - During a drag it publishes on every move only when the clip sounds while
   dragged (`SyncDuringDrag`); otherwise once on the drop
-  (`set_as_moving(false)`). That is a different question from the snap
+  (`set_as_moving(false)`, which opens its transaction first, so that
+  whether the clip plays and where it is arrive in one event). That is a
+  different question from the snap
   list and the track's order, which wait for the drop.
 - Code the clip calls on the audio thread gets the view's values as
   arguments: `TFadeCurve::process(context, clipStart, clipEnd)` reads

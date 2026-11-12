@@ -920,6 +920,9 @@ bool TAudioClip::has_track() const
 
 void TAudioClip::set_as_moving(bool moving)
 {
+    // First: whether it plays and, on the drop, its position reach the audio
+    // thread as one event, also without an outer transaction
+    TRtTransaction transaction;
     m_isMoving = moving;
     m_location.set_snappable(!m_isMoving);
     process_callbacks_changed();
@@ -929,8 +932,7 @@ void TAudioClip::set_as_moving(bool moving)
     // AudioTrack and GUI of the changed clip position
     if (!moving) {
         // The drop: the position to the audio thread once, with the track's
-        // order in the same transaction
-        TRtTransaction transaction;
+        // order, in the same transaction
         publish_process_view();
         if (m_track) {
             m_location.set_moving(false);
