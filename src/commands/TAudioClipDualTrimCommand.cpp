@@ -40,16 +40,14 @@ int TAudioClipDualTrimCommand::prepare_actions()
 
 int TAudioClipDualTrimCommand::do_action()
 {
-    m_leftAudioClip->set_right_edge(m_newLocation);
-    m_rightAudioClip->set_left_edge(m_newLocation);
+    TAudioClip::move_cut(*m_leftAudioClip, *m_rightAudioClip, m_newLocation);
 
     return 1;
 }
 
 int TAudioClipDualTrimCommand::undo_action()
 {
-    m_leftAudioClip->set_right_edge(m_origLocation);
-    m_rightAudioClip->set_left_edge(m_origLocation);
+    TAudioClip::move_cut(*m_leftAudioClip, *m_rightAudioClip, m_origLocation);
 
     return 1;
 }

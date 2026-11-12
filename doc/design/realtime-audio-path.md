@@ -96,6 +96,45 @@ Consequences:
   `TAudioTrack::clip_position_changed()` rebuilds it on every move). Step
   5 of `timeline-index` splits that.
 
+### 2.2 The ProcessView convention (2026-11-12)
+
+What the audio thread reads of an object's own state is a nested plain
+struct of that object, its `ProcessView`, held in a `TRtValue` and
+published in the transaction of the user action. The audio thread reads it
+once per cycle and nothing else of that state; the GUI keeps its own
+fields (a `TLocation`, signals) as before.
+
+The example, `TAudioClip`:
+
+```cpp
+struct ProcessView
+{
+    TTimeRef start;        // on the timeline
+    TTimeRef end;
+    TTimeRef sourceStart;  // where start lies in the source
+};
+TRtValue<ProcessView> m_processView;
+```
+
+- One publish point: `TAudioClip::location_set()`, which every position
+  setter ends in. It opens a `TRtTransaction`, which joins the one of the
+  user action, so an edit of several values (both edges of a cut,
+  `TAudioClip::move_cut()`; the source start and the start at a left edge)
+  lands in one cycle.
+- During a drag it publishes on every move only when the clip sounds while
+  dragged (`SyncDuringDrag`); otherwise once on the drop
+  (`set_as_moving(false)`). That is a different question from the snap
+  list and the track's order, which wait for the drop.
+- Code the clip calls on the audio thread gets the view's values as
+  arguments: `TFadeCurve::process(context, clipStart, clipEnd)` reads
+  nothing of the clip.
+- Not in it: what has another owner or another question. The gain, pan and
+  mute target are `TRtAtomic`s of the node (T145 for the gain); the read
+  source (T146); the stream reader's window, read by the DiskIO thread
+  (T147).
+- Copying the view inline into the clip instead of a snapshot: only after
+  a measurement (Remon, work order of 2026-11-12).
+
 ## 3. Markers
 
 One header, `src/support/TRealTime.h` (next to TLog, which the path uses

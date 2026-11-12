@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QDomNode>
 
 #include <memory>
+#include <type_traits>
 
 #include "TAudioProcessingNode.h"
 #include "TClip.h"
@@ -155,6 +156,26 @@ public:
 
     bool is_moving() const {return m_isMoving;}
 
+    // The cut between two adjoining clips to location: left's right edge and
+    // right's left edge in one transaction, so the audio thread never sees
+    // one moved and the other not (a gap or an overlap at the cut)
+    static void move_cut(TAudioClip& left, TAudioClip& right, const TTimeRef& location);
+
+    // What the audio thread reads of the clip's position: where it is in
+    // time, and which part of its source plays (realtime-audio-path.md
+    // section 2.1). Published by location_set(), in the transaction of the
+    // user action; process() reads it once per cycle and nothing else of
+    // the position
+    struct ProcessView
+    {
+        // On the timeline
+        TTimeRef start;
+        TTimeRef end;
+        // Where start lies in the source
+        TTimeRef sourceStart;
+    };
+    static_assert(std::is_trivially_copyable_v<ProcessView>);
+
     float calculate_normalization_factor(float targetdB = 0.0);
 
     void removed_from_track();
@@ -176,6 +197,8 @@ private:
 
     TTimeRef m_sourceEndLocation;
     TTimeRef m_sourceStartLocation;
+    // The audio thread's side of the position (publish_process_view())
+    TRtValue<ProcessView> m_processView;
     // While its take is recorded: the recorder, the session's, which gives
     // the length (in the device's rate, which the source's need not be until
     // the file is read); GUI thread only, the track's process callbacks leave the clip
@@ -197,6 +220,8 @@ private:
     void set_source_start_location(const TTimeRef& location);
     void set_track_end_location(const TTimeRef& location);
     void location_set();
+    // The position as it is now, to the audio thread (location_set())
+    void publish_process_view();
     TTimeRef source_range_length() const {return m_sourceEndLocation - m_sourceStartLocation;}
     // Whether it plays changed: its track builds its process callbacks
     void process_callbacks_changed();

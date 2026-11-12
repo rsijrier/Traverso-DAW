@@ -308,6 +308,9 @@ void TAudioClip::removed_from_track()
 
 void TAudioClip::set_left_edge(const TTimeRef &location)
 {
+    // The source start and the position change together: one transaction,
+    // so the audio thread never sees the new source start at the old start
+    TRtTransaction transaction;
     TTimeRef newLeftLocation = location;
 
     if (newLeftLocation < TTimeRef()) {
@@ -342,8 +345,16 @@ void TAudioClip::set_left_edge(const TTimeRef &location)
     emit edgeMoved(true);
 }
 
+void TAudioClip::move_cut(TAudioClip& left, TAudioClip& right, const TTimeRef& location)
+{
+    TRtTransaction transaction;
+    left.set_right_edge(location);
+    right.set_left_edge(location);
+}
+
 void TAudioClip::set_right_edge(const TTimeRef &location)
 {
+    TRtTransaction transaction;
     TTimeRef newRightLocation = location;
 
     if (newRightLocation < TTimeRef()) {
@@ -422,10 +433,26 @@ void TAudioClip::set_track_end_location(const TTimeRef& location)
 
 void TAudioClip::location_set()
 {
+    // The one publish point of the position. During a drag only when the
+    // clip sounds while it is dragged (SyncDuringDrag); otherwise it is not
+    // played, and set_as_moving(false) publishes it once on the drop
+    if (!m_isMoving || m_syncDuringDrag) {
+        publish_process_view();
+    }
+
+    // A different question: the snap list and the track's order wait for
+    // the drop
     if ( (!is_moving()) && m_track) {
         get_sheet()->get_snap_list()->mark_dirty();
         m_track->clip_position_changed(this);
     }
+}
+
+void TAudioClip::publish_process_view()
+{
+    // Joins the transaction of the user action when one is open
+    TRtTransaction transaction;
+    m_processView.set(ProcessView{m_location.get_start(), m_location.get_end(), m_sourceStartLocation}, transaction);
 }
 
 void TAudioClip::set_fade_in_length(const TTimeRef& length)
@@ -478,7 +505,10 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
         return 0;
     }
 
-    if ((startLocation >= m_location.get_end()) || (endLocation <= m_location.get_start())) {
+    // The position, once: nothing else of it is read on this thread
+    const ProcessView& view = m_processView.rt_value();
+
+    if ((startLocation >= view.end) || (endLocation <= view.start)) {
         return 0;
     }
 
@@ -498,8 +528,8 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     // whose end rounds to the start of this one: the stream reader decides
     // the same of the same times, so offset < nframes and framesToProcess > 0
     // hold by construction.
-    const qint64 first = TTimeRef::frame_nearest(m_location.get_start() - startLocation, outputRate);
-    const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(m_location.get_end() - startLocation, outputRate), nframes);
+    const qint64 first = TTimeRef::frame_nearest(view.start - startLocation, outputRate);
+    const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(view.end - startLocation, outputRate), nframes);
     if (first >= qint64(nframes) || end <= std::max<qint64>(first, 0)) {
         return 0;
     }
@@ -507,7 +537,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     const nframes_t framesToProcess = TTimeRef::to_nframes(end) - offset;
     Q_ASSERT(offset < nframes && framesToProcess > 0 && offset + framesToProcess <= nframes);
 
-    fileLocation = (startLocation - m_location.get_start() + m_sourceStartLocation);
+    fileLocation = (startLocation - view.start + view.sourceStart);
     if (offset != 0) {
         TLOG_RT_D("clip", "file location with offset {}", offset);
     }
@@ -538,7 +568,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     Q_ASSERT(readFrames == nframes - offset);
 
     for (TFadeCurve* fade : m_fades.rt_items()) {
-        fade->process(context);
+        fade->process(context, view.start, view.end);
     }
 
     TTimeRef faderEndLocation = fileLocation + TTimeRef(readFrames, outputRate);
@@ -894,6 +924,10 @@ void TAudioClip::set_as_moving(bool moving)
     // this is the point where we have to emit locationChanged() to notify
     // AudioTrack and GUI of the changed clip position
     if (!moving) {
+        // The drop: the position to the audio thread once, with the track's
+        // order in the same transaction
+        TRtTransaction transaction;
+        publish_process_view();
         if (m_track) {
             m_location.set_moving(false);
             m_track->clip_position_changed(this);
