@@ -6,7 +6,8 @@
 // 32, 64, 1024 and 4096: monotonic, no overshoot, at the target after RampMilliseconds
 // and exactly, on the smoothstep, a reversal halfway ramps back from where it is, starting at
 // the target is a flat gain, a cycle that does not follow the last one
-// starts at the target; two clips mixed into one bus, one muted, the other
+// starts at the target, the same cycle number twice continues the ramp;
+// two clips mixed into one bus, one muted, the other
 // keeps its level.
 
 #include "TChannelBuffer.h"
@@ -238,11 +239,32 @@ static void test_two_clips(nframes_t bufferSize)
     check(bAlone, "two clips: after the ramp exactly the other clip", bufferSize);
 }
 
+// The same cycle number twice (TAudioDevice::run_cycle() after a late
+// driver wakeup: more blocks under one number) continues the ramp, it does
+// not start at the target
+static void test_same_cycle(nframes_t bufferSize)
+{
+    TGainRamp ramp;
+    std::vector<float> gains;
+    run(ramp, 1, 1, 1.0f, bufferSize, gains);
+    gains.clear();
+    // Cycle 2 twice, toward 0
+    run(ramp, 2, 1, 0.0f, bufferSize, gains);
+    run(ramp, 2, 1, 0.0f, bufferSize, gains);
+    const size_t second = bufferSize;
+    const bool continues = gains[second] > 0.0f && gains[second] < gains[second - 1];
+    check(continues && monotonic(gains, 0, gains.size(), true), "same cycle twice: the ramp goes on", bufferSize);
+}
+
 int main()
 {
     for (nframes_t bufferSize : {32u, 64u, 1024u, 4096u}) {
         test_buffer_size(bufferSize);
         test_two_clips(bufferSize);
+        // Only where the ramp is longer than one block
+        if (bufferSize < RampFrames) {
+            test_same_cycle(bufferSize);
+        }
     }
     test_reversal();
 
