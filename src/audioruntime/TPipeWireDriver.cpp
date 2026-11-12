@@ -262,6 +262,10 @@ int TPipeWireDriver::start()
     }
 
     if (m_playbackStream) {
+        // Runs in the data loop that processes the stream before it is active
+        // (pw_stream_set_active() goes through the same loop, after it). Since
+        // PipeWire 1.1.0
+        pw_loop_invoke(pw_stream_get_data_loop(m_playbackStream), &TPipeWireDriver::_name_data_thread, 0, nullptr, 0, false, this);
         pw_stream_set_active(m_playbackStream, true);
     }
     if (m_captureStream) {
@@ -314,7 +318,6 @@ nframes_t TPipeWireDriver::get_capture_latency_frames() const
 // Called in RT thread from PipeWire server
 int TPipeWireDriver::process_callback()
 {
-    TLog::name_thread("audio");
     m_runCycleStartTime = TTimeRef::get_nanoseconds_since_epoch();
     m_device->set_transport_cycle_start_time(m_runCycleStartTime);
 
@@ -412,6 +415,14 @@ int TPipeWireDriver::_write( nframes_t nframes ) T_REALTIME_SAFE
 int TPipeWireDriver::_run_cycle()
 {
     return m_device->run_cycle(m_framesPerCycle, 0);
+}
+
+// In the data loop, before the stream processes: names the thread for the log
+int TPipeWireDriver::_name_data_thread(struct spa_loop* /*loop*/, bool /*async*/, uint32_t /*seq*/, const void* /*data*/,
+                                       size_t /*size*/, void* /*userdata*/)
+{
+    TLog::name_thread("audio");
+    return 0;
 }
 
 // Called in RT thread from PipeWire server

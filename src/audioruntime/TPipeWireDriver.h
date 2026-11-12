@@ -81,6 +81,7 @@ private:
 
     // callback functions for pipewire
     static void _on_process_playback(void *userdata);
+    static int _name_data_thread(struct spa_loop *loop, bool async, uint32_t seq, const void *data, size_t size, void *userdata);
     static void _on_state_changed(void *userdata, enum pw_stream_state old_state, enum pw_stream_state state, const char *error);
     static void _on_process_capture(void *userdata);
 //    static void _on_param_changed(void *userdata, void *port_data, uint32_t id, const struct spa_pod *param);

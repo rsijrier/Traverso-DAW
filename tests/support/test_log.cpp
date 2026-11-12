@@ -7,6 +7,7 @@
 // ended thread gives its buffer back, and qFatal's message reaches the file.
 
 #include "TLog.h"
+#include "TRealTime.h"
 
 #include <QDir>
 #include <QFile>
@@ -25,6 +26,15 @@ static void check(bool ok, const char* what)
     std::printf("%s: %s\n", what, ok ? "ok" : "FAILED");
     if (!ok) {
         ++failures;
+    }
+}
+
+// Real-time records, as the audio thread writes them: under RealtimeSanitizer
+// (ENABLE_RTSAN) nothing below may allocate, also not the first record
+static void realtime_records(int count) T_REALTIME_SAFE
+{
+    for (int i = 0; i < count; ++i) {
+        TLOG_RT_I("test", "realtime record {}", i);
     }
 }
 
@@ -173,6 +183,30 @@ int main(int argc, char** argv)
         }
         check(seen == threads, "100 threads one after another: every record out, on 64 buffers");
         check(!dropped, "no thread found every buffer taken");
+    }
+
+    // A real-time thread: named before its real-time part (as the drivers do
+    // from their hooks), or never named; its records in real time allocate
+    // nothing, the first one neither (checked by RealtimeSanitizer)
+    {
+        TLog::start(directory.path(), false, "test");
+        std::thread named([]() {
+            TLog::name_thread("rtnamed");
+            realtime_records(3);
+        });
+        named.join();
+        std::thread unnamed([]() { realtime_records(3); });
+        unnamed.join();
+        TLog::stop();
+        const QStringList lines = lines_of(TLog::file_name());
+        int namedSeen = 0;
+        int all = 0;
+        for (const QString& line : lines) {
+            if (line.contains("realtime record ")) ++all;
+            if (line.contains("realtime record ") && line.contains(" rtnamed ")) ++namedSeen;
+        }
+        check(namedSeen == 3, "a real-time thread named before its real-time part: its records under its name");
+        check(all == 6, "a real-time thread that never named itself: its records out too");
     }
 
     // qFatal ends the process, and its message is in the file already

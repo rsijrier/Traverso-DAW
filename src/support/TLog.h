@@ -82,9 +82,12 @@ public:
     static bool level_from_name(std::string_view name, TLogLevel& level);
 
     // Names the calling thread in the log (at most 11 characters). Claims
-    // the thread's buffer, so it is safe to call every time: only the first
-    // call does anything
-    static void name_thread(const char* name);
+    // the thread's buffer and registers its release at thread exit, so it is
+    // safe to call every time: only the first call does anything. Not real-
+    // time safe (the registration allocates once): a real-time thread calls
+    // it before its real-time part, the audio drivers from a hook of the
+    // audio library that runs in the thread before it processes
+    static void name_thread(const char* name) T_BLOCKING;
     // The audio thread tells which cycle it is processing; its records carry it
     static void set_audio_cycle(quint64 cycle) T_REALTIME_SAFE;
     // The cycle the calling thread set last, 0 in threads that never set one
@@ -97,6 +100,7 @@ public:
         if (!enabled(level)) {
             return;
         }
+        claim_thread();
         Record* record = begin_record(level, category);
         if (!record) {
             return;
@@ -154,6 +158,9 @@ private:
     // Real-time safe: a slot of the calling thread's ring, claimed for the
     // thread on its first record, and its release to the drain
     static Record* begin_record(TLogLevel level, const char* category) T_REALTIME_SAFE;
+    // The entries for threads other than the audio thread: claims the buffer
+    // and registers its release at thread exit, once
+    static void claim_thread() T_BLOCKING;
     static void commit_record() T_REALTIME_SAFE;
 
     template <class T>
