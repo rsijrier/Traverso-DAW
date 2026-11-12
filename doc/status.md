@@ -440,7 +440,11 @@ Other open tasks:
   armed.
 - **T42 Project file converter**: upgrade when the version is bumped; removes the
   default fades of older versions.
-- **T43 Gain ramp**: click-free mute, solo and fader (ramp state per transport).
+- **T43 Gain ramp of the fader**: a click-free fader change. Mute and
+  solo ramp through `TGainRamp` (T142, `night/mute-ramp`); start, stop and
+  seek are T143. Not checked yet whether a fader change clicks today. The
+  ramp state per transport (multi-transport §9.3) is dropped (Remon
+  2026-11-11: no second pass per cycle).
 - **T45 Encode settings come with sane defaults** (proposed low; Remon
   2026-10-28): whoever makes a `TAudioEncodeSettings` is forced to start from
   sane defaults, never undefined; what the user then chooses is the user's.
@@ -1567,6 +1571,14 @@ From the GPU waveform test program, clip edges in variant A (branch
     `set_recordable_and_start_transport()` turns record mode off while the
     takes record (`TProject::is_recording()` false, closing waits forever).
     Solved by deciding on the requested state, as the toggle.
+- **T143 Click-free start, stop and seek of the transport** (low; Remon,
+  2026-11-12; a milestone of the transport branch, T134). Starting,
+  stopping and seeking cut the sound hard: a click at the cut, heard on
+  the 30/40 Hz test project of the mute ramp (`TGainRamp`, 20 ms
+  smoothstep, covers mute and solo only). With the transport design of
+  T134 the audio thread decides on stopping itself, so it can ramp out
+  first and then stop; at a seek ramp out, jump, ramp in; at a start ramp
+  in. Audible but loses no data, so it waits for the transport branch.
 - **T135 An armed track without an input is shown to the user**
   (Remon, 2026-11-09): a track armed for recording without an input bus
   records nothing, and `TAudioTrack::process()` skips its recorder without
@@ -1888,8 +1900,6 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
 - **Multi-transport** (`doc/design/multi-transport.md`, Ben's plan): reference
   only, not a leading design. Ask before a design choice that makes it
   significantly harder.
-- **Gain ramp per transport**: the ramp state belongs to the transport
-  (multi-transport §9.3), not to the track.
 - **Multichannel playback**: clips with more than 2 channels read and draw,
   playback plays the first 2 (`7cc72041`); idea: a channel mapping onto mono
   or stereo.
