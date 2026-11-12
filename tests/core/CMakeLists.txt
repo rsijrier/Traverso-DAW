@@ -20,3 +20,12 @@ add_executable(traverso_derived_ids_test test_derived_ids.cpp)
 target_include_directories(traverso_derived_ids_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
 target_link_libraries(traverso_derived_ids_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core Qt6::Xml)
 add_test(NAME derived_ids COMMAND traverso_derived_ids_test)
+
+# Headless test of TTimeLineIndex and its search, with a fake entity:
+# TTimeLineEntity and TLocation are built in, core's other parts are not linked
+add_executable(traverso_timeline_index_test test_timeline_index.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TTimeLineEntity.cpp ${CMAKE_SOURCE_DIR}/src/core/TLocation.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TLocation.h)
+target_include_directories(traverso_timeline_index_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
+target_link_libraries(traverso_timeline_index_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core)
+add_test(NAME timeline_index COMMAND traverso_timeline_index_test)
