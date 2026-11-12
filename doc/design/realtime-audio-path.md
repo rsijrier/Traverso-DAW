@@ -71,6 +71,31 @@ which is the clock and then the path.
 `TRealTimeCallBack` is where the path is wired together, so it is also where the
 requirement can be made part of the type (§3.3).
 
+### 2.1 One question per structure (Remon, 2026-11-12)
+
+The rule of `principles.md` ("one question per structure") on the audio
+path: every structure the audio thread reads answers one question.
+
+| Structure | Question | Owner | Changes when |
+|---|---|---|---|
+| Call graph | Whom do I call? | The track | The recorder comes or goes |
+| Clip list | Whose turn is it now? | The track, via its clip list | A clip comes, goes, or moves |
+| ProcessView | Where am I in time, and which part of my source plays? | The clip | Its position or source range changes |
+| `TRtAtomic` | What is this value now (gain, pan, mute target)? | The node | The user turns a knob or toggles |
+
+Consequences:
+- Each change is a new snapshot; what the audio thread sees is never
+  changed after publish.
+- The call graph stays dumb (call every step, no conditions); the clip
+  list is smart (a time search); a clip still decides its own overlap.
+- A move changes two structures (the clip list and the clip's
+  ProcessView). Both are published through `TAudioClip::location_set()`,
+  in the same transaction: one user action, one cycle.
+- Today the call graph still answers two questions
+  (`TAudioTrack::build_process_callbacks()` holds every clip,
+  `TAudioTrack::clip_position_changed()` rebuilds it on every move). Step
+  5 of `timeline-index` splits that.
+
 ## 3. Markers
 
 One header, `src/support/TRealTime.h` (next to TLog, which the path uses

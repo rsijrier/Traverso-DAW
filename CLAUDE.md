@@ -50,6 +50,10 @@ decision log with a one-line reason.
 - Before a merge, Remon reads the decision log of the branch. List the
   new entries in the merge report.
 
+## Design rules
+
+The general design rules are in doc/design/principles.md.
+
 ## doc/ and reports/
 
 Anything a task, a decision or a design note refers to lives in doc/
