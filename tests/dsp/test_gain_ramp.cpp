@@ -4,7 +4,7 @@
 // Headless test of TGainRamp, the mute and solo gain: run on a signal of
 // ones, so every sample is the gain of its frame. Checked at buffer sizes
 // 32, 64, 1024 and 4096: monotonic, no overshoot, at the target after RampMilliseconds
-// and exactly, a reversal halfway ramps back from where it is, starting at
+// and exactly, on the smoothstep, a reversal halfway ramps back from where it is, starting at
 // the target is a flat gain, a cycle that does not follow the last one
 // starts at the target; two clips mixed into one bus, one muted, the other
 // keeps its level.
@@ -27,8 +27,14 @@ static void check(bool ok, const char* what, nframes_t bufferSize)
 }
 
 static constexpr uint Rate = 48000;
-// The ramp's length at 48 kHz (10 ms: 480 frames)
+// The ramp's length at 48 kHz (20 ms: 960 frames)
 static constexpr nframes_t RampFrames = nframes_t(TGainRamp::RampMilliseconds * Rate / 1000.0 + 0.5);
+
+// The gain at a linear position x of the ramp
+static double smoothstep(double x)
+{
+    return x * x * (3.0 - 2.0 * x);
+}
 
 // Runs cycles from cycle on, toward target, and appends the gain of every
 // frame to gains
@@ -91,7 +97,10 @@ static void test_buffer_size(nframes_t bufferSize)
             silent = silent && gains[i] == 0.0f;
         }
         check(silent && ramp.current() == 0.0f, "down: 0 after it", bufferSize);
-        check(std::fabs(gains[0] - (1.0f - 1.0f / RampFrames)) < 1e-6f, "down: the first frame one step down", bufferSize);
+        check(std::fabs(gains[0] - smoothstep(1.0 - 1.0 / RampFrames)) < 1e-6, "down: the first frame one step down, on the curve",
+              bufferSize);
+        check(std::fabs(gains[RampFrames / 2 - 1] - 0.5) < 1e-6 && std::fabs(gains[RampFrames / 4 - 1] - smoothstep(0.75)) < 1e-6,
+              "down: halfway 0.5, a quarter on the curve", bufferSize);
     }
     // Up: from 0 to 1
     {
@@ -154,15 +163,21 @@ static void test_reversal()
     gains.clear();
     cycle = run(ramp, cycle, 4, 0.0f, bufferSize, gains);
     const float reached = gains.back();
-    check(reached > 0.0f && reached < 1.0f && ramp.current() == reached, "reversal: halfway down", bufferSize);
+    // The state is the linear position, the gain its smoothstep
+    const float position = ramp.current();
+    check(reached > 0.0f && reached < 1.0f && std::fabs(smoothstep(position) - reached) < 1e-6, "reversal: halfway down",
+          bufferSize);
     const size_t turn = gains.size();
     run(ramp, cycle, cycles_for(RampFrames, bufferSize), 1.0f, bufferSize, gains);
+    // One step of the position, at most 1.5 times that in gain (the
+    // smoothstep's steepest slope)
     const float step = 1.0f / RampFrames;
-    check(gains[turn] > reached && gains[turn] - reached < step * 1.01f, "reversal: goes back up from where it is", bufferSize);
+    check(gains[turn] > reached && gains[turn] - reached < 1.5f * step * 1.01f, "reversal: goes back up from where it is",
+          bufferSize);
     check(monotonic(gains, turn, gains.size(), false), "reversal: monotonic up", bufferSize);
     check(in_range(gains), "reversal: no overshoot", bufferSize);
-    // From reached to 1 at the same slope: ceil((1 - reached) * RampFrames) frames
-    const size_t upFrames = size_t(std::ceil((1.0 - reached) * RampFrames));
+    // From the position to 1 at the same speed: ceil((1 - position) * RampFrames) frames
+    const size_t upFrames = size_t(std::ceil((1.0 - position) * RampFrames));
     check(gains[turn + upFrames - 1] == 1.0f && gains[turn + upFrames - 2] < 1.0f, "reversal: at 1 after the rest of the way",
           bufferSize);
 }

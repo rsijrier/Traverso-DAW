@@ -12,11 +12,13 @@
 #include <cmath>
 #include <cstdint>
 
-// A click-free gain toward a target of 0 or 1, for mute and solo: linear,
-// RampMilliseconds from 0 to 1, across as many cycles as that takes. A new
-// target while it ramps starts a new ramp from where it is. It is the audio
-// thread's: start_cycle() once per processed block, then apply() to every
-// channel.
+// A click-free gain toward a target of 0 or 1, for mute and solo: a
+// smoothstep, RampMilliseconds from 0 to 1, across as many cycles as that
+// takes. The state is a linear position from 0 to 1; only apply_ramp()
+// turns it into the gain, smoothstep(x) = x * x * (3 - 2 * x), which keeps 0
+// and 1 exactly. A new target while it ramps turns the position around from
+// where it is. It is the audio thread's: start_cycle() once per processed
+// block, then apply() to every channel.
 //
 // Keyed on the audio cycle (TProcessContext::get_cycle()): a cycle that does
 // not follow the one of the last start_cycle() means there was no audio in
@@ -25,7 +27,7 @@
 class TGainRamp
 {
 public:
-    static constexpr double RampMilliseconds = 10.0;
+    static constexpr double RampMilliseconds = 20.0;
 
     // Audio thread, once per cycle: the gain of this cycle's frames, toward
     // newTarget (0 or 1). cycle: the audio cycle's number; sampleRate: the
@@ -83,8 +85,8 @@ public:
     // After start_cycle(): the whole cycle is silent
     bool is_silent() const T_REALTIME_SAFE { return m_cycleRampFrames == 0 && TFloatCompare::is_zero(m_target); }
 
-    // For the tests: the gain at the end of the last cycle, what the ramp
-    // goes to, its frames still to go
+    // For the tests: the linear position at the end of the last cycle (the
+    // gain is its smoothstep), what the ramp goes to, its frames still to go
     float current() const { return m_current; }
     float target() const { return m_target; }
     uint32_t frames_remaining() const { return m_framesRemaining; }
@@ -92,9 +94,9 @@ public:
 private:
     void apply_ramp(TChannelBuffer& channel) const T_REALTIME_SAFE;
 
-    // The gain at the end of the last cycle
+    // The linear position at the end of the last cycle
     float     m_current{1.0f};
-    // The gain change per frame of the ramp in progress, signed
+    // The position's change per frame of the ramp in progress, signed
     float     m_step{0.0f};
     // Frames of the ramp in progress still to go; 0: at the target
     uint32_t  m_framesRemaining{0};
@@ -103,7 +105,7 @@ private:
 
     uint64_t  m_lastCycle{0};
     bool      m_seen{false};
-    // This cycle's gain: from m_cycleStart, m_cycleStep per frame for
+    // This cycle's position: from m_cycleStart, m_cycleStep per frame for
     // m_cycleRampFrames frames, then the target
     float     m_cycleStart{1.0f};
     float     m_cycleStep{0.0f};

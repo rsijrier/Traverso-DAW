@@ -60,10 +60,12 @@ the same day.
   bus, channelCount)`; where it is called stays with the owner. Bus tracks
   (also the song's and the project's master) call it after their
   post-fader plugins, as audio tracks (T142).
-- `TGainRamp` (`src/dsp/TGainRamp.h`) holds the ramp: linear, 10 ms from 0
-  to 1 (`RampMilliseconds`), across cycles; a new target while it ramps
-  starts a new ramp from where it is; at its end the gain is the target
-  exactly. It is keyed on the audio cycle (`TProcessContext::get_cycle()`,
+- `TGainRamp` (`src/dsp/TGainRamp.h`) holds the ramp: 20 ms from 0 to 1
+  (`RampMilliseconds`), across cycles. Its state is a linear position;
+  only `apply_ramp()` turns it into the gain, a smoothstep
+  (`x * x * (3 - 2 * x)`, 0 and 1 stay exact); a new target while it
+  ramps turns the position around from where it is; at its end the gain
+  is the target exactly. It is keyed on the audio cycle (`TProcessContext::get_cycle()`,
   `TAudioDevice`'s cycle count): a cycle that does not follow the one of
   its last use means there was no audio in between (the first cycle, a
   stopped transport, a clip out of range, a clip back by undo, a seek

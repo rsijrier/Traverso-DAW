@@ -9,8 +9,9 @@ void TGainRamp::apply_ramp(TChannelBuffer& channel) const T_REALTIME_SAFE
     for (uint32_t frame = 0; frame < m_cycleRampFrames; ++frame) {
         const bool last = m_cycleEndsRamp && frame + 1 == m_cycleRampFrames;
         // The last frame of the ramp is the target exactly
-        const float gain = last ? m_target : float(double(m_cycleStart) + double(m_cycleStep) * double(frame + 1));
-        data[frame] *= gain;
+        const double x = last ? double(m_target) : double(m_cycleStart) + double(m_cycleStep) * double(frame + 1);
+        // The smoothstep of the linear position: 0 and 1 stay 0 and 1
+        data[frame] *= float(x * x * (3.0 - 2.0 * x));
     }
     // The ramp ended in this cycle: the rest at the target (0 or 1)
     if (m_cycleRampFrames < m_cycleFrames && TFloatCompare::is_zero(m_target)) {
