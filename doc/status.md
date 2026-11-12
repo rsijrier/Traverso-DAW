@@ -1541,6 +1541,11 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     `bufferUnderRun`) can no longer run after the device is gone: the
     queue's worker is joined in the device's destructor (Fable's review of
     `device-ownership`, 2026-10-28).
+    A direct use to replace too (2026-11-12): `Main.cpp` writes the exit
+    line of the dropped events through
+    `tsmp().dropped_events_in_session()`, before `TLog::stop()`; with the
+    device owning its queue, the device (or whoever owns it) writes that
+    line before the log stops.
 - **T59 TAudioDevice split** (later, each step isolated).
   - `TAudioRuntime`: the control interface (not the GUI interface:
     headless, agent and tests use it), owned by Traverso.cpp; owns the

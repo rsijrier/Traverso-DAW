@@ -85,6 +85,14 @@ public:
     // message queue worker thread, see TAudioThreadMessageQueueEvent.
     void post_to_gui_thread(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE;
 
+    // The events dropped in this session: what the worker reported plus what
+    // it has not yet. For the exit line, which main() writes before the log
+    // stops (the queue itself is destroyed after main())
+    int64_t dropped_events_in_session() const
+    {
+        return m_droppedRtEventsTotal.load() + m_droppedRtEvents.load();
+    }
+
 private:
     TAudioThreadMessageQueue();
     ~TAudioThreadMessageQueue() override;
@@ -108,7 +116,7 @@ private:
     // Dropped since the worker last reported them (the audio thread counts)
     std::atomic<int>  m_droppedRtEvents{0};
     // Dropped in this session, reported or not: the worker adds what it
-    // reports, the destructor reads it after the worker ended
+    // reports (dropped_events_in_session())
     std::atomic<int64_t> m_droppedRtEventsTotal{0};
     std::atomic<bool> m_running{true};
 

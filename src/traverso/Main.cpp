@@ -47,6 +47,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TShortCutManager.h"
 #include "Debugger.h"
 #include "TLog.h"
+#include "TAudioThreadMessageQueue.h"
 
 Traverso* traverso;
 
@@ -249,6 +250,9 @@ int main( int argc, char **argv )
 	
 	delete traverso;
 
+	// Here, not in the queue's destructor: the queue is destroyed after
+	// main(), when the log has stopped
+	TLOG_I("mq", "dropped real time events in this session: {}", tsmp().dropped_events_in_session());
 	TLOG_I("app", "Thank you for using Traverso !");
 	TLog::stop();
 	return 0;

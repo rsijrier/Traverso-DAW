@@ -100,10 +100,6 @@ TAudioThreadMessageQueue::~TAudioThreadMessageQueue()
     m_TAudioThreadMessageQueueThread->quit();
     m_TAudioThreadMessageQueueThread->wait();
     delete m_TAudioThreadMessageQueueThread;
-
-    // The worker has ended: what it reported plus what it had not yet
-    TLOG_I("mq", "dropped real time events in this session: {}",
-           m_droppedRtEventsTotal.load() + m_droppedRtEvents.load());
 }
 
 /**
