@@ -339,9 +339,7 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     // The mute point: mute and solo, after the post-fader plugins, before the
     // meters and the post sends. The pre-fader sends and the plugins run on
     // a muted track too
-    // The track goes on when the cycle is silent: its meters and post sends
-    // run on the silenced bus, so apply_mute()'s answer is not needed here
-    (void)m_audio.apply_mute(context, m_processBus, m_processBus->get_channel_count());
+    m_audio.apply_mute_gain(context, m_processBus);
 
     // TODO: is there a situation where we still want to call process_post_sends
     // even if processresult == 0?

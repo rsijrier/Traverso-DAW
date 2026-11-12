@@ -128,9 +128,7 @@ int TBusTrack::process(TProcessContext &context) T_REALTIME_SAFE
     // The mute point, as an audio track's: mute and solo after the
     // post-fader plugins, before the meters and the post sends. A muted bus
     // runs its pre-fader sends and plugins too; a fader at 0 gives silence
-    // The track goes on when the cycle is silent: its meters and post sends
-    // run on the silenced bus, so apply_mute()'s answer is not needed here
-    (void)m_audio.apply_mute(context, m_processBus, m_processBus->get_channel_count());
+    m_audio.apply_mute_gain(context, m_processBus);
 
     m_processBus->process_monitoring(m_vumonitors);
 

@@ -547,7 +547,8 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     m_audio.get_fader()->process_gain(bus, fileLocation, faderEndLocation, readFrames, channelcount);
 
     // Its mute, after its fader: muted, it has read and plays nothing
-    if (m_audio.apply_mute(context, bus, channelcount)) {
+    m_audio.apply_mute_gain(context, bus);
+    if (m_audio.mute_silences_cycle()) {
         return 0;
     }
 

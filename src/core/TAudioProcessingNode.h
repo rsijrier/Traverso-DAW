@@ -50,11 +50,13 @@ public:
 
     bool is_muted() const {return m_isMuted;}
 
-    // Audio thread: mute and solo as a gain on the first channelCount
-    // channels of bus, ramped (TGainRamp); the owner calls it at its mute
-    // point, in a cycle in which it plays. Always applied to the buffers;
-    // true when the whole cycle is silent (the owner may skip its mix)
-    bool apply_mute(const TProcessContext& context, AudioBus* bus, uint channelCount) T_REALTIME_SAFE;
+    // Audio thread: mute and solo as a gain on every channel of bus, ramped
+    // (TGainRamp); the owner calls it at its mute point, in a cycle in which
+    // it plays
+    void apply_mute_gain(const TProcessContext& context, AudioBus* bus) T_REALTIME_SAFE;
+    // Audio thread, after apply_mute_gain(): the mute makes this whole cycle
+    // silent (an owner that mixes its bus on may skip the mix)
+    bool mute_silences_cycle() const T_REALTIME_SAFE { return m_muteRamp.is_silent(); }
 
 private:
     // Made with the node and never replaced: the audio thread reads them
@@ -63,7 +65,7 @@ private:
     bool                          m_isMuted;
     bool                          m_isMutedBySolo{false};
     // Mute as a gain: the GUI sets the target (0 muted or muted by solo, 1
-    // not), the audio thread alone ramps to it (apply_mute())
+    // not), the audio thread alone ramps to it (apply_mute_gain())
     TRtAtomic<float>              m_muteGainTarget{1.0f};
     TGainRamp                     m_muteRamp;
 

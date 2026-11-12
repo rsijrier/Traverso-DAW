@@ -56,8 +56,10 @@ the same day.
   `TTrack`) and of a clip: its target and its ramp; `set_muted()` and
   `set_muted_by_solo()` set the target themselves, no connect. The track
   tells its node its solo (`TTrack::set_muted_by_solo()`,
-  `set_solo()`); a clip has no solo. The node offers `apply_mute(context,
-  bus, channelCount)`; where it is called stays with the owner. Bus tracks
+  `set_solo()`); a clip has no solo. The node offers `apply_mute_gain(context,
+  bus)` (on every channel of the bus) and `mute_silences_cycle()` (only
+  the clip asks, to skip its mix); where they are called stays with the
+  owner. Bus tracks
   (also the song's and the project's master) call it after their
   post-fader plugins, as audio tracks (T142).
 - `TGainRamp` (`src/dsp/TGainRamp.h`) holds the ramp: 20 ms from 0 to 1

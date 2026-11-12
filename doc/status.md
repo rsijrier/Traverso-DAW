@@ -1616,7 +1616,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   (a template of the callback build, then moved back into `TAudioTrack`,
   Remon 2026-11-11). Not covered by an automated test now: the two-clip
   case of `tests/dsp/test_gain_ramp.cpp` tests `TGainRamp` alone, and
-  `build_process_callbacks()` and `TAudioProcessingNode::apply_mute()`
+  `build_process_callbacks()` and `TAudioProcessingNode::apply_mute_gain()`
   have only the manual runtime check (Fable 2026-11-11, finding 2; Remon
   2026-11-12: the tests come when the core objects are headless testable):
   - a track with two clips and a recorder: which process callbacks

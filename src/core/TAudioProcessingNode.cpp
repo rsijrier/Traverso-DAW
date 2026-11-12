@@ -62,16 +62,16 @@ void TAudioProcessingNode::update_mute_gain_target()
     m_muteGainTarget.set((m_isMuted || m_isMutedBySolo) ? 0.0f : 1.0f, transaction);
 }
 
-bool TAudioProcessingNode::apply_mute(const TProcessContext& context, AudioBus* bus, uint channelCount) T_REALTIME_SAFE
+void TAudioProcessingNode::apply_mute_gain(const TProcessContext& context, AudioBus* bus) T_REALTIME_SAFE
 {
     m_muteRamp.start_cycle(m_muteGainTarget.rt_value(), context.get_cycle(), context.get_sample_rate(),
                            context.get_nframes_to_process());
-    // Always on the buffers: an owner that mixes them on (the track) must
-    // get silence; an owner that can skip its mix (the clip) asks the result
-    for (uint chan = 0; chan < channelCount; ++chan) {
+    // Always on the buffers: an owner that mixes them on (the track) gets
+    // silence; an owner that can skip its mix (the clip) asks
+    // mute_silences_cycle()
+    for (uint chan = 0; chan < bus->get_channel_count(); ++chan) {
         m_muteRamp.apply(bus->get_buffer(chan));
     }
-    return m_muteRamp.is_silent();
 }
 
 TCommand* TAudioProcessingNode::mute()
