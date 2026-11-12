@@ -32,5 +32,6 @@ Two layers, with a different weight:
   scope yet, and `TRtTransaction` appears directly in `src/commands`
   (`CommandGroup`, `Fade`, `MoveCurveNode`, `TAddRemoveCommand`,
   `TFadeRangeCommand`), `AudioClipEditDialog.cpp` and `TMainWindow.cpp`.
+  The way there: T148 (with the controller migration).
 
 Its application on the audio path: `realtime-audio-path.md`, section 2.1.

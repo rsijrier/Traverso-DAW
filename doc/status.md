@@ -427,6 +427,24 @@ Other open tasks:
 - **T39 Zoom state into a controller** (branch 3); **PlayHeadMove as preview →
   commit**; **feedback for targeted items**; **waveform presentation logic to
   the model** (with the Qt Quick canvas); **waveform display modes**.
+- **T148 An action scope in the edit domain; no `TRt` type outside core
+  and audioruntime** (Remon, 2026-11-12; milestone: the controller
+  migration, `TCommand` to controllers, branch 3). `principles.md`: a
+  user action that changes something the audio thread reads is one
+  transaction, which a controller opens through an action scope named in
+  the edit domain, a thin wrapper around `TRtTransaction`. Not before:
+  - the action scope comes with the first controller that changes
+    something the audio thread reads;
+  - the places that use `TRtTransaction` directly move onto it as their
+    commands become controllers, not as a separate pass: in
+    `src/commands` `CommandGroup.cpp`, `Fade.cpp`, `MoveCurveNode.cpp`,
+    `TAddRemoveCommand.h/.cpp`, `TFadeRangeCommand.cpp`;
+  - `src/sheetcanvas/dialogs/AudioClipEditDialog.cpp` (six edits, each
+    in its own transaction) and `src/traverso/TMainWindow.cpp` (the
+    marker move of an import, through `TAddRemoveCommand`'s
+    `TRtTransaction&`): they move when their actions go through
+    controllers.
+  Done when no file outside core and audioruntime includes a `TRt` type.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
