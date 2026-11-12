@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include <vector>
 
+#include "TAudioClipList.h"
 #include "TContextItem.h"
 #include "TProcessContext.h"
 #include "TRealTimeCallBack.h"
@@ -80,7 +81,7 @@ public :
 
     TSheet* get_sheet() const {return m_sheet;}
     QDomNode get_state(QDomDocument doc, bool istemplate=false);
-    QList<TAudioClip*> get_audioclips() const {return m_clips;}
+    QList<TAudioClip*> get_audioclips() const {return QList<TAudioClip*>(sorted_clips().begin(), sorted_clips().end());}
 
     // Return the rightmost AudioClip track end location
     TTimeRef get_end_location() const;
@@ -102,13 +103,18 @@ public :
         return this->get_sort_index() < other.get_sort_index();
     }
 
+    // GUI thread, from TAudioClip: the clip was dropped or moved, back in
+    // order on the GUI side
     void clip_position_changed(TAudioClip* clip);
-    // GUI thread: the callbacks process() calls, built from the clips and the
-    // recorder: the recorder while it is attached, then every clip that plays
-    // (TAudioClip::is_playable()) in the clips' order; mute and solo do not
-    // change them (the mute ramp in process());
-    // a clip's source reads from disk exactly while the clip is in them. The
-    // one place that decides it; every change that does calls it
+    // The clip published its position (TAudioClip::location_set()): the clip
+    // list's snapshot in the same transaction
+    void clip_position_published(TAudioClip* clip, TRtTransaction& transaction);
+    // Whether one of its clips plays changed (a drag began or ended)
+    void clip_playability_changed(TRtTransaction& transaction);
+    // GUI thread: the call graph process() walks: the recorder while it is
+    // attached, then the clip list. It answers "whom do I call" only
+    // (realtime-audio-path.md 2.1): rebuilt when the recorder comes or goes,
+    // never for a clip
     void build_process_callbacks(TRtTransaction& transaction);
 
 
@@ -118,16 +124,20 @@ protected:
 private:
     TSheet*          m_sheet;
 
-    // Sorted by TSplitableTimeLineEntity::starts_before (stable, so equal
-    // starts keep their order). GUI thread only: the audio thread calls
-    // m_processCallbacks
-    QList<TAudioClip*>   m_clips;
+    // The clips: sorted by start on the GUI side (equal starts keep their
+    // order), and the audio thread's side, one step of the call graph.
+    // Declared before m_processCallbacks, which starts with its step
+    TAudioClipList       m_clipList;
     // GUI thread: the attached take's recorder
     TAudioRecorder*      m_recorder{nullptr};
     // Built by build_process_callbacks(); the audio thread calls those of
     // the last applied transaction, the message queue worker frees the old
     // vector
-    TRtValue<std::vector<TProcessCallBack>> m_processCallbacks;
+    TRtValue<std::vector<TProcessCallBack>> m_processCallbacks{
+        {TProcessCallBack::from_method<TAudioClipList, &TAudioClipList::process>(&m_clipList)}};
+
+    // Sorted by start
+    const std::vector<TAudioClip*>& sorted_clips() const { return m_clipList.index().entities(); }
 
     int             m_numtakes{};
     bool            m_isArmed{};
@@ -135,7 +145,6 @@ private:
 
     void set_armed(bool armed);
     void init();
-    void sort_clips();
 
 public slots:
     TCommand* toggle_arm();

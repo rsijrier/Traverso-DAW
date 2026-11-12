@@ -29,3 +29,12 @@ add_executable(traverso_timeline_index_test test_timeline_index.cpp
 target_include_directories(traverso_timeline_index_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
 target_link_libraries(traverso_timeline_index_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core)
 add_test(NAME timeline_index COMMAND traverso_timeline_index_test)
+
+# Headless test of the clip list's audio-thread side (TClipListSnapshot), with
+# a fake clip: its build, its window against brute force, a move. TLocation is
+# built in; core's other parts and the audio runtime are not linked
+add_executable(traverso_clip_list_snapshot_test test_clip_list_snapshot.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TLocation.cpp ${CMAKE_SOURCE_DIR}/src/core/TLocation.h)
+target_include_directories(traverso_clip_list_snapshot_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core ${CMAKE_SOURCE_DIR}/src/audioruntime)
+target_link_libraries(traverso_clip_list_snapshot_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core)
+add_test(NAME clip_list_snapshot COMMAND traverso_clip_list_snapshot_test)

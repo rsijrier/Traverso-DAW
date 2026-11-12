@@ -83,11 +83,6 @@ void TAudioTrack::init()
     m_processBus = m_sheet->get_render_bus();
 }
 
-void TAudioTrack::sort_clips()
-{
-    std::stable_sort(m_clips.begin(), m_clips.end(), TSplitableTimeLineEntity::starts_before);
-}
-
 QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
 {
     QDomElement node = doc.createElement("Track");
@@ -101,7 +96,7 @@ QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
     if (! istemplate ) {
         QDomNode clips = doc.createElement("Clips");
 
-        for(TAudioClip* clip: m_clips) {
+        for(TAudioClip* clip: sorted_clips()) {
             if (clip->get_length() == qint64(0)) {
                 PERROR("Clip length is 0! This shouldn't happen!!!!");
                 continue;
@@ -121,8 +116,8 @@ QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
 TTimeRef TAudioTrack::get_end_location() const
 {
     TTimeRef endLocation{};
-    if (!m_clips.isEmpty()) {
-        endLocation = m_clips.last()->get_location_end();
+    if (!sorted_clips().empty()) {
+        endLocation = sorted_clips().back()->get_location_end();
     }
     return endLocation;
 }
@@ -246,8 +241,10 @@ void TAudioTrack::detach_recorder(TRtTransaction& transaction)
 void TAudioTrack::take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction)
 {
     Q_ASSERT(clip->get_track() == this);
+    // The finished take plays: into the clip list, in the transaction that
+    // also detaches the recorder
     clip->take_file_written(source);
-    build_process_callbacks(transaction);
+    m_clipList.playability_changed(transaction);
 }
 
 void TAudioTrack::set_armed( bool armed )
@@ -376,14 +373,14 @@ TCommand* TAudioTrack::toggle_arm()
 
 bool TAudioTrack::get_export_range(TTimeRef& trackExportStartLocation, TTimeRef& trackExportEndLocation )
 {
-    if(m_clips.isEmpty()) {
+    if(sorted_clips().empty()) {
         return false;
     }
 
     trackExportStartLocation = TTimeRef::max_length();
     trackExportEndLocation = TTimeRef();
 
-    for(TAudioClip* clip : m_clips) {
+    for(TAudioClip* clip : sorted_clips()) {
         if (! clip->audio()->is_muted() ) {
             if (clip->get_location_end() > trackExportEndLocation) {
                 trackExportEndLocation = clip->get_location_end();
@@ -400,7 +397,7 @@ bool TAudioTrack::get_export_range(TTimeRef& trackExportStartLocation, TTimeRef&
 
 TAudioClip* TAudioTrack::get_clip_after(const TTimeRef& pos) const
 {
-    for(TAudioClip* clip : m_clips) {
+    for(TAudioClip* clip : sorted_clips()) {
         if (clip->get_location_start() > pos) {
             return clip;
         }
@@ -410,9 +407,9 @@ TAudioClip* TAudioTrack::get_clip_after(const TTimeRef& pos) const
 
 TAudioClip *TAudioTrack::get_audio_clip_after(TAudioClip *audioClip) const
 {
-    auto index = m_clips.indexOf(audioClip);
-    if (index >= 0 && (index + 1) < m_clips.size()) {
-        return m_clips.at(index + 1);
+    const auto at = std::find(sorted_clips().begin(), sorted_clips().end(), audioClip);
+    if (at != sorted_clips().end() && at + 1 != sorted_clips().end()) {
+        return *(at + 1);
     }
 
     return nullptr;
@@ -420,9 +417,9 @@ TAudioClip *TAudioTrack::get_audio_clip_after(TAudioClip *audioClip) const
 
 TAudioClip *TAudioTrack::get_audio_clip_before(TAudioClip *audioClip) const
 {
-    auto index = m_clips.indexOf(audioClip);
-    if ((index - 1) >= 0) {
-        return m_clips.at(index - 1);
+    const auto at = std::find(sorted_clips().begin(), sorted_clips().end(), audioClip);
+    if (at != sorted_clips().end() && at != sorted_clips().begin()) {
+        return *(at - 1);
     }
 
     return nullptr;
@@ -434,7 +431,7 @@ TAudioClip* TAudioTrack::get_clip_before(const TTimeRef& pos) const
     TTimeRef shortestDistance = TTimeRef::max_length();
     TAudioClip* nearest = nullptr;
 
-    for(TAudioClip* clip : m_clips) {
+    for(TAudioClip* clip : sorted_clips()) {
         if (clip->get_location_start() < pos) {
             TTimeRef diff = pos - clip->get_location_start();
             if (diff < shortestDistance) {
@@ -450,7 +447,7 @@ TAudioClip* TAudioTrack::get_clip_before(const TTimeRef& pos) const
 
 TAudioClip *TAudioTrack::get_clip_at_location(const TTimeRef &location) const
 {
-    for(TAudioClip* clip : m_clips) {
+    for(TAudioClip* clip : sorted_clips()) {
         if (clip->get_location_start() < location && clip->get_location_end() > location) {
             return clip;
         }
@@ -461,49 +458,48 @@ TAudioClip *TAudioTrack::get_clip_at_location(const TTimeRef &location) const
 void TAudioTrack::clip_position_changed(TAudioClip* clip)
 {
     // Clips that are not (yet) on this track, e.g. while a split prepares its
-    // new clips, don't affect the order of this track's clips.
-    // A changed position is a complete change on its own; called during a
-    // larger change, this transaction joins that one.
-    if (m_clips.contains(clip)) {
-        sort_clips();
-        TRtTransaction transaction;
-        build_process_callbacks(transaction);
+    // new clips, don't affect the order of this track's clips
+    if (m_clipList.index().contains(clip)) {
+        m_clipList.reorder(clip);
     }
+}
+
+void TAudioTrack::clip_position_published(TAudioClip* clip, TRtTransaction& transaction)
+{
+    if (m_clipList.index().contains(clip)) {
+        m_clipList.position_changed(transaction);
+    }
+}
+
+void TAudioTrack::clip_playability_changed(TRtTransaction& transaction)
+{
+    m_clipList.playability_changed(transaction);
 }
 
 void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                                       TRtTransaction& transaction)
 {
     for (auto* clip : clipsToRemove) {
-        m_clips.removeAll(clip);
+        m_clipList.remove(clip, transaction);
         clip->removed_from_track();
         emit audioClipRemoved(clip);
     }
 
     for (auto* clip : clipsToAdd) {
-        m_clips.append(clip);
-        sort_clips();
         clip->set_track(this);
+        m_clipList.insert(clip, transaction);
         emit audioClipAdded(clip);
     }
-    build_process_callbacks(transaction);
 }
 
 void TAudioTrack::build_process_callbacks(TRtTransaction& transaction)
 {
     std::vector<TProcessCallBack> callbacks;
-    callbacks.reserve(size_t(m_clips.size()) + 1);
+    callbacks.reserve(2);
     if (m_recorder) {
         callbacks.push_back(TProcessCallBack::from_method<TAudioRecorder, &TAudioRecorder::process>(m_recorder));
     }
-    for (TAudioClip* clip : std::as_const(m_clips)) {
-        const bool plays = clip->is_playable();
-        // A clip's source reads from disk exactly while the clip is in them
-        clip->set_source_active(plays);
-        if (plays) {
-            callbacks.push_back(TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip));
-        }
-    }
+    callbacks.push_back(TProcessCallBack::from_method<TAudioClipList, &TAudioClipList::process>(&m_clipList));
     m_processCallbacks.set(std::move(callbacks), transaction);
 }
 

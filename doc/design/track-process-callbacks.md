@@ -16,21 +16,26 @@ the same day.
   callback(context)`. The message queue worker frees an old vector
   (`TRtSnapshot`), never the audio thread.
 - One function builds it:
-  `TAudioTrack::build_process_callbacks(transaction)`. In order: the
-  attached take's recorder, then every clip that plays, in the clips'
-  order. A clip plays when `TAudioClip::is_playable()`: it has no
-  recorder and is not dragged without SyncDuringDrag. Mute and solo do
-  not change the vector (the mute gain, below).
-- The source of a clip reads from disk exactly while the clip is in the
-  process callbacks: the build sets it
-  (`TAudioClip::set_source_active()`). The existing active flag of
-  `TBufferedAudioStreamReader` stays (Remon, option a);
-  `removed_from_track()` still turns it off.
-- Who calls the build: `apply_clip_mutation()`,
-  `clip_position_changed()`, `attach_recorder()`, `detach_recorder()`,
-  `take_file_written()`, and the clip when whether it plays changes
-  (`set_as_moving()`, `set_audio_source()`). Arm and mute decide nothing
-  in the build; the recorder runs whenever it is attached.
+  `TAudioTrack::build_process_callbacks(transaction)`: the attached
+  take's recorder, then the clip list's step (`TAudioClipList::process()`,
+  `timeline-index` step 5). It answers "whom do I call" only
+  (`realtime-audio-path.md` 2.1): `attach_recorder()` and
+  `detach_recorder()` call it, nothing else; the vector starts with the
+  clip list's step.
+- The clip list (`TAudioClipList`, one per track) holds the clips: on the
+  GUI side a `TTimeLineIndex<TAudioClip>` (sorted by start), for the audio
+  thread a `TClipListSnapshot` of the clips that play
+  (`TAudioClip::is_playable()`: no recorder, not dragged without
+  SyncDuringDrag), searched by time. A clip that comes, goes, moves or
+  starts or stops playing republishes the snapshot, once per transaction
+  (`apply_clip_mutation()`, `TAudioClip::location_set()` through
+  `clip_position_published()`, `clip_playability_changed()`,
+  `take_file_written()`). Mute and solo change nothing in it (the mute
+  gain, below).
+- The source of a clip reads from disk exactly while the clip plays: the
+  clip list sets it on every change (`TAudioClip::set_source_active()`).
+  The existing active flag of `TBufferedAudioStreamReader` stays (Remon,
+  option a); `removed_from_track()` still turns it off.
 - Nothing before the walk. Stays inside a clip's `process()`: the time of
   the cycle, its file not valid (returns 0 now, was -1), no channels,
   gain 0, its source not active.
@@ -42,7 +47,7 @@ the same day.
   deleted).
 - A take ends in two transactions, as before: the recorder leaves the
   process callbacks at the stop (`detach_recorder()`), the clip enters
-  them when its file is written (`TSheet::finish_take()` calls
+  the clip list when its file is written (`TSheet::finish_take()` calls
   `TAudioTrack::take_file_written()`; later `TRecordingSession`, T136).
 - `TRealTimeCallBack` and its aliases live in
   `src/audioruntime/TRealTimeCallBack.h`; its call asserts a bound

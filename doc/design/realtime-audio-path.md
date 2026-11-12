@@ -91,10 +91,10 @@ Consequences:
 - A move changes two structures (the clip list and the clip's
   ProcessView). Both are published through `TAudioClip::location_set()`,
   in the same transaction: one user action, one cycle.
-- Today the call graph still answers two questions
-  (`TAudioTrack::build_process_callbacks()` holds every clip,
-  `TAudioTrack::clip_position_changed()` rebuilds it on every move). Step
-  5 of `timeline-index` splits that.
+- The call graph answered two questions until step 5 of `timeline-index`
+  (`TAudioTrack::build_process_callbacks()` held every clip and was
+  rebuilt on every move); now it holds the recorder and the clip list's
+  step, and the clip list (`TAudioClipList`) answers the second.
 
 ### 2.2 The ProcessView convention (2026-11-12)
 

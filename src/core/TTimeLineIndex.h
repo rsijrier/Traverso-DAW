@@ -70,12 +70,13 @@ std::size_t timeline_first_at_or_after(const Item* items, std::size_t count, con
 template <class Entity>
 class TTimeLineIndex
 {
-    static_assert(std::is_base_of_v<TTimeLineEntity, Entity>, "a TTimeLineIndex holds timeline entities");
-
 public:
     // The entity, in order of its start (after equal starts)
     void insert(Entity* entity)
     {
+        // Here, not on the class: a member of an Entity's class may hold the
+        // index while Entity is still incomplete
+        static_assert(std::is_base_of_v<TTimeLineEntity, Entity>, "a TTimeLineIndex holds timeline entities");
         Q_ASSERT(entity);
         Q_ASSERT(!contains(entity));
         const auto at = std::upper_bound(m_entities.begin(), m_entities.end(), entity, &TTimeLineEntity::comes_before);

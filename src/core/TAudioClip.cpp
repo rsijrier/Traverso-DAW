@@ -284,7 +284,7 @@ void TAudioClip::process_callbacks_changed()
     if (m_track) {
         // Joins the transaction of a larger change, if one is open
         TRtTransaction transaction;
-        m_track->build_process_callbacks(transaction);
+        m_track->clip_playability_changed(transaction);
     }
 }
 
@@ -453,6 +453,10 @@ void TAudioClip::publish_process_view()
     // Joins the transaction of the user action when one is open
     TRtTransaction transaction;
     m_processView.set(ProcessView{m_location.get_start(), m_location.get_end(), m_sourceStartLocation}, transaction);
+    // The clip list in the same transaction: one user action, one cycle
+    if (m_track) {
+        m_track->clip_position_published(this, transaction);
+    }
 }
 
 void TAudioClip::set_fade_in_length(const TTimeRef& length)
@@ -769,9 +773,9 @@ void TAudioClip::attach_to_sheet()
 //      thread, but we use m_track in ::process(). Could this result in an invalid pointer?
 void TAudioClip::set_track( TAudioTrack * track )
 {
-    // The clip is in the track's process callbacks once it is in the
-    // track's clips (TAudioTrack::build_process_callbacks()); mute and solo
-    // change no callback, they set the node's gain target
+    // The clip is in the track's clip list once it is in the track's clips
+    // (TAudioTrack::apply_clip_mutation()); mute and solo change no list,
+    // they set the node's gain target
     m_track = track;
 }
 
