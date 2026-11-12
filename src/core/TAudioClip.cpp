@@ -363,7 +363,7 @@ void TAudioClip::set_right_edge(const TTimeRef &location)
         set_source_end_location( m_sourceEndLocation + movingToRight );
         set_track_end_location( get_location_end() + movingToRight );
 
-    } else if (newRightLocation < m_location->get_end()) {
+    } else if (newRightLocation < m_location.get_end()) {
 
         TTimeRef availableTimeLeft = source_range_length();
 
@@ -409,14 +409,14 @@ void TAudioClip::move_to_location(const TTimeRef& location)
     // Start and end at once: a reader of the length between the two would
     // see the old end with the new start
     m_audio.get_fader()->get_curve()->set_start_offset(location);
-    m_location->set_range(location, location + source_range_length());
+    m_location.set_range(location, location + source_range_length());
 
     location_set();
 }
 
 void TAudioClip::set_track_end_location(const TTimeRef& location)
 {
-    m_location->set_end(location);
+    m_location.set_end(location);
     location_set();
 }
 
@@ -478,7 +478,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
         return 0;
     }
 
-    if ((startLocation >= m_location->get_end()) || (endLocation <= m_location->get_start())) {
+    if ((startLocation >= m_location.get_end()) || (endLocation <= m_location.get_start())) {
         return 0;
     }
 
@@ -498,8 +498,8 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     // whose end rounds to the start of this one: the stream reader decides
     // the same of the same times, so offset < nframes and framesToProcess > 0
     // hold by construction.
-    const qint64 first = TTimeRef::frame_nearest(m_location->get_start() - startLocation, outputRate);
-    const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(m_location->get_end() - startLocation, outputRate), nframes);
+    const qint64 first = TTimeRef::frame_nearest(m_location.get_start() - startLocation, outputRate);
+    const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(m_location.get_end() - startLocation, outputRate), nframes);
     if (first >= qint64(nframes) || end <= std::max<qint64>(first, 0)) {
         return 0;
     }
@@ -507,7 +507,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     const nframes_t framesToProcess = TTimeRef::to_nframes(end) - offset;
     Q_ASSERT(offset < nframes && framesToProcess > 0 && offset + framesToProcess <= nframes);
 
-    fileLocation = (startLocation - m_location->get_start() + m_sourceStartLocation);
+    fileLocation = (startLocation - m_location.get_start() + m_sourceStartLocation);
     if (offset != 0) {
         TLOG_RT_D("clip", "file location with offset {}", offset);
     }
@@ -622,7 +622,7 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     m_readSourceId = rs->object_id();
     m_sourceLength = rs->get_length();
     sync_location_to_stream();
-    connect(m_location.get(), &TLocation::locationChanged, this, &TAudioClip::sync_location_to_stream);
+    connect(&m_location, &TLocation::locationChanged, this, &TAudioClip::sync_location_to_stream);
 
     // An empty source range means we are importing stuff instead of reloading from project file.
     // it's a bit weak this way, hopefull I'll get up something better in the future.
@@ -653,7 +653,7 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     }
 
     // This will also emit locationChanged() which is more or less what we want.
-    set_track_end_location(m_location->get_start() + source_range_length());
+    set_track_end_location(m_location.get_start() + source_range_length());
 }
 
 void TAudioClip::sync_location_to_stream()
@@ -677,7 +677,7 @@ TTimeRef TAudioClip::get_length() const
     if (m_recorder) {
         return m_recorder->captured_length();
     }
-    return m_location->get_length();
+    return m_location.get_length();
 }
 
 void TAudioClip::start_take(const TAudioRecorder* recorder)
@@ -887,7 +887,7 @@ bool TAudioClip::has_track() const
 void TAudioClip::set_as_moving(bool moving)
 {
     m_isMoving = moving;
-    m_location->set_snappable(!m_isMoving);
+    m_location.set_snappable(!m_isMoving);
     process_callbacks_changed();
 
     // if moving is false, then the user stopped moving this audioclip
@@ -895,7 +895,7 @@ void TAudioClip::set_as_moving(bool moving)
     // AudioTrack and GUI of the changed clip position
     if (!moving) {
         if (m_track) {
-            m_location->set_moving(false);
+            m_location.set_moving(false);
             m_track->clip_position_changed(this);
         }
     }

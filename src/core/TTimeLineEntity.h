@@ -7,19 +7,19 @@
 
 #include "TTimeRef.h"
 #include "TLocation.h"
-#include <memory>
 
 class TTimeLineEntity
 {
 public:
-    TTimeLineEntity() : m_location(std::make_unique<TLocation>(nullptr)) {}
+    TTimeLineEntity() = default;
     virtual ~TTimeLineEntity() = default;
 
     virtual void move_to_location(const TTimeRef& location) = 0;
 
     TTimeRef get_location_start() const;
     TTimeRef get_location_end() const;
-    TLocation* get_location() const { return m_location.get(); }
+    TLocation* get_location() { return &m_location; }
+    const TLocation* get_location() const { return &m_location; }
 
     // Orders entities at a point in time, e.g. markers, by that point
     static bool comes_before(const TTimeLineEntity* left, const TTimeLineEntity* right)
@@ -28,6 +28,7 @@ public:
     }
 
 protected:
-    std::unique_ptr<TLocation> m_location;
+    // A plain GUI object, no parent; lives as long as the entity
+    TLocation m_location;
 };
 

@@ -5,12 +5,10 @@
 
 TTimeRef TTimeLineEntity::get_location_start() const
 {
-    Q_ASSERT(m_location);
-    return m_location->get_start();
+    return m_location.get_start();
 }
 
 TTimeRef TTimeLineEntity::get_location_end() const
 {
-    Q_ASSERT(m_location);
-    return m_location->get_end();
+    return m_location.get_end();
 }

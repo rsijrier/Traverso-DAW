@@ -33,7 +33,7 @@ TTimeLineMarker::TTimeLineMarker(TTimeLineRuler* tl, const TTimeRef when, Marker
     QObject::tr("TTimeLineMarker");
     set_history_stack(m_timeline->get_history_stack());
 
-    m_location->set_range(when, when);
+    m_location.set_range(when, when);
 
     m_description = "";
     m_performer = "";
@@ -57,14 +57,14 @@ TTimeLineMarker::TTimeLineMarker(TTimeLineRuler * tl, const QDomNode& node)
 
 void TTimeLineMarker::move_to_location(const TTimeRef& newStartLocation)
 {
-    m_location->set_range(newStartLocation, newStartLocation);
+    m_location.set_range(newStartLocation, newStartLocation);
 }
 
 QDomNode TTimeLineMarker::get_state(QDomDocument doc)
 {
     QDomElement domNode = doc.createElement("Marker");
 
-    domNode.setAttribute("position",  m_location->get_start().universal_frame());
+    domNode.setAttribute("position",  m_location.get_start().universal_frame());
     domNode.setAttribute("description",  m_description);
     TObjectFactory::write(domNode, object_id());
     TObjectFactory::write_owner(domNode, m_timeline->object_id());
@@ -99,7 +99,7 @@ int TTimeLineMarker::set_state(const QDomNode & node)
     QString tp = e.attribute("type", "CDTRACK");
     TTimeRef location = TTimeRef(e.attribute("position", "0").toLongLong());
 
-    m_location->set_range(location, location);
+    m_location.set_range(location, location);
     m_performer = e.attribute("performer", "");
     m_composer = e.attribute("composer", "");
     m_songwriter = e.attribute("songwriter", "");
@@ -117,7 +117,7 @@ int TTimeLineMarker::set_state(const QDomNode & node)
 
 void TTimeLineMarker::set_when(const TTimeRef& when)
 {
-    m_location->set_range(when, when);
+    m_location.set_range(when, when);
 }
 
 void TTimeLineMarker::set_description(const QString &s)

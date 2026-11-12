@@ -77,7 +77,7 @@ void TAudioClipGroup::move_to(int trackIndex, const TTimeRef &location)
             }
         }
 
-        TTimeRef offset = clip->get_location_start() - m_location->get_start();
+        TTimeRef offset = clip->get_location_start() - m_location.get_start();
         clip->move_to_location(location + offset);
     }
 
@@ -90,8 +90,8 @@ void TAudioClipGroup::update_state()
         return;
     }
 
-    m_location->set_start(TTimeRef::max_length());
-    m_location->set_end(TTimeRef());
+    m_location.set_start(TTimeRef::max_length());
+    m_location.set_end(TTimeRef());
 
     m_topTrackIndex = INT_MAX;
     m_bottomTrackIndex = 0;
@@ -105,10 +105,10 @@ void TAudioClipGroup::update_state()
             m_bottomTrackIndex = index;
         }
         if (get_location_start() > clip->get_location_start()) {
-            m_location->set_start(clip->get_location_start());
+            m_location.set_start(clip->get_location_start());
         }
         if (get_location_end() < clip->get_location_end()) {
-            m_location->set_end(clip->get_location_end());
+            m_location.set_end(clip->get_location_end());
         }
     }
 }
