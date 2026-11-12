@@ -1465,7 +1465,7 @@ From the GPU waveform test program, clip edges in variant A (branch
     - entity is a clip: `TSelectionService.cpp:22, 41`,
       `TRemoveEntitiesController.cpp:30`, `TSheet.cpp:1348-1353`,
       `TraversoCommands.cpp:520, 625, 642, 744, 841, 917, 927`.
-- **T128 A take that cannot start leaves its recording source behind**
+- **T144 A take that cannot start leaves its recording source behind**
   (Fable, 2026-11-08, reviewing `audio-recorder`; as before the branch):
   `TSheet::start_take()` creates the source (`create_recording_source()`
   registers it and emits `sourceAdded`) before the recorder's file is
