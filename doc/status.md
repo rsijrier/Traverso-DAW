@@ -437,12 +437,20 @@ Other open tasks:
   earlier one, which overwrites it (or, once the writer never overwrites, is
   refused). Options: save the bounce track's take count with the song, or
   another name scheme for bounce files. Latent until the bounce track is
-  armed.
+  armed. **The bounce track goes** (Remon, 2026-11-12): a `TAudioRecorder`
+  takes its place. That also settles: `TSheet::process()` returns before
+  the bounce track when no track gave sound (`TSheet.cpp`, the early
+  return after the tracks), so the bounce recorder would miss those cycles
+  and the bounce shift (Fable 2026-11-11, finding 3).
 - **T42 Project file converter**: upgrade when the version is bumped; removes the
   default fades of older versions.
 - **T43 Gain ramp of the fader**: a click-free fader change. Mute and
   solo ramp through `TGainRamp` (T142, `night/mute-ramp`); start, stop and
-  seek are T143. Not checked yet whether a fader change clicks today. The
+  seek are T143. Not checked yet whether a fader change clicks today.
+  The clip still cuts hard at gain 0 (`TAudioClip::process()`, the check
+  `TFloatCompare::is_zero(m_audio.get_gain())` returns 0): a plain read
+  of the GUI-written gain, a click when the fader crosses 0; T142 removed
+  the same cut from the bus track (Fable 2026-11-11, finding 11). The
   ramp state per transport (multi-transport §9.3) is dropped (Remon
   2026-11-11: no second pass per cycle).
 - **T45 Encode settings come with sane defaults** (proposed low; Remon
@@ -1606,8 +1614,11 @@ From the GPU waveform test program, clip edges in variant A (branch
   process-callback PoC (`doc/design/track-process-callbacks.md`): two tests
   that need the real classes. For the PoC a test with stand-ins was green
   (a template of the callback build, then moved back into `TAudioTrack`,
-  Remon 2026-11-11); covered now by the two-clip case of
-  `tests/dsp/test_gain_ramp.cpp` and the manual runtime check:
+  Remon 2026-11-11). Not covered by an automated test now: the two-clip
+  case of `tests/dsp/test_gain_ramp.cpp` tests `TGainRamp` alone, and
+  `build_process_callbacks()` and `TAudioProcessingNode::apply_mute()`
+  have only the manual runtime check (Fable 2026-11-11, finding 2; Remon
+  2026-11-12: the tests come when the core objects are headless testable):
   - a track with two clips and a recorder: which process callbacks
     `TAudioTrack::build_process_callbacks()` publishes before, during and
     after a recording, and that mute and solo do not change them;

@@ -8,9 +8,8 @@
 #include "TRealTime.h"
 #include "TTypes.h"
 
-#include <algorithm>
-#include <cmath>
 #include <cstdint>
+#include <optional>
 
 // A click-free gain toward a target of 0 or 1, for mute and solo: a
 // smoothstep, RampMilliseconds from 0 to 1, across as many cycles as that
@@ -32,41 +31,7 @@ public:
     // Audio thread, once per cycle: the gain of this cycle's frames, toward
     // newTarget (0 or 1). cycle: the audio cycle's number; sampleRate: the
     // frames per second of the cycle
-    void start_cycle(float newTarget, uint64_t cycle, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
-    {
-        Q_ASSERT(TFloatCompare::is_zero(newTarget) || TFloatCompare::is_one(newTarget));
-        // The same number follows too: after a late driver wakeup
-        // TAudioDevice::run_cycle() processes more than one block under one
-        // cycle number, each a new block of audio
-        const bool follows = m_seen && (cycle == m_lastCycle || cycle == m_lastCycle + 1);
-        m_seen = true;
-        m_lastCycle = cycle;
-
-        if (!follows) {
-            m_current = m_target = newTarget;
-            m_framesRemaining = 0;
-        } else if (!TFloatCompare::nearly_equal(newTarget, m_target)) {
-            m_target = newTarget;
-            const double rampFrames = std::max(1.0, std::round(RampMilliseconds * sampleRate / 1000.0));
-            m_framesRemaining = uint32_t(std::ceil(std::fabs(double(m_target) - double(m_current)) * rampFrames));
-            m_step = m_framesRemaining ? float((double(m_target) - double(m_current)) / double(m_framesRemaining)) : 0.0f;
-        }
-
-        m_cycleStart = m_current;
-        m_cycleStep = m_step;
-        m_cycleRampFrames = std::min<uint32_t>(m_framesRemaining, nframes);
-        m_cycleEndsRamp = m_framesRemaining <= nframes;
-        m_cycleFrames = nframes;
-
-        if (m_framesRemaining > nframes) {
-            m_framesRemaining -= nframes;
-            m_current = float(double(m_cycleStart) + double(m_cycleStep) * double(nframes));
-        } else {
-            m_framesRemaining = 0;
-            // Exactly the target, no rounding drift
-            m_current = m_target;
-        }
-    }
+    void start_cycle(float newTarget, uint64_t cycle, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE;
 
     // Audio thread, after start_cycle(): this cycle's gain on channel. At the
     // m_target (no ramp this cycle) inline: 1 leaves the frames as they are,
@@ -103,8 +68,8 @@ private:
     // What the ramp in progress goes to
     float     m_target{1.0f};
 
-    uint64_t  m_lastCycle{0};
-    bool      m_seen{false};
+    // The cycle of the last start_cycle(); none before the first
+    std::optional<uint64_t> m_lastCycle;
     // This cycle's position: from m_cycleStart, m_cycleStep per frame for
     // m_cycleRampFrames frames, then the target
     float     m_cycleStart{1.0f};

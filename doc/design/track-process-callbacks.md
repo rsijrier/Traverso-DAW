@@ -96,4 +96,5 @@ the same day.
 ## Not in the PoC
 
 The track's fixed chain (sends, plugins, pan, gain, monitoring) as
-process callbacks; bus tracks; `TSheet`; `TRecordingSession`.
+process callbacks; process callbacks for bus tracks (their mute is in:
+they ramp through the node, T142); `TSheet`; `TRecordingSession`.
