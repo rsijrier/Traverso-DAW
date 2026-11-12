@@ -71,8 +71,11 @@ TAudioThreadMessageQueue::TAudioThreadMessageQueue()
 
     // Asynchronously notify the system when the lock-free queues encounter pressure
     connect(this, &TAudioThreadMessageQueue::queueOverflowDetected, this, [](int count) {
+        // Two queues count: a message the audio thread posts (lost), and the
+        // return of a GUI event for its callback (what it would free stays
+        // allocated)
         TLOG_E("mq", "a queue from the audio thread was full: {} events dropped, their callbacks did not run "
-                     "(what they would free stays allocated)", count);
+                     "(a message from the audio thread is lost, or what an event would free stays allocated)", count);
     }, Qt::QueuedConnection);
 
     // Bootstrapping the companion background thread for GUI signaling tasks
