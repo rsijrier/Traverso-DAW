@@ -323,7 +323,7 @@ void ResourcesWidget::add_clip(TAudioClip * clip)
 		clipitem->setTextAlignment(2, Qt::AlignHCenter);
 		clipitem->setTextAlignment(3, Qt::AlignLeft);
 		
-		connect(clip->get_location(), &TLocation::locationChanged, clipitem, &ClipTreeItem::clip_state_changed);
+		connect(&clip->location(), &TLocation::locationChanged, clipitem, &ClipTreeItem::clip_state_changed);
 	}
 	
 	update_clip_state(clip);

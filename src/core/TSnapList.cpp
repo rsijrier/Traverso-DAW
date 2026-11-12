@@ -65,13 +65,13 @@ void TSnapList::update_snaplist_algorithm()
     m_locationRegistry.reserve(allEntities.size() * 2);
 
     for (TTimeLineEntity* entity : allEntities) {
-        if (!entity || !entity->get_location()) continue;
+        if (!entity) continue;
 
-        TLocation* location = entity->get_location();
-        if (!location->is_snappable() || location->is_moving()) continue;
+        const TLocation& location = entity->location();
+        if (!location.is_snappable() || location.is_moving()) continue;
 
-        TTimeRef start = location->get_start();
-        TTimeRef end = location->get_end();
+        TTimeRef start = location.get_start();
+        TTimeRef end = location.get_end();
 
         m_uniqueSnapPositions.append(start);
 

@@ -193,7 +193,7 @@ void WorkCursorMove::browse_to_next_marker()
 
 	TTimeLineMarker* next = nullptr;
 	foreach(TTimeLineMarker* marker, markers) {
-        if (marker->get_location()->get_start() > m_session->get_work_location()) {
+        if (marker->location().get_start() > m_session->get_work_location()) {
 			next = marker;
 			break;
 		}
@@ -207,7 +207,7 @@ void WorkCursorMove::browse_to_next_marker()
 				break;
 			}
 		}
-        do_keyboard_move(next->get_location()->get_start());
+        do_keyboard_move(next->location().get_start());
 	}
 
 	m_contextPointer->set_active_context_items_by_keyboard_input(contexts);
@@ -229,7 +229,7 @@ void WorkCursorMove::browse_to_previous_marker()
 	TTimeLineMarker* prev = nullptr;
 	for (int i=markers.size() - 1; i>= 0; --i) {
 		TTimeLineMarker* marker = markers.at(i);
-        if (marker->get_location()->get_start() < m_session->get_work_location()) {
+        if (marker->location().get_start() < m_session->get_work_location()) {
 			prev = marker;
 			break;
 		}
@@ -244,7 +244,7 @@ void WorkCursorMove::browse_to_previous_marker()
 			}
 		}
 
-        do_keyboard_move(prev->get_location()->get_start());
+        do_keyboard_move(prev->location().get_start());
 	}
 
 	m_contextPointer->set_active_context_items_by_keyboard_input(contexts);

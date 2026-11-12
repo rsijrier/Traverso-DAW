@@ -124,10 +124,10 @@ MoveClip::MoveClip(TViewItem* view, const QVariantList& args)
         if (m_actionType == FOLD_SHEET || m_actionType == FOLD_MARKERS) {
             QList<TTimeLineMarker*> movingMarkers = d->sv->get_sheet()->get_timeline_ruler()->get_markers();
             foreach(TTimeLineMarker* marker, movingMarkers) {
-                if (marker->get_location()->get_start() > currentLocation) {
+                if (marker->location().get_start() > currentLocation) {
                     MarkerAndOrigin markerAndOrigin;
                     markerAndOrigin.marker = marker;
-                    markerAndOrigin.origin = marker->get_location()->get_start();
+                    markerAndOrigin.origin = marker->location().get_start();
                     m_markers.append(markerAndOrigin);
                 }
             }
@@ -165,7 +165,7 @@ MoveClip::MoveClip(TViewItem* view, const QVariantList& args)
     if (m_group.get_size() == 0 && m_markers.count() > 0) {
         m_trackStartLocation = m_markers[0].origin;
     } else {
-        m_trackStartLocation = m_group.get_location()->get_start();
+        m_trackStartLocation = m_group.location().get_start();
     }
     m_session = d->sv->get_sheet();
     m_d->zoom = nullptr;
@@ -198,7 +198,7 @@ int MoveClip::begin_hold()
     m_group.set_as_moving(true);
 
     m_d->sceneXStartPos = m_contextPointer->on_first_input_event_scene_x();
-    m_d->relativeWorkCursorPos = m_session->get_work_location() - m_group.get_location()->get_start();
+    m_d->relativeWorkCursorPos = m_session->get_work_location() - m_group.location().get_start();
 
     d->sv->stop_follow_play_head();
 
@@ -210,7 +210,7 @@ int MoveClip::begin_hold()
 //        MoveCommand::begin_hold();
     }
 
-    m_contextPointer->set_canvas_cursor_text(TTimeRef::timeref_to_text(m_group.get_location()->get_start(), d->sv->timeref_scalefactor));
+    m_contextPointer->set_canvas_cursor_text(TTimeRef::timeref_to_text(m_group.location().get_start(), d->sv->timeref_scalefactor));
 
     return 1;
 }
@@ -327,7 +327,7 @@ int MoveClip::jog()
 
     // substract the snap distance, if snap is turned on.
     // if ((m_session->is_snap_on() || d->doSnap) && !m_d->verticalOnly) {
-    //     newTrackStartLocation -= m_session->get_snap_list()->calculate_snap_diff(newTrackStartLocation, newTrackStartLocation + m_group.get_location()->get_length());
+    //     newTrackStartLocation -= m_session->get_snap_list()->calculate_snap_diff(newTrackStartLocation, newTrackStartLocation + m_group.location().get_length());
     // }
 
     // Now that the new track start location is known, the position diff can be calculated
@@ -350,15 +350,15 @@ int MoveClip::jog()
 void MoveClip::next_snap_pos()
 {
 
-    do_prev_next_snap(m_session->get_snap_list()->next_snap_pos(m_group.get_location()->get_start()),
-                      m_session->get_snap_list()->next_snap_pos(m_group.get_location()->get_end()));
+    do_prev_next_snap(m_session->get_snap_list()->next_snap_pos(m_group.location().get_start()),
+                      m_session->get_snap_list()->next_snap_pos(m_group.location().get_end()));
 }
 
 void MoveClip::prev_snap_pos()
 {
 
-    do_prev_next_snap(m_session->get_snap_list()->prev_snap_pos(m_group.get_location()->get_start()),
-                      m_session->get_snap_list()->prev_snap_pos(m_group.get_location()->get_end()));
+    do_prev_next_snap(m_session->get_snap_list()->prev_snap_pos(m_group.location().get_start()),
+                      m_session->get_snap_list()->prev_snap_pos(m_group.location().get_end()));
 }
 
 void MoveClip::do_prev_next_snap(const TTimeRef &trackStartLocation, const TTimeRef &trackEndLocation)

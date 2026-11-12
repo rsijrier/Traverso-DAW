@@ -1039,7 +1039,7 @@ void TSheetView::browse_to_marker_view(TTimeLineMarkerView *markerView)
 		}
 	}
 
-    set_canvas_cursor_location(TTimeRef(markerView->get_marker()->get_location()->get_start()), m_contextPointer->scene_y());
+    set_canvas_cursor_location(TTimeRef(markerView->get_marker()->location().get_start()), m_contextPointer->scene_y());
 
 	contexts.prepend(markerView);
     m_contextPointer->set_active_context_items_by_keyboard_input(contexts);

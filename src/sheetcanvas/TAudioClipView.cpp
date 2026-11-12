@@ -104,7 +104,7 @@ TAudioClipView::TAudioClipView(TSheetView* sv, TAudioTrackView* parent, TAudioCl
     connect(m_clip, &TAudioClip::lockChanged, this, [this](){update();});
     connect(m_clip, &TAudioClip::fadeAdded, this, &TAudioClipView::add_new_fade_curve_view);
     connect(m_clip, &TAudioClip::fadeRemoved, this, &TAudioClipView::remove_fade_curve_view);
-    connect(m_clip->get_location(), &TLocation::locationChanged, this, &TAudioClipView::position_changed);
+    connect(&m_clip->location(), &TLocation::locationChanged, this, &TAudioClipView::position_changed);
 
     // A take that records or finishes: the view follows its recorder until
     // the file is written

@@ -116,7 +116,7 @@ void TAudioClipGroup::update_state()
 void TAudioClipGroup::set_snappable(bool snap)
 {
     foreach(TAudioClip* clip, m_clips) {
-        clip->get_location()->set_snappable(snap);
+        clip->location().set_snappable(snap);
     }
 }
 

@@ -52,7 +52,7 @@ TTimeLineMarkerView::TTimeLineMarkerView(TTimeLineMarker* marker, TSheetView* sv
     TTimeLineMarkerView::load_theme_data();
 
 
-    connect(m_marker->get_location(), &TLocation::locationChanged, this, &TTimeLineMarkerView::update_position);
+    connect(&m_marker->location(), &TLocation::locationChanged, this, &TTimeLineMarkerView::update_position);
     connect(m_marker, &TTimeLineMarker::descriptionChanged, this, &TTimeLineMarkerView::update_drawing);
     connect(m_marker, &TTimeLineMarker::indexChanged, this, &TTimeLineMarkerView::update_drawing);
         connect(this, &TTimeLineMarkerView::activeContextChanged, this, &TTimeLineMarkerView::active_context_changed);
@@ -97,7 +97,7 @@ void TTimeLineMarkerView::paint(QPainter * painter, const QStyleOptionGraphicsIt
 	}
 
 	if (m_dragging) {
-        m_posIndicator->set_text(TTimeRef::timeref_to_text(m_marker->get_location()->get_start(), m_sv->timeref_scalefactor));
+        m_posIndicator->set_text(TTimeRef::timeref_to_text(m_marker->location().get_start(), m_sv->timeref_scalefactor));
 	}
 
 	painter->restore();
@@ -127,7 +127,7 @@ void TTimeLineMarkerView::calculate_bounding_rect()
 void TTimeLineMarkerView::update_position()
 {
     // markerwidth / 2 == center of markerview !
-    setPos((m_marker->get_location()->get_start() / m_sv->timeref_scalefactor) - (m_width / 2), 0);
+    setPos((m_marker->location().get_start() / m_sv->timeref_scalefactor) - (m_width / 2), 0);
 }
 
 int TTimeLineMarkerView::position()

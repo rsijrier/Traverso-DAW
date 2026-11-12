@@ -18,8 +18,8 @@ public:
 
     TTimeRef get_location_start() const;
     TTimeRef get_location_end() const;
-    TLocation* get_location() { return &m_location; }
-    const TLocation* get_location() const { return &m_location; }
+    TLocation& location() { return m_location; }
+    const TLocation& location() const { return m_location; }
 
     // Orders entities at a point in time, e.g. markers, by that point
     static bool comes_before(const TTimeLineEntity* left, const TTimeLineEntity* right)

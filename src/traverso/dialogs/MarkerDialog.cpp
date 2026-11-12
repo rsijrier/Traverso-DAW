@@ -102,7 +102,7 @@ void MarkerDialog::update_marker_treeview()
 		
 	foreach(TTimeLineMarker* marker, tl->get_markers()) {
 		QString name = marker->get_description();
-        QString pos = TTimeRef::timeref_to_cd_including_hours(marker->get_location()->get_start());
+        QString pos = TTimeRef::timeref_to_cd_including_hours(marker->location().get_start());
 
 		QTreeWidgetItem* item = new QTreeWidgetItem(markersTreeWidget);
 		item->setText(0, pos.simplified());
@@ -144,7 +144,7 @@ void MarkerDialog::item_changed(QTreeWidgetItem * current, QTreeWidgetItem * pre
 		marker->set_copyprotect(checkBoxCopy->isChecked());
 	}
 
-    lineEditPosition->setText(TTimeRef::timeref_to_cd_including_hours(m_marker->get_location()->get_start()));
+    lineEditPosition->setText(TTimeRef::timeref_to_cd_including_hours(m_marker->location().get_start()));
 	lineEditTitle->setText(m_marker->get_description());
 	lineEditPerformer->setText(m_marker->get_performer());
 	lineEditComposer->setText(m_marker->get_composer());
@@ -482,7 +482,7 @@ void MarkerDialog::export_toc()
         TTimeLineRuler* tl = m_session->get_timeline_ruler();
 	foreach(TTimeLineMarker* marker, tl->get_markers()) {
 		QString name = marker->get_description();
-        QString pos = TTimeRef::timeref_to_cd(marker->get_location()->get_start());
+        QString pos = TTimeRef::timeref_to_cd(marker->location().get_start());
 
 		out << "      <tr><td>" << pos << "</td>\n        <td>" << name << "</td></tr>\n";
 	}	
