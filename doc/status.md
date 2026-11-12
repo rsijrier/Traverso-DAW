@@ -1609,6 +1609,42 @@ From the GPU waveform test program, clip edges in variant A (branch
   callers of `set_transport_location()` while recording (`TSheetView.cpp:839`,
   `TTransport`, `TTimeLineRulerView.cpp:234`). Overlap: T134 (the
   transport's requested state).
+- **T145 The gain as a `TRtAtomic<float>` in `TAudioProcessingNode`**
+  (Remon, 2026-11-12; the first of T145–T147; milestone: the clip's
+  audio-thread fields, after `timeline-index`). An existing race, so a
+  silent error: `TAudioClip::process()` and the tracks read the gain
+  through `TAudioProcessingNode::get_gain()` (the fader), a plain field
+  the GUI writes. The same pattern as the mute target
+  (`m_muteGainTarget`): the GUI sets it in the transaction of the user
+  action, the audio thread reads `rt_value()`. Found in the inventory of
+  `timeline-index` step 1.
+- **T146 The clip's read source on the audio thread** (Remon, 2026-11-12;
+  milestone: `TRecordingSession`, T136). An existing race, so a silent
+  error: `TAudioClip::process()` reads `m_readSource` and
+  `m_isReadSourceValid`, plain fields that `set_audio_source()` changes on
+  the GUI thread, also when a recording finishes and the clip gets its
+  source. Wanted: the source swap published to the audio thread, the old
+  source freed after a grace period (on a non-real-time thread). Found in
+  the inventory of `timeline-index` step 1.
+- **T147 The stream reader's window as a snapshot for the DiskIO thread**
+  (Remon, 2026-11-12; milestone: the DiskIO work after `timeline-index`).
+  An existing race, so a silent error: `TBufferedAudioStreamReader`'s
+  `m_streamStart`, `m_streamEnd` (`set_stream_location_window()`, from
+  `TAudioClip::sync_location_to_stream()` on every `locationChanged`) and
+  `m_sourceStartLocation` (`set_source_start_location()`) are written by
+  the GUI and read by the DiskIO thread (`rb_seek_to_transport_location()`,
+  `transport_in_window()`, `disk_state()`, `process_realtime_buffers()`).
+  Not the audio thread's `ProcessView`: another reader, another owner.
+  Found in the inventory of `timeline-index` step 1.
+  The clip's `m_track` on the audio thread (`TAudioClip::process()` reads
+  `m_track->get_process_bus()`, the pointer set by `set_track()` on the
+  GUI thread) is no task of its own: it is step 5 of the clip plan
+  (2026-11-06, updated 2026-11-12): `TAudioClip::process()` gets what it
+  needs passed in (the buses, through the `TProcessContext`) instead of
+  reaching them through `m_track`. Goal: `m_track` out of the audio path,
+  which removes the `m_track` race and the track dependency in the hot
+  path. The "audible flag" of the original plan is no longer needed: mute
+  is the node's gain ramp.
 - **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
   (Remon, 2026-11-11; milestone *core headless*). From the track
   process-callback PoC (`doc/design/track-process-callbacks.md`): two tests
