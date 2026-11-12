@@ -356,7 +356,7 @@ int TJackDriver::_xrun_callback( void * arg )
 
 void TJackDriver::_thread_init_callback(void* /*arg*/)
 {
-    TLog::name_thread("audio");
+    TLog::name_thread("jack");
 }
 
 int TJackDriver::_process_callback (nframes_t nframes, void *arg)

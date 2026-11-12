@@ -421,7 +421,7 @@ int TPipeWireDriver::_run_cycle()
 int TPipeWireDriver::_name_data_thread(struct spa_loop* /*loop*/, bool /*async*/, uint32_t /*seq*/, const void* /*data*/,
                                        size_t /*size*/, void* /*userdata*/)
 {
-    TLog::name_thread("audio");
+    TLog::name_thread("pipewire");
     return 0;
 }
 

@@ -743,6 +743,11 @@ OSStatus TCoreAudioDriver::capture_callback(AudioUnitRenderActionFlags* flags,
     return noErr;
 }
 
+// TLog (T128): CoreAudio makes this real-time thread and offers no hook that
+// runs on it before the first render, so it is not prepared for the log: it
+// logs unnamed, without allocating, and keeps its log buffer for good. A
+// thread-init hook belongs here, calling TLog::name_thread("coreaudio")
+// before the real-time part, once one is found
 OSStatus TCoreAudioDriver::render_callback(void* refCon, AudioUnitRenderActionFlags* flags,
                                            const AudioTimeStamp* timestamp, UInt32, UInt32 frames,
                                            AudioBufferList* output)
