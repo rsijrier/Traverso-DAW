@@ -302,7 +302,7 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     float panFactor;
 
 
-    // The recorder of a take, and the clips that play
+    // The recorder of a take, then the clip list (the clips that play),
     // into the process bus (build_process_callbacks())
     for (const TProcessCallBack& callback : m_processCallbacks.rt_value()) {
         processResult |= callback(context);
@@ -455,20 +455,9 @@ TAudioClip *TAudioTrack::get_clip_at_location(const TTimeRef &location) const
     return nullptr;
 }
 
-void TAudioTrack::clip_position_changed(TAudioClip* clip)
+void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transaction)
 {
-    // Clips that are not (yet) on this track, e.g. while a split prepares its
-    // new clips, don't affect the order of this track's clips
-    if (m_clipList.index().contains(clip)) {
-        m_clipList.reorder(clip);
-    }
-}
-
-void TAudioTrack::clip_position_published(TAudioClip* clip, TRtTransaction& transaction)
-{
-    if (m_clipList.index().contains(clip)) {
-        m_clipList.position_changed(transaction);
-    }
+    m_clipList.position_changed(clip, transaction);
 }
 
 void TAudioTrack::clip_playability_changed(TRtTransaction& transaction)

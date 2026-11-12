@@ -40,14 +40,15 @@ void TAudioClipList::remove(TAudioClip* clip, TRtTransaction& transaction)
     m_snapshot.mark_changed(transaction);
 }
 
-void TAudioClipList::position_changed(TRtTransaction& transaction)
+void TAudioClipList::position_changed(TAudioClip* clip, TRtTransaction& transaction)
 {
-    m_snapshot.mark_changed(transaction);
-}
-
-void TAudioClipList::reorder(TAudioClip* clip)
-{
-    m_index.update(clip);
+    // The one gate for a clip whose track is set but which is not listed
+    if (m_index.contains(clip)) {
+        if (!clip->is_moving()) {
+            m_index.resort();
+        }
+        m_snapshot.mark_changed(transaction);
+    }
 }
 
 void TAudioClipList::playability_changed(TRtTransaction& transaction)

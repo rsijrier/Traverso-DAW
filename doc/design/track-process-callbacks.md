@@ -28,8 +28,8 @@ the same day.
   (`TAudioClip::is_playable()`: no recorder, not dragged without
   SyncDuringDrag), searched by time. A clip that comes, goes, moves or
   starts or stops playing republishes the snapshot, once per transaction
-  (`apply_clip_mutation()`, `TAudioClip::location_set()` through
-  `clip_position_published()`, `clip_playability_changed()`,
+  (`apply_clip_mutation()`, `TAudioClip::publish_process_view()` through
+  `clip_position_changed()`, `clip_playability_changed()`,
   `take_file_written()`). Mute and solo change nothing in it (the mute
   gain, below).
 - The source of a clip reads from disk exactly while the clip plays: the
@@ -49,6 +49,16 @@ the same day.
   process callbacks at the stop (`detach_recorder()`), the clip enters
   the clip list when its file is written (`TSheet::finish_take()` calls
   `TAudioTrack::take_file_written()`; later `TRecordingSession`, T136).
+- A clip outlives every snapshot that holds it, but nothing in the clip
+  list makes that so: a snapshot's entry points to its clip, and releasing
+  the snapshot frees only the entry. It holds because a clip that was ever
+  in a list is never deleted before the project closes (undone takes are
+  retired in `TResourcesManager`, removed tracks are kept for undo, the
+  sheet leaves the device before the close). T131 (freeing what leaves the
+  project for good, not at its close) must keep a grace period: delete a
+  clip only once the audio thread no longer sees a snapshot with it. A
+  case to keep in mind: `TSheet::drop_empty_take()` puts the take in the
+  snapshot and takes it out again within one GUI call, two transactions.
 - `TRealTimeCallBack` and its aliases live in
   `src/audioruntime/TRealTimeCallBack.h`; its call asserts a bound
   function.

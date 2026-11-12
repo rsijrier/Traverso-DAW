@@ -68,7 +68,7 @@ public :
     // applies the transaction
     void detach_recorder(TRtTransaction& transaction);
     // The take of clip is written: the clip reads it through source and is in
-    // the process callbacks from the cycle that applies the transaction
+    // the clip list's snapshot from the cycle that applies the transaction
     void take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction);
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
@@ -103,12 +103,10 @@ public :
         return this->get_sort_index() < other.get_sort_index();
     }
 
-    // GUI thread, from TAudioClip: the clip was dropped or moved, back in
-    // order on the GUI side
-    void clip_position_changed(TAudioClip* clip);
-    // The clip published its position (TAudioClip::location_set()): the clip
-    // list's snapshot in the same transaction
-    void clip_position_published(TAudioClip* clip, TRtTransaction& transaction);
+    // GUI thread, from TAudioClip::publish_process_view(): the clip
+    // published its position, the clip list follows in the same transaction
+    // (TAudioClipList::position_changed())
+    void clip_position_changed(TAudioClip* clip, TRtTransaction& transaction);
     // Whether one of its clips plays changed (a drag began or ended)
     void clip_playability_changed(TRtTransaction& transaction);
     // GUI thread: the call graph process() walks: the recorder while it is

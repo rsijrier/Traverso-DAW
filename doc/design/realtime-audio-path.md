@@ -79,7 +79,7 @@ path: every structure the audio thread reads answers one question.
 | Structure | Question | Owner | Changes when |
 |---|---|---|---|
 | Call graph | Whom do I call? | The track | The recorder comes or goes |
-| Clip list | Whose turn is it now? | The track, via its clip list | A clip comes, goes, or moves |
+| Clip list | Whose turn is it now? | The track, via its clip list | A clip comes, goes, or moves, or starts or stops playing (a finished take, a drag without SyncDuringDrag) |
 | ProcessView | Where am I in time, and which part of my source plays? | The clip | Its position or source range changes |
 | `TRtAtomic` | What is this value now (gain, pan, mute target)? | The node | The user turns a knob or toggles |
 

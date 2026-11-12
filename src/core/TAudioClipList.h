@@ -20,9 +20,17 @@ class TRtTransaction;
  * A clip that comes, goes, moves or starts or stops playing republishes the
  * snapshot in the transaction of that change, once per transaction however
  * many clips change (TRtSnapshot builds it when the transaction commits);
- * the track's call graph is not rebuilt for it. Whatever an entry points to
- * stays alive until the audio thread no longer sees that snapshot: the old
- * snapshot is released by the message queue worker.
+ * the track's call graph is not rebuilt for it.
+ *
+ * Lifetime: an entry's callback points to its clip, and releasing an old
+ * snapshot (the message queue worker does) frees only the entries, not the
+ * clips. Nothing ties a clip's life to the snapshots that hold it: it holds
+ * because a clip that was ever in a list is never deleted before the
+ * project closes (undone takes are retired, removed tracks kept for undo,
+ * the sheet leaves the device before the close). T131 (freeing what leaves
+ * the project for good) must keep a grace period: a clip may only be deleted
+ * once the audio thread no longer sees a snapshot with it
+ * (track-process-callbacks.md).
  */
 class TAudioClipList
 {
@@ -37,10 +45,10 @@ public:
     void insert(TAudioClip* clip, TRtTransaction& transaction);
     void remove(TAudioClip* clip, TRtTransaction& transaction);
     // Its position changed (also during a drag with SyncDuringDrag): a new
-    // snapshot. The GUI side's order is reorder()'s, on the drop
-    void position_changed(TRtTransaction& transaction);
-    // Back in order on the GUI side (the drop, a move)
-    void reorder(TAudioClip* clip);
+    // snapshot, and back in order on the GUI side unless it is being dragged
+    // (the order waits for the drop). A clip that is not (yet) in this list,
+    // e.g. while a split prepares its new clips, changes nothing
+    void position_changed(TAudioClip* clip, TRtTransaction& transaction);
     // Which clips play changed (a recording finished, a drag began or
     // ended): their sources and a new snapshot
     void playability_changed(TRtTransaction& transaction);

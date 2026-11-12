@@ -94,15 +94,15 @@ static void test_fixed_cases()
     check(index.longest() == seconds(40), "longest: F's 40 s");
     check(index.window(seconds(46), seconds(47)) == std::vector<FakeEntity*>{&f}, "a long one starting earlier: F");
 
-    // Trimmed longer: the longest follows on update()
+    // Trimmed longer: the longest follows on resort()
     c.set_range(seconds(20), seconds(80));
-    index.update(&c);
+    index.resort();
     check(index.longest() == seconds(60), "trimmed longer: longest 60 s");
     check(index.window(seconds(70), seconds(70)) == std::vector<FakeEntity*>{&c}, "trimmed longer: found far after its start");
 
     // Moved: back in order
     a.move_to_location(seconds(100));
-    index.update(&a);
+    index.resort();
     check(index.entities().back() == &a, "moved to the end: last");
     index.remove(&a);
     check(!index.contains(&a) && index.size() == 5, "removed");
@@ -190,11 +190,11 @@ static bool random_round(std::mt19937_64& random, uint rate, uint period)
     if (!storage.empty()) {
         FakeEntity& moved = *storage[std::size_t(random() % storage.size())];
         moved.move_to_location(random_time(600, false));
-        index.update(&moved);
+        index.resort();
         FakeEntity& trimmed = *storage[std::size_t(random() % storage.size())];
         trimmed.set_range(trimmed.get_location_start(), TTimeRef(trimmed.get_location_start().universal_frame()
                                                                   + qint64(random() % std::uint64_t(300 * universal))));
-        index.update(&trimmed);
+        index.resort();
         const TTimeRef low = random_time(600, true);
         const TTimeRef high(low.universal_frame() + periodTime.universal_frame());
         if (index.window(low, high) != brute_force(index, low, high)) {

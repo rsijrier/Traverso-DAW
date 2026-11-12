@@ -445,6 +445,13 @@ Other open tasks:
     `TRtTransaction&`): they move when their actions go through
     controllers.
   Done when no file outside core and audioruntime includes a `TRt` type.
+- **T149 `TAudioTrack::get_end_location()`: the end of the clip that ends
+  last** (Fable 2026-11-12, finding 14; low; not fixed on `timeline-index`,
+  Remon). It returns the end of the last-starting clip
+  (`sorted_clips().back()->get_location_end()`), wrong when an earlier,
+  longer clip ends later. Pre-existing, ported as is in step 5. Rank set by
+  the agent: Remon to place it. Done when it returns the latest end of
+  the track's clips.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).

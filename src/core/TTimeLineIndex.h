@@ -83,7 +83,7 @@ TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf,
  * high is in the window, the entity's own rounding decides (a clip's
  * process()).
  *
- * GUI thread only. After an entity's start or end changes, update() puts it
+ * GUI thread only. After an entity's start or end changes, resort() puts them
  * back in order and recomputes the longest length.
  *
  * Example, a track's clips (TAudioClipList):
@@ -125,10 +125,10 @@ public:
         update_longest();
     }
 
-    // Its start or end changed: back in order, the longest length again
-    void update(Entity* entity)
+    // A start or end changed: all back in order, the longest length again
+    // (a stable sort of all, so a group drop may call it once per entity)
+    void resort()
     {
-        Q_ASSERT(contains(entity));
         std::stable_sort(m_entities.begin(), m_entities.end(), &TTimeLineEntity::comes_before);
         update_longest();
     }

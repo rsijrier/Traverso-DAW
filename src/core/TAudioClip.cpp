@@ -279,7 +279,7 @@ void TAudioClip::toggle_lock()
     emit lockChanged();
 }
 
-void TAudioClip::process_callbacks_changed()
+void TAudioClip::playability_changed()
 {
     if (m_track) {
         // Joins the transaction of a larger change, if one is open
@@ -440,11 +440,10 @@ void TAudioClip::location_set()
         publish_process_view();
     }
 
-    // A different question: the snap list and the track's order wait for
-    // the drop
+    // A different question: the snap list waits for the drop (the track's
+    // order too, publish_process_view())
     if ( (!is_moving()) && m_track) {
         get_sheet()->get_snap_list()->mark_dirty();
-        m_track->clip_position_changed(this);
     }
 }
 
@@ -453,9 +452,10 @@ void TAudioClip::publish_process_view()
     // Joins the transaction of the user action when one is open
     TRtTransaction transaction;
     m_processView.set(ProcessView{m_location.get_start(), m_location.get_end(), m_sourceStartLocation}, transaction);
-    // The clip list in the same transaction: one user action, one cycle
+    // The clip list in the same transaction: one user action, one cycle.
+    // It also puts the clip back in order, unless it is being dragged
     if (m_track) {
-        m_track->clip_position_published(this, transaction);
+        m_track->clip_position_changed(this, transaction);
     }
 }
 
@@ -666,7 +666,7 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
         m_sourceEndLocation = rs->get_length();
     }
 
-    process_callbacks_changed();
+    playability_changed();
 
     // A take that is recorded keeps the recording's waveform: its peak file is
     // the recording's part file until post-processing renames it, and a
@@ -925,7 +925,7 @@ void TAudioClip::set_as_moving(bool moving)
     TRtTransaction transaction;
     m_isMoving = moving;
     m_location.set_snappable(!m_isMoving);
-    process_callbacks_changed();
+    playability_changed();
 
     // if moving is false, then the user stopped moving this audioclip
     // this is the point where we have to emit locationChanged() to notify
@@ -936,7 +936,6 @@ void TAudioClip::set_as_moving(bool moving)
         publish_process_view();
         if (m_track) {
             m_location.set_moving(false);
-            m_track->clip_position_changed(this);
         }
     }
 }
