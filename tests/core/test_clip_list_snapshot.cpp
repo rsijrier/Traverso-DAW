@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of the clip list's audio-thread side (TClipListSnapshot),
-// with a fake clip: which clips a snapshot holds (only those that play), in
-// which order, with which range, and its window against a brute-force check
-// of every entry. The publish: after a move (also one whose order the GUI
-// side has not caught up with, a drag with SyncDuringDrag), the snapshot's
-// order and entries agree with the clips' positions and with the view each
-// clip publishes in the same transaction. Seeded ("<seed>" replays).
+// filled with callbacks on a small fake clip: the order of a build (also
+// after a move whose order the GUI side has not caught up with, a drag with
+// SyncDuringDrag), the longest length, and its window against a brute-force
+// check of the fakes themselves, not of the snapshot's entries: which
+// callbacks the window calls. Seeded ("<seed>" replays).
 //
-// Not covered here: the transaction itself and the audio thread applying it
-// (TRtSnapshot, tested where it lives), and the real TAudioClip and
-// TAudioTrack (T140, the core headless).
+// Not covered here: which clips the clip list puts in (TAudioClipList, the
+// clips that play), the transaction that publishes the snapshot and the
+// audio thread applying it (TRtSnapshot, TRtTransaction), and the real
+// TAudioClip and TAudioTrack (T140, the core headless).
 
-#include "TAudioClipList.h"
-#include "TLocation.h"
+#include "TClipListSnapshot.h"
+#include "TProcessContext.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -33,116 +33,114 @@ static void check(bool ok, const char* what)
     }
 }
 
-// What the clip list reads of a clip: is_playable() and location(); and the
-// view the real clip publishes with it (TAudioClip::ProcessView: start, end)
-class FakeClip
+// What process() of the fakes wrote, in call order. A fixed buffer: process()
+// is real-time safe and may not allocate
+static int         s_called[256];
+static std::size_t s_calledCount = 0;
+
+struct FakeClip
 {
-public:
-    FakeClip(const TTimeRef& start, const TTimeRef& end, bool playable = true) : m_playable(playable)
+    int      id;
+    TTimeRef start;
+    TTimeRef end;
+
+    int process(TProcessContext&) T_REALTIME_SAFE
     {
-        m_location.set_range(start, end);
+        s_called[s_calledCount++] = id;
+        return 0;
     }
-    bool is_playable() const { return m_playable; }
-    const TLocation& location() const { return m_location; }
-    void move_to(const TTimeRef& start) { m_location.set_range(start, start + (m_location.get_end() - m_location.get_start())); }
-    void set_playable(bool playable) { m_playable = playable; }
-
-    struct View
+    void move_to(const TTimeRef& to)
     {
-        TTimeRef start;
-        TTimeRef end;
-    };
-    View view() const { return View{m_location.get_start(), m_location.get_end()}; }
-
-private:
-    TLocation m_location;
-    bool      m_playable;
+        end = to + (end - start);
+        start = to;
+    }
 };
 
-using Snapshot = TClipListSnapshot<FakeClip>;
+using Snapshot = TClipListSnapshot;
 
 static TTimeRef seconds(double s)
 {
     return TTimeRef::seconds_to_timeref(s);
 }
 
-static std::vector<FakeClip*> window_of(const Snapshot& snapshot, const TTimeRef& low, const TTimeRef& high)
+// As TAudioClipList builds it: an entry per clip, in the clips' order
+static std::shared_ptr<const Snapshot> build(const std::vector<FakeClip*>& clips)
 {
-    // The visitor runs in a real-time function: it may not allocate, so it
-    // fills a buffer as large as the snapshot
-    std::vector<FakeClip*> found(snapshot.entries.size());
-    std::size_t count = 0;
-    FakeClip** out = found.data();
-    snapshot.window(low, high, [out, &count](const Snapshot::Entry& entry) T_REALTIME_SAFE { out[count++] = entry.clip; });
-    found.resize(count);
-    return found;
+    std::vector<Snapshot::Entry> entries;
+    for (FakeClip* clip : clips) {
+        entries.push_back(Snapshot::Entry{clip->start, clip->end, TProcessCallBack::from_method<FakeClip, &FakeClip::process>(clip)});
+    }
+    return Snapshot::build(std::move(entries));
 }
 
-static std::vector<FakeClip*> brute_force(const Snapshot& snapshot, const TTimeRef& low, const TTimeRef& high)
+// The ids the window calls, in its order
+static std::vector<int> window_of(const Snapshot& snapshot, const TTimeRef& low, const TTimeRef& high)
 {
-    std::vector<FakeClip*> found;
-    for (const Snapshot::Entry& entry : snapshot.entries) {
-        if (entry.start <= high && entry.end >= low) {
-            found.push_back(entry.clip);
+    TProcessContext context;
+    s_calledCount = 0;
+    snapshot.window(low, high, [&context](const Snapshot::Entry& entry) T_REALTIME_SAFE { entry.process(context); });
+    return std::vector<int>(s_called, s_called + s_calledCount);
+}
+
+// From the fakes: those whose range meets [low, high], sorted by start, equal
+// starts in the clips' order
+static std::vector<int> brute_force(std::vector<FakeClip*> clips, const TTimeRef& low, const TTimeRef& high)
+{
+    std::stable_sort(clips.begin(), clips.end(), [](const FakeClip* a, const FakeClip* b) { return a->start < b->start; });
+    std::vector<int> found;
+    for (const FakeClip* clip : clips) {
+        if (clip->start <= high && clip->end >= low) {
+            found.push_back(clip->id);
         }
     }
     return found;
 }
 
-// The snapshot agrees with the clips: sorted by start, one entry per clip
-// that plays, each entry's range the clip's position and its published view
+// Every entry calls its own fake: walking all of them gives the ids in the
+// brute force's order, and the longest is the fakes' longest
 static bool agrees(const Snapshot& snapshot, const std::vector<FakeClip*>& clips)
 {
-    std::size_t playing = 0;
-    for (FakeClip* clip : clips) {
-        playing += clip->is_playable() ? 1 : 0;
-    }
-    if (snapshot.entries.size() != playing) {
-        return false;
-    }
     TTimeRef longest;
-    for (std::size_t i = 0; i < snapshot.entries.size(); ++i) {
-        const Snapshot::Entry& entry = snapshot.entries[i];
-        if (i > 0 && entry.start < snapshot.entries[i - 1].start) {
-            return false;
-        }
-        if (!entry.clip->is_playable() || entry.start != entry.clip->location().get_start()
-            || entry.end != entry.clip->location().get_end() || entry.start != entry.clip->view().start
-            || entry.end != entry.clip->view().end) {
-            return false;
-        }
-        longest = std::max(longest, entry.end - entry.start);
+    TTimeRef first;
+    TTimeRef last;
+    for (const FakeClip* clip : clips) {
+        longest = std::max(longest, clip->end - clip->start);
+        first = std::min(first, clip->start);
+        last = std::max(last, clip->end);
     }
-    return snapshot.longest == longest;
+    return snapshot.entries.size() == clips.size() && snapshot.longest == longest
+           && window_of(snapshot, first, last) == brute_force(clips, first, last);
 }
 
 static void test_fixed_cases()
 {
-    FakeClip a(seconds(0), seconds(30));
-    FakeClip b(seconds(10), seconds(12));
-    FakeClip c(seconds(20), seconds(25));
-    FakeClip d(seconds(40), seconds(45));
-    FakeClip recording(seconds(5), seconds(100), false);
-    const std::vector<FakeClip*> clips{&a, &b, &recording, &c, &d};
+    FakeClip a{1, seconds(0), seconds(30)};
+    FakeClip b{2, seconds(10), seconds(12)};
+    FakeClip c{3, seconds(20), seconds(25)};
+    FakeClip d{4, seconds(40), seconds(45)};
+    const std::vector<FakeClip*> clips{&d, &b, &a, &c};
 
-    auto snapshot = Snapshot::build(clips);
-    check(agrees(*snapshot, clips), "build: the clips that play, sorted, with their ranges");
-    check(window_of(*snapshot, seconds(26), seconds(26)) == std::vector<FakeClip*>{&a}, "at 26 s: A only, the walk stops at D");
-    check(window_of(*snapshot, seconds(60), seconds(70)).empty(), "a recording clip is not in the list");
-    check(Snapshot::build({})->entries.empty(), "no clips: an empty snapshot");
+    auto snapshot = build(clips);
+    check(agrees(*snapshot, clips), "build: sorted by start, each entry calls its own clip");
+    check(snapshot->longest == seconds(30), "longest: A's 30 s");
+    check(window_of(*snapshot, seconds(26), seconds(26)) == std::vector<int>{1}, "at 26 s: A only, the walk stops at D");
+    check(window_of(*snapshot, seconds(45), seconds(46)) == std::vector<int>{4}, "a range starting at D's end: D");
+    check(window_of(*snapshot, seconds(60), seconds(70)).empty(), "after every clip: nothing");
+    check(Snapshot::build({})->entries.empty() && window_of(*Snapshot::build({}), seconds(0), seconds(1)).empty(),
+          "no clips: an empty snapshot, nothing called");
 
-    // A move that passes another clip: the GUI side's order has not caught up
-    // (a drag with SyncDuringDrag), the snapshot sorts itself
+    // Equal starts keep the order given
+    FakeClip e{5, seconds(10), seconds(11)};
+    const std::vector<FakeClip*> withEqual{&a, &e, &b};
+    check(window_of(*build(withEqual), seconds(10), seconds(10)) == std::vector<int>{1, 5, 2}, "equal starts: in the order given");
+
+    // A move that passes another clip, given in the old order (a drag with
+    // SyncDuringDrag): the snapshot sorts itself
     a.move_to(seconds(50));
-    snapshot = Snapshot::build(clips);
-    check(agrees(*snapshot, clips), "after a move past others: order, entries and views agree");
-    check(window_of(*snapshot, seconds(55), seconds(55)) == std::vector<FakeClip*>{&a}, "after the move: found at its new place");
+    snapshot = build(clips);
+    check(agrees(*snapshot, clips), "after a move past others: sorted, each entry calls its own clip");
+    check(window_of(*snapshot, seconds(55), seconds(55)) == std::vector<int>{1}, "after the move: found at its new place");
     check(window_of(*snapshot, seconds(1), seconds(2)).empty(), "after the move: not at its old place");
-
-    // The recording finished: it plays, in the same build
-    recording.set_playable(true);
-    snapshot = Snapshot::build(clips);
-    check(agrees(*snapshot, clips) && snapshot->longest == seconds(95), "a finished recording enters the list");
 }
 
 static void test_randomised(unsigned seed)
@@ -157,34 +155,32 @@ static void test_randomised(unsigned seed)
         for (int i = 0; i < count; ++i) {
             const TTimeRef start(qint64(random() % std::uint64_t(600 * universal)));
             const TTimeRef end(start.universal_frame() + qint64(random() % std::uint64_t(90 * universal)));
-            storage.push_back(std::make_unique<FakeClip>(start, end, random() % 5 != 0));
+            storage.push_back(std::make_unique<FakeClip>(FakeClip{i, start, end}));
             clips.push_back(storage.back().get());
         }
         for (int step = 0; step < 5; ++step) {
-            auto snapshot = Snapshot::build(clips);
+            auto snapshot = build(clips);
             if (!agrees(*snapshot, clips)) {
                 std::printf("FAILED: randomised, the snapshot against the clips (seed %u, round %d)\n", seed, round);
                 ++failures;
                 return;
             }
             for (int r = 0; r < 50; ++r) {
-                TTimeRef low(qint64(random() % std::uint64_t(700 * universal)));
-                TTimeRef high(low.universal_frame() + qint64(random() % std::uint64_t(universal)));
-                if (window_of(*snapshot, low, high) != brute_force(*snapshot, low, high)) {
+                const TTimeRef low(qint64(random() % std::uint64_t(700 * universal)));
+                const TTimeRef high(low.universal_frame() + qint64(random() % std::uint64_t(universal)));
+                if (window_of(*snapshot, low, high) != brute_force(clips, low, high)) {
                     std::printf("FAILED: randomised, the window against brute force (seed %u, round %d)\n", seed, round);
                     ++failures;
                     return;
                 }
             }
-            // Moves and a change of who plays, then a new snapshot
+            // A move, given in the old order, then a new snapshot
             if (!clips.empty()) {
                 clips[std::size_t(random() % clips.size())]->move_to(TTimeRef(qint64(random() % std::uint64_t(600 * universal))));
-                FakeClip* toggled = clips[std::size_t(random() % clips.size())];
-                toggled->set_playable(!toggled->is_playable());
             }
         }
     }
-    std::printf("randomised: 1000 clip sets, 5 publishes each, 50 windows per publish: as brute force\n");
+    std::printf("randomised: 1000 clip sets, 5 builds each, 50 windows per build: as brute force\n");
 }
 
 int main(int argc, char** argv)

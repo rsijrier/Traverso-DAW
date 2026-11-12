@@ -14,8 +14,7 @@
 
 // The first of count items, sorted by start, whose start is at or after
 // key; count when there is none. startOf(item) gives an item's start.
-// Hand-written, real-time safe: the audio thread's side of a time window
-// (TAudioClipList) uses it too
+// Hand-written, real-time safe: timeline_window() starts with it
 template <class Item, class StartOf>
 std::size_t timeline_first_at_or_after(const Item* items, std::size_t count, const TTimeRef& key,
                                        StartOf startOf) T_REALTIME_SAFE
@@ -31,6 +30,40 @@ std::size_t timeline_first_at_or_after(const Item* items, std::size_t count, con
         }
     }
     return low;
+}
+
+// The window walk: visit(item) for every one of count items, sorted by
+// start, whose range meets [low, high] (low <= high), inclusive at both edges.
+// longest is the longest length among them: the walk starts at low - longest
+// (no item that starts earlier can reach low), stops at the first start after
+// high, and keeps the ones that end at or after low. startOf(item) and
+// endOf(item) give an item's range. Real-time safe: the one walk of
+// TTimeLineIndex::window() and the audio thread's TClipListSnapshot::window()
+template <class Item, class StartOf, class EndOf, class Visit>
+void timeline_window(const Item* items, std::size_t count, const TTimeRef& low, const TTimeRef& high,
+                     const TTimeRef& longest, StartOf startOf, EndOf endOf, Visit visit) T_REALTIME_SAFE
+{
+    for (std::size_t i = timeline_first_at_or_after(items, count, low - longest, startOf); i < count; ++i) {
+        const Item& item = items[i];
+        if (startOf(item) > high) {
+            break;
+        }
+        if (endOf(item) >= low) {
+            visit(item);
+        }
+    }
+}
+
+// The longest length of count items, 0 when there is none (GUI thread: the
+// value timeline_window() needs)
+template <class Item, class StartOf, class EndOf>
+TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf, EndOf endOf)
+{
+    TTimeRef longest;
+    for (std::size_t i = 0; i < count; ++i) {
+        longest = std::max(longest, endOf(items[i]) - startOf(items[i]));
+    }
+    return longest;
 }
 
 /**
@@ -118,32 +151,26 @@ public:
     std::vector<Entity*> window(const TTimeRef& low, const TTimeRef& high) const
     {
         Q_ASSERT(low <= high);
-        std::vector<Entity*> found;
-        const std::size_t first = timeline_first_at_or_after(m_entities.data(), m_entities.size(), low - m_longest,
-                                                             // Inline, so the real-time search can check it
-                                                             [](const Entity* entity) { return entity->location().get_start(); });
-        for (std::size_t i = first; i < m_entities.size(); ++i) {
-            Entity* entity = m_entities[i];
-            if (entity->get_location_start() > high) {
-                break;
-            }
-            if (entity->get_location_end() >= low) {
-                found.push_back(entity);
-            }
-        }
+        // The walk is real-time safe, so its visitor may not allocate: it
+        // fills a vector as large as the index
+        std::vector<Entity*> found(m_entities.size());
+        Entity** out = found.data();
+        std::size_t count = 0;
+        timeline_window(m_entities.data(), m_entities.size(), low, high, m_longest,
+                        // Inline, so the real-time walk can check them
+                        [](const Entity* entity) { return entity->location().get_start(); },
+                        [](const Entity* entity) { return entity->location().get_end(); },
+                        [out, &count](Entity* entity) T_REALTIME_SAFE { out[count++] = entity; });
+        found.resize(count);
         return found;
     }
 
 private:
     void update_longest()
     {
-        m_longest = TTimeRef();
-        for (const Entity* entity : m_entities) {
-            const TTimeRef length = entity->get_location_end() - entity->get_location_start();
-            if (length > m_longest) {
-                m_longest = length;
-            }
-        }
+        m_longest = timeline_longest(m_entities.data(), m_entities.size(),
+                                     [](const Entity* entity) { return entity->location().get_start(); },
+                                     [](const Entity* entity) { return entity->location().get_end(); });
     }
 
     std::vector<Entity*> m_entities;

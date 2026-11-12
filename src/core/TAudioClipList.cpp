@@ -7,8 +7,23 @@
 #include "TRtTransaction.h"
 
 TAudioClipList::TAudioClipList()
-    : m_snapshot([this]() { return Snapshot::build(m_index.entities()); }, std::make_shared<const Snapshot>())
+    : m_snapshot([this]() { return build_snapshot(); }, std::make_shared<const Snapshot>())
 {
+}
+
+std::shared_ptr<const TAudioClipList::Snapshot> TAudioClipList::build_snapshot() const
+{
+    // The clips that play, with their position now and their process() as
+    // the entry's step
+    std::vector<Snapshot::Entry> entries;
+    entries.reserve(m_index.size());
+    for (TAudioClip* clip : m_index.entities()) {
+        if (clip->is_playable()) {
+            entries.push_back(Snapshot::Entry{clip->location().get_start(), clip->location().get_end(),
+                                              TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip)});
+        }
+    }
+    return Snapshot::build(std::move(entries));
 }
 
 void TAudioClipList::insert(TAudioClip* clip, TRtTransaction& transaction)
@@ -59,6 +74,6 @@ int TAudioClipList::process(TProcessContext& context) T_REALTIME_SAFE
 
     int result = 0;
     // Each clip still decides its own overlap and rounding
-    snapshot->window(low, high, [&](const Snapshot::Entry& entry) T_REALTIME_SAFE { result |= entry.clip->process(context); });
+    snapshot->window(low, high, [&](const Snapshot::Entry& entry) T_REALTIME_SAFE { result |= entry.process(context); });
     return result;
 }

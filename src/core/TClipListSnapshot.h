@@ -1,0 +1,64 @@
+// SPDX-FileCopyrightText: 2026 Remon Sijrier
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include "TRealTime.h"
+#include "TRealTimeCallBack.h"
+#include "TTimeLineIndex.h"
+#include "TTimeRef.h"
+
+#include <algorithm>
+#include <memory>
+#include <vector>
+
+/**
+ * @brief What the audio thread reads of a track's clips: the ones that play,
+ *        each as its range and the step that processes it, sorted by start,
+ *        with the longest length.
+ *
+ * One question (principles.md): whose turn is it now. Built on the GUI thread
+ * by the clip list (TAudioClipList) from the clips as they are when the
+ * transaction publishes it, never changed after; the audio thread walks it
+ * with the same window as TTimeLineIndex (timeline_window()). It knows
+ * nothing of a clip: an entry is a range and a TProcessCallBack.
+ */
+struct TClipListSnapshot
+{
+    struct Entry
+    {
+        TTimeRef         start;
+        TTimeRef         end;
+        TProcessCallBack process;
+    };
+
+    // Sorted by start, equal starts in the order given to build()
+    std::vector<Entry> entries;
+    TTimeRef           longest;
+
+    // GUI thread: the entries sorted by start, with the longest length. During
+    // a drag with SyncDuringDrag the clips' own order waits for the drop: the
+    // snapshot sorts its entries itself
+    static std::shared_ptr<const TClipListSnapshot> build(std::vector<Entry> entries)
+    {
+        auto snapshot = std::make_shared<TClipListSnapshot>();
+        std::stable_sort(entries.begin(), entries.end(),
+                         [](const Entry& left, const Entry& right) { return left.start < right.start; });
+        snapshot->entries = std::move(entries);
+        snapshot->longest = timeline_longest(snapshot->entries.data(), snapshot->entries.size(),
+                                             [](const Entry& entry) { return entry.start; },
+                                             [](const Entry& entry) { return entry.end; });
+        return snapshot;
+    }
+
+    // Audio thread: visit(entry) for every entry whose range meets [low, high]
+    // (low <= high), inclusive at both edges (generous; the clip's own
+    // rounding decides)
+    template <class Visit>
+    void window(const TTimeRef& low, const TTimeRef& high, Visit visit) const T_REALTIME_SAFE
+    {
+        timeline_window(entries.data(), entries.size(), low, high, longest,
+                        [](const Entry& entry) T_REALTIME_SAFE { return entry.start; },
+                        [](const Entry& entry) T_REALTIME_SAFE { return entry.end; }, visit);
+    }
+};
