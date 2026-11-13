@@ -452,6 +452,61 @@ Other open tasks:
   longer clip ends later. Pre-existing, ported as is in step 5. Rank set by
   the agent: Remon to place it. Done when it returns the latest end of
   the track's clips.
+- **T150 One audio thread watchdog, as a thread, not a GUI timer**
+  (Remon, 2026-11-13; rank: Remon to place). Today there are two:
+  `WatchDogThread` in `TAudioDeviceThread.cpp` (SCHED_FIFO 90, every 5 s,
+  `SIGABRT`; only for the drivers that run in `TAudioDeviceThread`: ALSA,
+  Dummy, PortAudio) and the `QTimer` of `TAudioDevice` (2c23ef7a,
+  2026-10-15: no cycle for 2 s, switch to Dummy). The timer runs on the GUI
+  thread: a busy GUI checks late and then judges the whole blocked time.
+  In the perf runs of 2026-11-13 a 4.7 s project load at 64 frames tripped
+  it every time (PipeWire's stream could not start meanwhile, T151); its
+  commit message's "a busy GUI no longer counts" is wrong. One watchdog
+  thread for every driver, started by `TAudioDevice`, reading
+  `m_cycleCount`:
+  - it judges only while the driver should deliver cycles: after the
+    first cycle, and not while the stream is paused by the server (a rate
+    or device switch, Bluetooth, suspend; a state the driver sets);
+  - a start-up time-out of its own for a stream that never runs;
+  - the reaction (Remon, 2026-11-13): a driver that stalls is replaced
+    by the Dummy driver, through the GUI thread (`set_parameters()`);
+    when the Dummy driver stalls too, the application exits at once,
+    without saving the project: at that point it is most likely a memory
+    bug, and the application must let go of everything;
+  - a priority it cannot get is reported (today `pthread_setschedparam()`
+    fails silently).
+  Done when the GUI timer and `WatchDogThread` are gone, one thread
+  watches every driver, and a GUI blocked for seconds trips nothing.
+- **T151 PipeWire: the main loop in a thread of its own
+  (`pw_thread_loop`)** (Remon, 2026-11-13; rank: Remon to place). Today
+  `pw_loop_new()` with its fd on a `QSocketNotifier` iterates the main
+  loop on the GUI thread (`TPipeWireDriver.cpp` 94, 222–226), so a busy
+  GUI keeps a stream from connecting or starting and delays every state
+  change. With `pw_thread_loop` the GUI takes the loop's lock only around
+  its calls (`setup()`, `start()`/`stop()`, the destructor); the loop's
+  events go to the GUI thread as queued signals (the state callback's
+  `driverSetupMessage` already is one). In the same task: a core listener
+  (error, disconnect), so a PipeWire server that goes away is noticed
+  (`pipewireShutDown` is connected in `TAudioDevice.cpp` but never
+  emitted). Not in it: `param_changed` (a rate change by the server is
+  not handled; a task of its own when needed). Done when a project load
+  of seconds does not delay the stream's start.
+- **T152 A memory pool for locked audio memory, in the ioscheduler**
+  (Remon, 2026-11-13; rank: Remon to place). Today every slot of every
+  stream allocates and `mlock()`s its own `TRealTimeChannelBuffer` per
+  channel (`TBufferedAudioStream::prepare_ring_buffers()`,
+  `TQueueBufferSlot`): 1 s per stream, `rate / bufferSize` slots. With
+  2000 clips at 48 kHz / 64 frames that is about 3 million `new` +
+  `mlock()` calls on about 750 MB, 4.7 s of GUI thread at project load
+  (Release; profile 2026-11-13: half of the GUI thread's samples under
+  the slot constructor, most of them in the kernel), and again at a
+  buffer size change and at the close. Remon's design: a pool in the
+  ioscheduler that allocates and locks memory in chunks of huge pages;
+  every locked buffer of the stream readers and writers asks the pool
+  instead of allocating itself. An interim solution for the number of
+  allocations, so for the load time; not for the amount of memory in
+  use, which stays as it is. Done when a stream's buffers come from the
+  pool and the load at 64 frames no longer scales with the slot count.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
