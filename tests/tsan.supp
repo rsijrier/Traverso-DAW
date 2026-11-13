@@ -36,3 +36,9 @@ race:g_rw_lock_reader_lock
 # (doc/status.md).
 race_top:TIOScheduler::start_stream_step
 race_top:TIOScheduler::start_task_step
+
+# glibc's time zone state: with TZ unset, every local-time conversion frees
+# and copies the zone name again (tzset_internal), under glibc's own
+# tzset_lock, which TSan cannot see in the uninstrumented libc. Seen between
+# the log's drain (local time of a line) and the GUI thread (2026-11-13)
+race:tzset_internal
