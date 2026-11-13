@@ -69,11 +69,14 @@ public:
     // removed clip is on none, also while it keeps its track for undo
 
     void set_audio_source(TBufferedAudioStreamReader* source);
-    // The clip of a take that is recorded (doc/design/audio-recorder.md): saved
-    // as a take, its length is what its recorder captured, it shows the
-    // recording's waveform, and its track's clip schedule leaves it out of the
-    // audio thread's snapshot while it has the recorder. Before its source is set: its source has no file until
-    // take_file_written(), and it gets no file waveform meanwhile
+    // Makes this the clip of a take that is being recorded
+    // (doc/design/audio-recorder.md).
+    //   - It is saved as a take.
+    //   - Its length is what its recorder has captured so far.
+    //   - It shows the recording's waveform.
+    //   - It is not in the clip schedule while it has the recorder.
+    // Called before its source is set: the source has no file until
+    // take_file_written(), so there is no file waveform meanwhile.
     void start_take(const TAudioRecorder* recorder);
     // The take's file is written: the clip lets go of its recorder and reads
     // the file through source, whole (TAudioTrack::take_file_written() puts
@@ -81,13 +84,12 @@ public:
     void take_file_written(TBufferedAudioStreamReader* source);
     // GUI thread: the recorder while the take records or finishes, else nullptr
     const TAudioRecorder* recorder() const { return m_recorder; }
-    // GUI thread, for its track's clip schedule (TAudioTrack, the schedule the
-    // audio thread reads): the clip plays unless it is
-    // recorded or dragged without SyncDuringDrag. Its mute does not decide
-    // it: a muted clip plays at gain 0 (its mute ramp)
+    // GUI thread. Whether the clip belongs in the clip schedule: yes, unless
+    // it is being recorded or dragged without SyncDuringDrag. Mute does not
+    // count: a muted clip stays in, at gain 0, so its mute ramp can fade it.
     bool is_playable() const;
-    // GUI thread: the track says whether the clip is in its clip schedule;
-    // its source reads from disk exactly then
+    // GUI thread. Set by the track: the clip's source reads from disk exactly
+    // while the clip can play.
     void set_source_active(bool active);
     int process(TProcessContext &context) T_REALTIME_SAFE;
 
@@ -161,11 +163,12 @@ public:
     // one moved and the other not (a gap or an overlap at the cut)
     static void move_cut(TAudioClip& left, TAudioClip& right, const TTimeRef& location);
 
-    // What the audio thread reads of the clip's position: where it is in
-    // time, and which part of its source plays (realtime-audio-path.md
-    // section 2.1). Published by location_set(), in the transaction of the
-    // user action; process() reads it once per cycle and nothing else of
-    // the position
+    // What the audio thread reads of the clip's position: where it is on the
+    // timeline, and which part of its source plays.
+    //   - Published by publish_process_view(), in the transaction of the user
+    //     action.
+    //   - process() reads it once per cycle, and nothing else of the position.
+    // See realtime-audio-path.md 2.2.
     struct ProcessView
     {
         // On the timeline
@@ -199,10 +202,10 @@ private:
     TTimeRef m_sourceStartLocation;
     // The audio thread's side of the position (publish_process_view())
     TRtValue<ProcessView> m_processView;
-    // While its take is recorded: the recorder, the session's, which gives
-    // the length (in the device's rate, which the source's need not be until
-    // the file is read); GUI thread only, the clip schedule leaves the clip out of
-    // its snapshot while it is set
+    // While its take is recorded: the recorder (owned by the session). It
+    // gives the length, in the device's rate, which need not be the source's
+    // until the file is read. GUI thread only. While it is set, the clip is
+    // not in the clip schedule.
     const TAudioRecorder* m_recorder{nullptr};
     TTimeRef m_sourceLength;
 

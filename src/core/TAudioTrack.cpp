@@ -298,8 +298,8 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     float panFactor;
 
 
-    // The recorder of a take, then the clip schedule (the clips that play),
-    // into the process bus (build_process_callbacks())
+    // The call graph (build_process_callbacks()): the take's recorder while it
+    // records, then process_clips(), all into the process bus
     for (const TProcessCallBack& callback : m_processCallbacks.rt_value()) {
         processResult |= callback(context);
     }
@@ -452,9 +452,14 @@ void TAudioTrack::clips_changed(TRtTransaction& transaction)
 
 std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clip_schedule() const
 {
-    // The clips that play, with their position now and their process() as
-    // the entry's callback. build() sorts them itself: during a drag with
-    // SyncDuringDrag m_clips waits for the drop to be resorted
+    // What it is for: the list the audio thread walks, made from m_clips.
+    //
+    // What is in it:
+    //   - every clip that can play (is_playable()), with its start and end now;
+    //   - as the callback: the clip's process().
+    //
+    // Why build() sorts again: during a drag with SyncDuringDrag, m_clips is
+    // not resorted until the drop, so its order can be wrong here.
     std::vector<TScheduledClip> entries;
     entries.reserve(m_clips.size());
     for (TAudioClip* clip : m_clips.entities()) {
@@ -476,14 +481,14 @@ void TAudioTrack::set_sources_active()
 int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
 {
     const TClipSchedule* schedule = m_rtClipSchedule.rt_snapshot();
-    // The covered range as low and high, whatever the direction
+    // The cycle's range as low and high: the same in both play directions
     const TTimeRef start = context.get_start_location();
     const TTimeRef end = context.get_end_location();
     const TTimeRef low = std::min(start, end);
     const TTimeRef high = std::max(start, end);
 
     int result = 0;
-    // Each clip still decides its own overlap and rounding
+    // The search is generous at the edges; the clip's own rounding decides
     schedule->window(low, high, [&](const TScheduledClip& entry) T_REALTIME_SAFE { result |= entry.process(context); });
     return result;
 }

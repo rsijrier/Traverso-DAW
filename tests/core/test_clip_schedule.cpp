@@ -1,20 +1,23 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of the clip schedule, the audio thread's side of a track's
-// clips (TClipSchedule),
-// filled with callbacks on a small fake clip: the order of a build (also
-// after a move whose order the GUI side has not caught up with, a drag with
-// SyncDuringDrag), the longest length, and its window against a brute-force
-// check of the fakes themselves, not of the schedule's entries: which
-// callbacks the window calls; a drag whose order the index has not caught up
-// with, built from a TTimeLineEntityIndex as the track does; an empty schedule.
-// Seeded ("<seed>" replays); times only through TTimeRef's conversions.
+// Headless test of TClipSchedule, the audio thread's side of a track's clips.
 //
-// Not covered here: which clips the track puts in (the clips that play,
-// TAudioTrack::build_rt_clip_schedule()), the transaction that publishes the
-// schedule and the audio thread applying it (TRtSnapshot, TRtTransaction),
-// and the real TAudioClip and TAudioTrack (T140, the core headless).
+// What it checks, with callbacks on a small fake clip:
+//   - a build is sorted by start, also when the clips come in the wrong order
+//     (a drag with SyncDuringDrag);
+//   - the longest length;
+//   - the window, against a brute force over the fake clips themselves
+//     (which callbacks it calls);
+//   - a drag built from a TTimeLineEntityIndex that was not resorted;
+//   - an empty schedule.
+// Seeded: "<seed>" replays a run. Times only through TTimeRef's conversions.
+//
+// Not checked here:
+//   - which clips the track puts in (build_rt_clip_schedule());
+//   - the transaction and the audio thread applying it (TRtSnapshot,
+//     TRtTransaction);
+//   - the real TAudioClip and TAudioTrack (T140, the core headless).
 
 #include "TClipSchedule.h"
 #include "TProcessContext.h"

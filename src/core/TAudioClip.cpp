@@ -433,15 +433,16 @@ void TAudioClip::set_track_end_location(const TTimeRef& location)
 
 void TAudioClip::location_set()
 {
-    // The one publish point of the position. During a drag only when the
-    // clip sounds while it is dragged (SyncDuringDrag); otherwise it is not
-    // played, and set_as_moving(false) publishes it once on the drop
+    // Every position change ends here. The new position goes to the audio
+    // thread (publish_process_view()), during a drag only when the clip is
+    // heard while dragged (SyncDuringDrag). Otherwise the drop publishes it
+    // once (set_as_moving(false)).
     if (!m_isMoving || m_syncDuringDrag) {
         publish_process_view();
     }
 
-    // A different question: the snap list waits for the drop (the track's
-    // order too, publish_process_view())
+    // The snap list is updated after the drop only (the track's order too, in
+    // clip_position_changed())
     if ( (!is_moving()) && m_track) {
         get_sheet()->get_snap_list()->mark_dirty();
     }
@@ -526,13 +527,18 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     // the rest is not played until the routing knows where they go
     const uint channelcount = std::min(get_channel_count(), bus->get_channel_count());
 
-    // The clip's frames in this cycle, from offset to end: its start and its
-    // end rounded onto the cycle's frames, with the one rounding the stream
-    // reader fills its slots with (TTimeRef::frame_nearest()). A clip whose
-    // first frame rounds into the next cycle has none in this one, nor one
-    // whose end rounds to the start of this one: the stream reader decides
-    // the same of the same times, so offset < nframes and framesToProcess > 0
-    // hold by construction.
+    // Which frames of this cycle belong to the clip: from offset, framesToProcess
+    // of them.
+    //
+    // How: the clip's start and end, as positions in this cycle, rounded to a
+    // frame with frame_nearest(). That is the same rounding the stream reader
+    // uses when it fills its slots, so the clip and its reader always agree on
+    // which frame is the first.
+    //
+    // No frames in this cycle when:
+    //   - the first frame rounds into the next cycle, or
+    //   - the end rounds to the start of this cycle (or before).
+    // Otherwise offset < nframes and framesToProcess > 0, as the assert checks.
     const qint64 first = TTimeRef::frame_nearest(view.start - startLocation, outputRate);
     const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(view.end - startLocation, outputRate), nframes);
     if (first >= qint64(nframes) || end <= std::max<qint64>(first, 0)) {
@@ -774,10 +780,9 @@ void TAudioClip::attach_to_sheet()
 //      thread, but we use m_track in ::process(). Could this result in an invalid pointer?
 void TAudioClip::set_track( TAudioTrack * track )
 {
-    // The clip is in the track's clip schedule once it is in the track's
-    // index (m_clips)
-    // (TAudioTrack::apply_clip_mutation()); mute and solo change no list,
-    // they set the node's gain target
+    // Only the pointer. The clip plays once the track has it in m_clips
+    // (TAudioTrack::apply_clip_mutation()). Mute and solo change no list:
+    // they set the node's gain target.
     m_track = track;
 }
 
@@ -922,8 +927,9 @@ bool TAudioClip::has_track() const
 
 void TAudioClip::set_as_moving(bool moving)
 {
-    // First: whether it plays and, on the drop, its position reach the audio
-    // thread as one event, also without an outer transaction
+    // First, so the change of whether it plays and, on the drop, its new
+    // position reach the audio thread together, also without an outer
+    // transaction.
     TRtTransaction transaction;
     m_isMoving = moving;
     m_location.set_snappable(!m_isMoving);

@@ -1,15 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of TTimeLineEntityIndex and its hand-written search
-// (timeline_first_at_or_after), with a small fake entity: the fixed cases
-// (empty, all before, all after, exactly at a bound, equal starts, the
-// example of the header) and a randomised comparison with a brute-force
-// check of every entity: random sets and ranges, period sizes and sample
-// rates, ranges given as low/high whatever the direction, a loop jump as two
-// ranges, entities on frame boundaries and between them (times only through
-// TTimeRef's conversions). Seeded: the seed is printed, and
-// "traverso_timeline_entity_index_test <seed>" replays a run.
+// Headless test of TTimeLineEntityIndex and its search, with a small fake
+// entity.
+//
+// Fixed cases: empty, all before, all after, exactly at a bound, equal
+// starts, the example of the header, the latest end.
+//
+// Random cases, against a brute force over every entity:
+//   - random sets and ranges, at several period sizes and sample rates;
+//   - ranges given as low/high whatever the play direction;
+//   - a loop jump as two ranges;
+//   - entities on frame boundaries and between them.
+//
+// And the track's old linear searches against the index's searches.
+// Seeded: the seed is printed, and "traverso_timeline_entity_index_test
+// <seed>" replays a run. Times only through TTimeRef's conversions.
 
 #include "TTimeLineEntityIndex.h"
 

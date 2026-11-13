@@ -1,6 +1,30 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+// TClipSchedule
+//
+// What it is for:
+//   The audio thread asks every cycle: which clips on this track must play now?
+//   This list answers that by time; only the clips it finds are called.
+//
+// Where it comes from:
+//   - The track's index (m_clips) holds the real clips. That is the truth.
+//   - This list is made from the index, in the GUI thread.
+//   - When a clip changes, a new list is made. This one is never changed.
+//
+// What is in it:
+//   - Only clips that can play.
+//   - A clip without a valid source stays in for now; its process() returns 0 for it.
+//   - A muted clip stays in: it must keep reading, for its fade out.
+//
+// TScheduledClip
+//
+//   One clip in the list: when it starts, when it ends, and how to call it.
+//
+//   Start and end are also in the clip's own ProcessView.
+//   Both copies are published in the same transaction, so they always agree.
+//   (T146: maybe merge them later.)
+
 #pragma once
 
 #include "TRealTime.h"
@@ -12,17 +36,6 @@
 #include <memory>
 #include <vector>
 
-/**
- * @brief What the audio thread reads of a track's clips: the ones that play,
- *        each as its range and the callback that processes it, sorted by start,
- *        with the longest length.
- *
- * One question (principles.md): whose turn is it now. Built on the GUI thread
- * by its track (TAudioTrack) from the clips as they are when the
- * transaction publishes it, never changed after; the audio thread walks it
- * with the same window as TTimeLineEntityIndex (timeline_window()). It knows
- * nothing of a clip: an entry is a range and a TProcessCallBack.
- */
 struct TScheduledClip
 {
     TTimeRef         start;
@@ -36,9 +49,9 @@ struct TClipSchedule
     std::vector<TScheduledClip> entries;
     TTimeRef           longest = TTimeRef::zero();
 
-    // GUI thread: the entries sorted by start, with the longest length. During
-    // a drag with SyncDuringDrag the clips' own order waits for the drop: the
-    // snapshot sorts its entries itself
+    // GUI thread. The new schedule, sorted by start, with the longest length.
+    // It sorts itself: during a drag with SyncDuringDrag the track's index is
+    // not resorted until the drop.
     static std::shared_ptr<const TClipSchedule> build(std::vector<TScheduledClip> entries)
     {
         auto schedule = std::make_shared<TClipSchedule>();
@@ -51,9 +64,9 @@ struct TClipSchedule
         return schedule;
     }
 
-    // Audio thread: visit(entry) for every entry whose range meets [low, high]
-    // (low <= high), inclusive at both edges (generous; the clip's own
-    // rounding decides)
+    // Audio thread. Calls visit(entry) for every entry whose range meets
+    // [low, high] (low <= high). Both edges count: the search is generous, and
+    // the clip's own rounding decides.
     template <class Visit>
     void window(const TTimeRef& low, const TTimeRef& high, Visit visit) const T_REALTIME_SAFE
     {

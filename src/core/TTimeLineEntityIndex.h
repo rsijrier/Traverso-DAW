@@ -32,19 +32,20 @@ std::size_t timeline_first_at_or_after(const Item* items, std::size_t count, con
     return low;
 }
 
-// The window walk: visit(item) for every one of count items, sorted by
-// start, whose range meets [low, high] (low <= high), inclusive at both edges.
-// longest is the longest length among them: the walk starts at low - longest
-// (no item that starts earlier can reach low), stops at the first start after
-// high, and keeps the ones that end at or after low. startOf(item) and
-// endOf(item) give an item's range. Real-time safe: the one walk of
-// TTimeLineEntityIndex::window() and the audio thread's TClipSchedule::window()
+// The window walk: calls visit(item) for every item whose range meets
+// [low, high] (low <= high), both edges included. items are sorted by start.
+//
+// How: start at low - longest (an item that starts earlier ends before low),
+// stop at the first start after high, keep the items that end at or after low.
+//
+// Real-time safe. The one walk of both sides: TTimeLineEntityIndex::window()
+// and the audio thread's TClipSchedule::window().
 template <class Item, class StartOf, class EndOf, class Visit>
 void timeline_window(const Item* items, std::size_t count, const TTimeRef& low, const TTimeRef& high,
                      const TTimeRef& longest, StartOf startOf, EndOf endOf, Visit visit) T_REALTIME_SAFE
 {
-    // low - longest is the first calculation with low: the invalid time may
-    // not reach it
+    // low - longest is the first calculation with low, so an invalid low must
+    // stop here
     Q_ASSERT(low.is_valid());
     for (std::size_t i = timeline_first_at_or_after(items, count, low - longest, startOf); i < count; ++i) {
         const Item& item = items[i];
@@ -70,26 +71,26 @@ TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf,
 }
 
 /**
- * @brief The entities of a timeline, sorted by start: the GUI side of "which
- *        of them lie in a time range".
+ * @brief The entities of a timeline, sorted by start. GUI side.
  *
- * One question (principles.md): whose time range meets [low, high]. The index
- * keeps its entities sorted by start (TTimeLineEntity::comes_before; equal
- * starts keep the order in which they came) and the longest length, so a
- * window starts its walk at low - longest: no entity that starts earlier can
- * reach low.
+ * What it is for:
+ *   Which entities lie in a time range, and the searches around a time
+ *   (the clip after, before, or under a time).
  *
- * The range is low and high, whatever the playback direction: a reverse
- * play or a loop never changes the index, a loop jump inside one cycle is two
- * ranges, searched one after the other. The search is generous at the
- * edges, never strict: an entity that ends exactly at low or starts exactly at
- * high is in the window, the entity's own rounding decides (a clip's
- * process()).
+ * What is in it:
+ *   - the entities, sorted by start (equal starts in the order they came);
+ *   - the longest length, so a search can start at low - longest.
  *
- * GUI thread only. After an entity's start or end changes, resort() puts them
- * back in order and recomputes the longest length.
+ * The range:
+ *   - always low and high, whatever the play direction; a loop jump inside
+ *     one cycle is two ranges, searched one after the other;
+ *   - generous at the edges: an entity that ends exactly at low or starts
+ *     exactly at high is in. The entity's own rounding decides (a clip's
+ *     process()).
  *
- * Example, a track's clips (TAudioTrack):
+ * After an entity's start or end changes, resort() puts them back in order.
+ *
+ * Example, a track's clips:
  *
  *     TTimeLineEntityIndex<TAudioClip> index;
  *     index.insert(clipA);                          // A: 0 s .. 30 s
@@ -100,8 +101,8 @@ TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf,
  *     // found == {clipA}: the walk starts at 26 s - 30 s (the longest, A),
  *     // checks A, B and C, and stops at D, which starts after 26 s
  *
- * Users: TAudioTrack (a track's clips); planned: the markers
- * (TTimeLineMarker) and the snap list (doc/ahead-of-use.md).
+ * Users: TAudioTrack. Planned: the markers (TTimeLineMarker) and the snap
+ * list (doc/ahead-of-use.md).
  */
 template <class Entity>
 class TTimeLineEntityIndex
@@ -149,8 +150,8 @@ public:
     // The longest length of an entity, 0 when there is none
     TTimeRef longest() const { return m_longest; }
 
-    // The searches of the GUI side, in the order of the index (sorted by
-    // start; equal starts in the order they came). nullptr when none.
+    // GUI-side searches, in the index's order (sorted by start, equal starts in
+    // the order they came). Each returns nullptr when nothing matches.
 
     // The first entity whose start lies after t
     Entity* first_starting_after(const TTimeRef& t) const
@@ -177,8 +178,8 @@ public:
         return m_entities[i];
     }
 
-    // The first entity that covers t: starts before it and ends after it,
-    // both strictly (a clip under the cursor)
+    // The first entity that covers t, strictly: it starts before t and ends
+    // after it (a clip under the cursor)
     Entity* first_covering(const TTimeRef& t) const
     {
         Entity* found = nullptr;

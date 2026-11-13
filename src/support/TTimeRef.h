@@ -34,11 +34,12 @@ public:
 
     explicit TTimeRef(qreal frame, uint rate);
 
-    // Named factories, the first step towards private constructors: code
-    // names what it constructs and never the internal type, so TTimeRef's
-    // conversion checks are never bypassed. They add names only: the same
-    // value as the construction they name.
-    // A duration of zero, the start of the timeline (as TTimeRef())
+    // Named factories: the first step towards private constructors. Code says
+    // what it constructs and never uses the internal number, so TTimeRef's
+    // conversion checks are never bypassed. They only add names: each gives
+    // the same value as the constructor it names.
+    //
+    // zero(): a duration of zero, the start of the timeline (as TTimeRef())
     static TTimeRef zero() T_REALTIME_SAFE { return TTimeRef(); }
     // No time: may be checked (is_valid()), never calculated with
     static TTimeRef invalid() T_REALTIME_SAFE { return TTimeRef(qint64(INVALID)); }

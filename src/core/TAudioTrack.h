@@ -75,9 +75,11 @@ public :
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
 
-    // GUI side, searches on the clips' index (m_clips): the first clip
-    // starting after pos; the clip with the latest start before pos; the
-    // first clip covering location (start < location < end)
+    // GUI thread. Time searches on m_clips:
+    //   get_clip_after():       the first clip that starts after pos
+    //   get_clip_before():      the clip with the latest start before pos
+    //   get_clip_at_location(): the first clip that covers location
+    //                           (start < location < end)
     TAudioClip* get_clip_after(const TTimeRef& pos) const;
     TAudioClip* get_clip_before(const TTimeRef& pos) const;
     TAudioClip* get_clip_at_location(const TTimeRef& location) const;
@@ -109,23 +111,27 @@ public :
         return this->get_sort_index() < other.get_sort_index();
     }
 
-    // GUI thread, from TAudioClip::publish_process_view(): the clip
-    // published its position (also during a drag with SyncDuringDrag): a
-    // new clip schedule in the same transaction, and back in order on the
-    // GUI side unless it is being dragged (the order waits for the drop). A
-    // clip that is not (yet) on this track, e.g. while a split prepares its
-    // new clips, changes nothing
+    // GUI thread. A clip published a new position (TAudioClip::publish_process_view()).
+    //
+    // What it does:
+    //   - a new clip schedule, in the same transaction as the clip's ProcessView;
+    //   - m_clips back in order, unless the clip is being dragged: during a drag
+    //     the order waits for the drop.
+    //
+    // A clip that is not on this track yet (a split prepares its new clips
+    // before it adds them) changes nothing.
     void clip_position_changed(TAudioClip* clip, TRtTransaction& transaction);
     // Which of its clips play changed (a take finished, a drag began or
     // ended): their sources and a new clip schedule
     void clip_playability_changed(TRtTransaction& transaction);
-    // Audio thread: the call graph's callback for the clips. Calls process() of
-    // every clip whose range meets this cycle's
+    // Audio thread. The call graph's callback for the clips: finds the clips
+    // that are due in this cycle (the clip schedule's window) and calls their
+    // process(). Each clip still decides its own first and last frame.
     int process_clips(TProcessContext& context) T_REALTIME_SAFE;
-    // GUI thread: the call graph process() walks: the recorder while it is
-    // attached, then process_clips(). It answers "whom do I call" only
-    // (realtime-audio-path.md 2.1): rebuilt when the recorder comes or goes,
-    // never for a clip
+    // GUI thread. Builds the call graph that process() walks: the recorder
+    // while one is attached, then process_clips(). It only answers "whom do I
+    // call", so it is rebuilt when the recorder comes or goes, never for a clip
+    // (realtime-audio-path.md 2.1).
     void build_process_callbacks(TRtTransaction& transaction);
 
 
@@ -135,23 +141,23 @@ protected:
 private:
     TSheet*          m_sheet;
 
-    // GUI thread: the clips, the truth, sorted by start (equal starts keep
-    // their order)
+    // GUI thread. The track's clips, sorted by start (equal starts keep their
+    // order). This is the truth; the clip schedule is made from it.
     TTimeLineEntityIndex<TAudioClip>      m_clips;
-    // Audio thread: the clips that play, as entries {start, end, process()},
-    // built from m_clips when the transaction commits (build_rt_clip_schedule());
-    // once per transaction however many clips change, the call graph is not
+    // Audio thread. The clip schedule: the clips that can play, made from
+    // m_clips when the transaction commits (build_rt_clip_schedule()). Made
+    // once per transaction, however many clips change; the call graph is not
     // rebuilt for it.
     //
-    // Lifetime: an entry's callback points to its clip, and releasing an old
-    // snapshot (the message queue worker does) frees only the entries, not
-    // the clips. Nothing ties a clip's life to the snapshots that hold it:
-    // it holds because a clip that was ever on a track is never deleted
-    // before the project closes (undone takes are retired, removed tracks
-    // kept for undo, the sheet leaves the device before the close). T131
-    // (freeing what leaves the project for good) must keep a grace period:
-    // a clip may only be deleted once the audio thread no longer sees a
-    // snapshot with it (track-process-callbacks.md).
+    // Lifetime:
+    //   - An entry's callback points to its clip. Releasing an old schedule
+    //     frees the entries, not the clips.
+    //   - That is safe because a clip that was ever on a track is never deleted
+    //     before the project closes: undone takes are retired, removed tracks
+    //     are kept for undo, and the sheet leaves the device before the close.
+    //   - T131 (freeing what leaves the project for good) must keep a grace
+    //     period: delete a clip only when the audio thread no longer sees a
+    //     schedule with it (track-process-callbacks.md).
     TRtSnapshot<TClipSchedule>  m_rtClipSchedule{[this]() { return build_rt_clip_schedule(); },
                                               std::make_shared<const TClipSchedule>()};
     // GUI thread: the attached take's recorder
@@ -164,15 +170,15 @@ private:
 
     // Sorted by start
     const std::vector<TAudioClip*>& sorted_clips() const { return m_clips.entities(); }
-    // GUI thread, when the transaction commits: the snapshot of the clips
-    // that play
+    // GUI thread, when the transaction commits: the new clip schedule
     std::shared_ptr<const TClipSchedule> build_rt_clip_schedule() const;
-    // The one mutation path of a clip coming, going or starting or stopping
-    // to play: the sources, and a new clip schedule in the transaction of
-    // the user action (a move: clip_position_changed())
+    // The one path for a clip that comes, goes, or starts or stops playing:
+    // the sources, and a new clip schedule in the transaction of the user
+    // action. (A move goes through clip_position_changed().)
     void clips_changed(TRtTransaction& transaction);
-    // A clip's source reads from disk exactly while the clip plays. Interim:
-    // moves to the I/O scheduler's active sources later (doc/decisions.md)
+    // A clip's source reads from disk exactly while the clip can play.
+    // Interim: this moves to the I/O scheduler's active sources later
+    // (doc/decisions.md).
     void set_sources_active();
 
     int             m_numtakes{};
