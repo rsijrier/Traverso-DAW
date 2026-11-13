@@ -17,23 +17,27 @@ the same day.
   (`TRtSnapshot`), never the audio thread.
 - One function builds it:
   `TAudioTrack::build_process_callbacks(transaction)`: the attached
-  take's recorder, then the clip list's step (`TAudioClipList::process()`,
-  `timeline-index` step 5). It answers "whom do I call" only
+  take's recorder, then the clips' step (`TAudioTrack::process_clips()`;
+  `timeline-index` step 5, folded into the track 2026-11-13). It answers "whom do I call" only
   (`realtime-audio-path.md` 2.1): `attach_recorder()` and
   `detach_recorder()` call it, nothing else; the vector starts with the
-  clip list's step.
-- The clip list (`TAudioClipList`, one per track) holds the clips: on the
-  GUI side a `TTimeLineIndex<TAudioClip>` (sorted by start), for the audio
-  thread a `TClipListSnapshot` of the clips that play
+  clips' step.
+- The track holds its clips: on the GUI side a `TTimeLineIndex<TAudioClip>`
+  (`m_clips`, sorted by start, the truth), for the audio thread a
+  `TClipListSnapshot` (`m_rtClips`, built when the transaction commits)
+  of the clips that play
   (`TAudioClip::is_playable()`: no recorder, not dragged without
   SyncDuringDrag), searched by time. A clip that comes, goes, moves or
-  starts or stops playing republishes the snapshot, once per transaction
-  (`apply_clip_mutation()`, `TAudioClip::publish_process_view()` through
+  starts or stops playing republishes the snapshot, once per transaction,
+  through one path (`TAudioTrack::clips_changed()`; a move:
+  `clip_position_changed()`): (`apply_clip_mutation()`, `TAudioClip::publish_process_view()` through
   `clip_position_changed()`, `clip_playability_changed()`,
   `take_file_written()`). Mute and solo change nothing in it (the mute
   gain, below).
 - The source of a clip reads from disk exactly while the clip plays: the
-  clip list sets it on every change (`TAudioClip::set_source_active()`).
+  track sets it on every change (`TAudioTrack::set_sources_active()`,
+  `TAudioClip::set_source_active()`; interim, it moves to the I/O
+  scheduler's active sources later).
   The existing active flag of `TBufferedAudioStreamReader` stays (Remon,
   option a); `removed_from_track()` still turns it off.
 - Nothing before the walk. Stays inside a clip's `process()`: the time of

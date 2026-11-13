@@ -43,6 +43,9 @@ template <class Item, class StartOf, class EndOf, class Visit>
 void timeline_window(const Item* items, std::size_t count, const TTimeRef& low, const TTimeRef& high,
                      const TTimeRef& longest, StartOf startOf, EndOf endOf, Visit visit) T_REALTIME_SAFE
 {
+    // low - longest is the first calculation with low: the invalid time may
+    // not reach it
+    Q_ASSERT(low.is_valid());
     for (std::size_t i = timeline_first_at_or_after(items, count, low - longest, startOf); i < count; ++i) {
         const Item& item = items[i];
         if (startOf(item) > high) {
@@ -59,7 +62,7 @@ void timeline_window(const Item* items, std::size_t count, const TTimeRef& low, 
 template <class Item, class StartOf, class EndOf>
 TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf, EndOf endOf)
 {
-    TTimeRef longest;
+    TTimeRef longest = TTimeRef::zero();
     for (std::size_t i = 0; i < count; ++i) {
         longest = std::max(longest, endOf(items[i]) - startOf(items[i]));
     }
@@ -86,7 +89,7 @@ TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf,
  * GUI thread only. After an entity's start or end changes, resort() puts them
  * back in order and recomputes the longest length.
  *
- * Example, a track's clips (TAudioClipList):
+ * Example, a track's clips (TAudioTrack):
  *
  *     TTimeLineIndex<TAudioClip> index;
  *     index.insert(clipA);                          // A: 0 s .. 30 s
@@ -97,7 +100,7 @@ TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf,
  *     // found == {clipA}: the walk starts at 26 s - 30 s (the longest, A),
  *     // checks A, B and C, and stops at D, which starts after 26 s
  *
- * Users: TAudioClipList (a track's clips); planned: the markers
+ * Users: TAudioTrack (a track's clips); planned: the markers
  * (TTimeLineMarker) and the snap list (doc/ahead-of-use.md).
  */
 template <class Entity>
@@ -174,5 +177,5 @@ private:
     }
 
     std::vector<Entity*> m_entities;
-    TTimeRef             m_longest;
+    TTimeRef             m_longest = TTimeRef::zero();
 };

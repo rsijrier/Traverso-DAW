@@ -18,7 +18,7 @@
  *        with the longest length.
  *
  * One question (principles.md): whose turn is it now. Built on the GUI thread
- * by the clip list (TAudioClipList) from the clips as they are when the
+ * by its track (TAudioTrack) from the clips as they are when the
  * transaction publishes it, never changed after; the audio thread walks it
  * with the same window as TTimeLineIndex (timeline_window()). It knows
  * nothing of a clip: an entry is a range and a TProcessCallBack.
@@ -34,7 +34,7 @@ struct TClipListSnapshot
 
     // Sorted by start, equal starts in the order given to build()
     std::vector<Entry> entries;
-    TTimeRef           longest;
+    TTimeRef           longest = TTimeRef::zero();
 
     // GUI thread: the entries sorted by start, with the longest length. During
     // a drag with SyncDuringDrag the clips' own order waits for the drop: the

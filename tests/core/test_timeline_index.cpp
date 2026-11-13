@@ -7,7 +7,8 @@
 // example of the header) and a randomised comparison with a brute-force
 // check of every entity: random sets and ranges, period sizes and sample
 // rates, ranges given as low/high whatever the direction, a loop jump as two
-// ranges, entities on frame boundaries. Seeded: the seed is printed, and
+// ranges, entities on frame boundaries and between them (times only through
+// TTimeRef's conversions). Seeded: the seed is printed, and
 // "traverso_timeline_index_test <seed>" replays a run.
 
 #include "TTimeLineIndex.h"
@@ -62,7 +63,7 @@ static std::vector<FakeEntity*> brute_force(const TTimeLineIndex<FakeEntity>& in
 static void test_fixed_cases()
 {
     TTimeLineIndex<FakeEntity> index;
-    check(index.window(seconds(0), seconds(10)).empty() && index.longest() == TTimeRef(), "empty index: nothing found");
+    check(index.window(seconds(0), seconds(10)).empty() && index.longest() == TTimeRef::zero(), "empty index: nothing found");
 
     FakeEntity a(seconds(0), seconds(30));
     FakeEntity b(seconds(10), seconds(12));
@@ -110,15 +111,17 @@ static void test_fixed_cases()
 
 static void test_search()
 {
-    // timeline_first_at_or_after() against std::lower_bound on plain times
+    // timeline_first_at_or_after() against std::lower_bound on plain times,
+    // frames at 48 kHz, the key also before the first
     std::mt19937 random(7);
+    const TTimeRef fifty = TTimeRef::from_frames(uint64_t(50), 48000);
     for (int round = 0; round < 2000; ++round) {
         std::vector<TTimeRef> starts(random() % 40);
         for (TTimeRef& start : starts) {
-            start = TTimeRef(qint64(random() % 1000));
+            start = TTimeRef::from_frames(uint64_t(random() % 1000), 48000);
         }
         std::sort(starts.begin(), starts.end());
-        const TTimeRef key(qint64(random() % 1100) - 50);
+        const TTimeRef key = TTimeRef::from_frames(uint64_t(random() % 1100), 48000) - fifty;
         const std::size_t found = timeline_first_at_or_after(starts.data(), starts.size(), key,
                                                              [](const TTimeRef& t) { return t; });
         const std::size_t expected = std::size_t(std::lower_bound(starts.begin(), starts.end(), key) - starts.begin());
@@ -129,19 +132,17 @@ static void test_search()
     }
 }
 
-// One random set of entities and many ranges, at a rate and a period size;
-// ranges and entities on frame boundaries of that rate half of the time
+// One random set of entities and many ranges, at a rate and a period size.
+// Times only through TTimeRef's own conversions: on a frame of the rate
+// (from_frames()) half of the time, else random seconds
+// (seconds_to_timeref()), which lie between frames
 static bool random_round(std::mt19937_64& random, uint rate, uint period)
 {
-    const qint64 universal = TTimeRef::UNIVERSAL_SAMPLE_RATE;
-    const qint64 frame = universal / rate;
-    auto random_time = [&](qint64 maxSeconds, bool onFrame) {
-        qint64 t = qint64(random() % std::uint64_t(maxSeconds * universal));
-        if (onFrame) {
-            t -= t % frame;
-        }
-        return TTimeRef(t);
+    auto frames = [&](uint64_t maxSeconds) { return TTimeRef::from_frames(uint64_t(random() % (maxSeconds * rate)), rate); };
+    auto seconds_between = [&](double maxSeconds) {
+        return TTimeRef::seconds_to_timeref(double(random()) / double(std::mt19937_64::max()) * maxSeconds);
     };
+    auto random_time = [&](uint64_t maxSeconds, bool onFrame) { return onFrame ? frames(maxSeconds) : seconds_between(double(maxSeconds)); };
 
     // A QObject inside: not movable, so each on its own
     std::vector<std::unique_ptr<FakeEntity>> storage;
@@ -150,24 +151,25 @@ static bool random_round(std::mt19937_64& random, uint rate, uint period)
         const bool onFrame = random() % 2;
         const TTimeRef start = random_time(600, onFrame);
         // Lengths from one frame to minutes, some zero
-        const qint64 lengthKind = qint64(random() % 4);
-        const qint64 length = lengthKind == 0 ? 0 : lengthKind == 1 ? frame * qint64(1 + random() % 64)
-                                                                    : qint64(random() % std::uint64_t(120 * universal));
-        storage.push_back(std::make_unique<FakeEntity>(start, TTimeRef(start.universal_frame() + length)));
+        const int lengthKind = int(random() % 4);
+        const TTimeRef length = lengthKind == 0   ? TTimeRef::zero()
+                                : lengthKind == 1 ? TTimeRef::from_frames(uint64_t(1 + random() % 64), rate)
+                                                  : seconds_between(120.0);
+        storage.push_back(std::make_unique<FakeEntity>(start, start + length));
     }
     TTimeLineIndex<FakeEntity> index;
     for (const auto& entity : storage) {
         index.insert(entity.get());
     }
 
-    const TTimeRef periodTime(qint64(period) * frame);
+    const TTimeRef periodTime = TTimeRef::from_frames(nframes_t(period), rate);
     for (int r = 0; r < 200; ++r) {
         // A cycle's range: a period from a frame boundary, given as low/high
         // also when the playback runs backwards (the caller swaps)
-        const TTimeRef a = random_time(620, true);
+        const TTimeRef a = frames(620);
         const bool reverse = random() % 4 == 0;
-        TTimeRef low = reverse ? TTimeRef(a.universal_frame() - periodTime.universal_frame()) : a;
-        TTimeRef high = reverse ? a : TTimeRef(a.universal_frame() + periodTime.universal_frame());
+        TTimeRef low = reverse ? a - periodTime : a;
+        TTimeRef high = reverse ? a : a + periodTime;
         if (high < low) {
             std::swap(low, high);
         }
@@ -176,10 +178,10 @@ static bool random_round(std::mt19937_64& random, uint rate, uint period)
         }
 
         // A loop jump inside the cycle: two ranges, searched one after the other
-        const TTimeRef loopStart = random_time(600, true);
-        const qint64 split = qint64(random() % (period + 1)) * frame;
-        const TTimeRef firstHigh(low.universal_frame() + split);
-        const TTimeRef secondHigh(loopStart.universal_frame() + periodTime.universal_frame() - split);
+        const TTimeRef loopStart = frames(600);
+        const TTimeRef split = TTimeRef::from_frames(uint64_t(random() % (period + 1)), rate);
+        const TTimeRef firstHigh = low + split;
+        const TTimeRef secondHigh = loopStart + periodTime - split;
         if (index.window(low, firstHigh) != brute_force(index, low, firstHigh)
             || index.window(loopStart, secondHigh) != brute_force(index, loopStart, secondHigh)) {
             return false;
@@ -192,11 +194,10 @@ static bool random_round(std::mt19937_64& random, uint rate, uint period)
         moved.move_to_location(random_time(600, false));
         index.resort();
         FakeEntity& trimmed = *storage[std::size_t(random() % storage.size())];
-        trimmed.set_range(trimmed.get_location_start(), TTimeRef(trimmed.get_location_start().universal_frame()
-                                                                  + qint64(random() % std::uint64_t(300 * universal))));
+        trimmed.set_range(trimmed.get_location_start(), trimmed.get_location_start() + seconds_between(300.0));
         index.resort();
-        const TTimeRef low = random_time(600, true);
-        const TTimeRef high(low.universal_frame() + periodTime.universal_frame());
+        const TTimeRef low = frames(600);
+        const TTimeRef high = low + periodTime;
         if (index.window(low, high) != brute_force(index, low, high)) {
             return false;
         }

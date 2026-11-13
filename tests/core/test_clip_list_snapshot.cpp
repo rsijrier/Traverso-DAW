@@ -6,15 +6,18 @@
 // after a move whose order the GUI side has not caught up with, a drag with
 // SyncDuringDrag), the longest length, and its window against a brute-force
 // check of the fakes themselves, not of the snapshot's entries: which
-// callbacks the window calls. Seeded ("<seed>" replays).
+// callbacks the window calls; a drag whose order the index has not caught up
+// with, built from a TTimeLineIndex as the track does; an empty snapshot.
+// Seeded ("<seed>" replays); times only through TTimeRef's conversions.
 //
-// Not covered here: which clips the clip list puts in (TAudioClipList, the
-// clips that play), the transaction that publishes the snapshot and the
-// audio thread applying it (TRtSnapshot, TRtTransaction), and the real
-// TAudioClip and TAudioTrack (T140, the core headless).
+// Not covered here: which clips the track puts in (the clips that play,
+// TAudioTrack::build_rt_clips()), the transaction that publishes the
+// snapshot and the audio thread applying it (TRtSnapshot, TRtTransaction),
+// and the real TAudioClip and TAudioTrack (T140, the core headless).
 
 #include "TClipListSnapshot.h"
 #include "TProcessContext.h"
+#include "TTimeLineIndex.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -63,7 +66,7 @@ static TTimeRef seconds(double s)
     return TTimeRef::seconds_to_timeref(s);
 }
 
-// As TAudioClipList builds it: an entry per clip, in the clips' order
+// As the track builds it: an entry per clip, in the clips' order
 static std::shared_ptr<const Snapshot> build(const std::vector<FakeClip*>& clips)
 {
     std::vector<Snapshot::Entry> entries;
@@ -143,18 +146,94 @@ static void test_fixed_cases()
     check(window_of(*snapshot, seconds(1), seconds(2)).empty(), "after the move: not at its old place");
 }
 
+// A drag with SyncDuringDrag: the track builds its snapshot from its index,
+// whose order waits for the drop (no resort() while dragging). A clip moved
+// past its neighbour: the snapshot is still sorted and the window finds it
+class DragClip final : public TTimeLineEntity
+{
+public:
+    DragClip(int id, const TTimeRef& start, const TTimeRef& end) : m_id(id) { m_location.set_range(start, end); }
+    void move_to_location(const TTimeRef& to) override { m_location.set_range(to, to + (get_location_end() - get_location_start())); }
+    int process(TProcessContext&) T_REALTIME_SAFE
+    {
+        s_called[s_calledCount++] = m_id;
+        return 0;
+    }
+
+private:
+    int m_id;
+};
+
+static std::shared_ptr<const Snapshot> build_from(const TTimeLineIndex<DragClip>& index)
+{
+    std::vector<Snapshot::Entry> entries;
+    for (DragClip* clip : index.entities()) {
+        entries.push_back(Snapshot::Entry{clip->location().get_start(), clip->location().get_end(),
+                                          TProcessCallBack::from_method<DragClip, &DragClip::process>(clip)});
+    }
+    return Snapshot::build(std::move(entries));
+}
+
+static void test_drag_without_resort()
+{
+    DragClip a(1, seconds(0), seconds(5));
+    DragClip b(2, seconds(10), seconds(15));
+    DragClip c(3, seconds(20), seconds(25));
+    TTimeLineIndex<DragClip> index;
+    index.insert(&a);
+    index.insert(&b);
+    index.insert(&c);
+
+    // Dragged past B and C, the index not resorted (the drop has not come)
+    a.move_to_location(seconds(30));
+    check(index.entities().front() == &a, "drag: the index still has A first (no resort)");
+    const auto snapshot = build_from(index);
+    bool sorted = true;
+    for (std::size_t i = 1; i < snapshot->entries.size(); ++i) {
+        sorted = sorted && !(snapshot->entries[i].start < snapshot->entries[i - 1].start);
+    }
+    check(sorted, "drag: the snapshot is sorted by start anyway");
+    check(window_of(*snapshot, seconds(32), seconds(32)) == std::vector<int>{1}, "drag: the window finds A at its new place");
+    check(window_of(*snapshot, seconds(2), seconds(2)).empty(), "drag: and not at its old place");
+}
+
+// An empty track: longest is zero, the window visits nothing, also at the
+// ends of the range a cycle can have
+static void test_empty()
+{
+    const auto empty = Snapshot::build({});
+    check(empty->longest == TTimeRef::zero(), "empty: longest is zero");
+    check(window_of(*empty, TTimeRef::zero(), seconds(1)).empty(), "empty: the window visits nothing");
+    check(window_of(*empty, TTimeRef::max_length(), TTimeRef::max_length()).empty(), "empty: at the longest time, no overflow");
+    check(Snapshot{}.longest == TTimeRef::zero(), "a default snapshot: longest is zero");
+    TTimeLineIndex<DragClip> index;
+    check(index.longest() == TTimeRef::zero() && index.window(TTimeRef::zero(), seconds(1)).empty(), "empty index: longest zero, nothing found");
+}
+
 static void test_randomised(unsigned seed)
 {
     std::printf("randomised: seed %u\n", seed);
     std::mt19937_64 random(seed);
-    const qint64 universal = TTimeRef::UNIVERSAL_SAMPLE_RATE;
+    // Times only through TTimeRef's conversions: random seconds (between
+    // frames) and frames at 44.1, 48 and 96 kHz (on a frame)
+    auto seconds_between = [&](double maxSeconds) {
+        return TTimeRef::seconds_to_timeref(double(random()) / double(std::mt19937_64::max()) * maxSeconds);
+    };
+    auto any_time = [&](uint64_t maxSeconds) {
+        static const uint rates[] = {44100, 48000, 96000};
+        const uint kind = uint(random() % 4);
+        if (kind == 3) {
+            return seconds_between(double(maxSeconds));
+        }
+        return TTimeRef::from_frames(uint64_t(random() % (maxSeconds * rates[kind])), rates[kind]);
+    };
     for (int round = 0; round < 1000; ++round) {
         std::vector<std::unique_ptr<FakeClip>> storage;
         std::vector<FakeClip*> clips;
         const int count = int(random() % 50);
         for (int i = 0; i < count; ++i) {
-            const TTimeRef start(qint64(random() % std::uint64_t(600 * universal)));
-            const TTimeRef end(start.universal_frame() + qint64(random() % std::uint64_t(90 * universal)));
+            const TTimeRef start = any_time(600);
+            const TTimeRef end = start + any_time(90);
             storage.push_back(std::make_unique<FakeClip>(FakeClip{i, start, end}));
             clips.push_back(storage.back().get());
         }
@@ -166,8 +245,8 @@ static void test_randomised(unsigned seed)
                 return;
             }
             for (int r = 0; r < 50; ++r) {
-                const TTimeRef low(qint64(random() % std::uint64_t(700 * universal)));
-                const TTimeRef high(low.universal_frame() + qint64(random() % std::uint64_t(universal)));
+                const TTimeRef low = any_time(700);
+                const TTimeRef high = low + any_time(1);
                 if (window_of(*snapshot, low, high) != brute_force(clips, low, high)) {
                     std::printf("FAILED: randomised, the window against brute force (seed %u, round %d)\n", seed, round);
                     ++failures;
@@ -176,7 +255,7 @@ static void test_randomised(unsigned seed)
             }
             // A move, given in the old order, then a new snapshot
             if (!clips.empty()) {
-                clips[std::size_t(random() % clips.size())]->move_to(TTimeRef(qint64(random() % std::uint64_t(600 * universal))));
+                clips[std::size_t(random() % clips.size())]->move_to(any_time(600));
             }
         }
     }
@@ -188,6 +267,8 @@ int main(int argc, char** argv)
     const unsigned seed = argc > 1 ? unsigned(std::strtoul(argv[1], nullptr, 10)) : 20261112u;
 
     test_fixed_cases();
+    test_drag_without_resort();
+    test_empty();
     test_randomised(seed);
 
     if (failures) {

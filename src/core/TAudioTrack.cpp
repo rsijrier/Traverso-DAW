@@ -244,7 +244,7 @@ void TAudioTrack::take_file_written(TAudioClip* clip, TBufferedAudioStreamReader
     // The finished take plays: into the clip list, in the transaction that
     // also detaches the recorder
     clip->take_file_written(source);
-    m_clipList.playability_changed(transaction);
+    clip_playability_changed(transaction);
 }
 
 void TAudioTrack::set_armed( bool armed )
@@ -457,26 +457,78 @@ TAudioClip *TAudioTrack::get_clip_at_location(const TTimeRef &location) const
 
 void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transaction)
 {
-    m_clipList.position_changed(clip, transaction);
+    // The one gate for a clip whose track is set but which is not on it
+    if (m_clips.contains(clip)) {
+        if (!clip->is_moving()) {
+            m_clips.resort();
+        }
+        m_rtClips.mark_changed(transaction);
+    }
 }
 
 void TAudioTrack::clip_playability_changed(TRtTransaction& transaction)
 {
-    m_clipList.playability_changed(transaction);
+    clips_changed(transaction);
+}
+
+void TAudioTrack::clips_changed(TRtTransaction& transaction)
+{
+    set_sources_active();
+    m_rtClips.mark_changed(transaction);
+}
+
+std::shared_ptr<const TClipListSnapshot> TAudioTrack::build_rt_clips() const
+{
+    // The clips that play, with their position now and their process() as
+    // the entry's step. build() sorts them itself: during a drag with
+    // SyncDuringDrag m_clips waits for the drop to be resorted
+    std::vector<TClipListSnapshot::Entry> entries;
+    entries.reserve(m_clips.size());
+    for (TAudioClip* clip : m_clips.entities()) {
+        if (clip->is_playable()) {
+            entries.push_back(TClipListSnapshot::Entry{clip->location().get_start(), clip->location().get_end(),
+                                                       TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip)});
+        }
+    }
+    return TClipListSnapshot::build(std::move(entries));
+}
+
+void TAudioTrack::set_sources_active()
+{
+    for (TAudioClip* clip : m_clips.entities()) {
+        clip->set_source_active(clip->is_playable());
+    }
+}
+
+int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
+{
+    const TClipListSnapshot* clips = m_rtClips.rt_snapshot();
+    // The covered range as low and high, whatever the direction
+    const TTimeRef start = context.get_start_location();
+    const TTimeRef end = context.get_end_location();
+    const TTimeRef low = std::min(start, end);
+    const TTimeRef high = std::max(start, end);
+
+    int result = 0;
+    // Each clip still decides its own overlap and rounding
+    clips->window(low, high, [&](const TClipListSnapshot::Entry& entry) T_REALTIME_SAFE { result |= entry.process(context); });
+    return result;
 }
 
 void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                                       TRtTransaction& transaction)
 {
     for (auto* clip : clipsToRemove) {
-        m_clipList.remove(clip, transaction);
+        m_clips.remove(clip);
+        clips_changed(transaction);
         clip->removed_from_track();
         emit audioClipRemoved(clip);
     }
 
     for (auto* clip : clipsToAdd) {
         clip->set_track(this);
-        m_clipList.insert(clip, transaction);
+        m_clips.insert(clip);
+        clips_changed(transaction);
         emit audioClipAdded(clip);
     }
 }
@@ -488,7 +540,7 @@ void TAudioTrack::build_process_callbacks(TRtTransaction& transaction)
     if (m_recorder) {
         callbacks.push_back(TProcessCallBack::from_method<TAudioRecorder, &TAudioRecorder::process>(m_recorder));
     }
-    callbacks.push_back(TProcessCallBack::from_method<TAudioClipList, &TAudioClipList::process>(&m_clipList));
+    callbacks.push_back(TProcessCallBack::from_method<TAudioTrack, &TAudioTrack::process_clips>(this));
     m_processCallbacks.set(std::move(callbacks), transaction);
 }
 

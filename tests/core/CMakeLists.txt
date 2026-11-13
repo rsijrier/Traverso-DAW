@@ -32,9 +32,12 @@ add_test(NAME timeline_index COMMAND traverso_timeline_index_test)
 
 # Headless test of the clip list's audio-thread side (TClipListSnapshot),
 # with callbacks on a fake clip: its build, its window against brute force, a
-# move. Header-only: the audio runtime for TRealTimeCallBack.h and
-# TProcessContext.h, core's headers for TTimeLineIndex.h
-add_executable(traverso_clip_list_snapshot_test test_clip_list_snapshot.cpp)
+# move, a drag built from a TTimeLineIndex. The audio runtime for
+# TRealTimeCallBack.h and TProcessContext.h (header-only); TTimeLineEntity
+# and TLocation are built in, core's other parts are not linked
+add_executable(traverso_clip_list_snapshot_test test_clip_list_snapshot.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TTimeLineEntity.cpp ${CMAKE_SOURCE_DIR}/src/core/TLocation.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TLocation.h)
 target_include_directories(traverso_clip_list_snapshot_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
 target_link_libraries(traverso_clip_list_snapshot_test PRIVATE traverso_compiler_settings traverso_test_common traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME clip_list_snapshot COMMAND traverso_clip_list_snapshot_test)

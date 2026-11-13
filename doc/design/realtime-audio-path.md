@@ -79,7 +79,7 @@ path: every structure the audio thread reads answers one question.
 | Structure | Question | Owner | Changes when |
 |---|---|---|---|
 | Call graph | Whom do I call? | The track | The recorder comes or goes |
-| Clip list | Whose turn is it now? | The track, via its clip list | A clip comes, goes, or moves, or starts or stops playing (a finished take, a drag without SyncDuringDrag) |
+| Clip list | Whose turn is it now? | The track (`m_rtClips`, from `m_clips`) | A clip comes, goes, or moves, or starts or stops playing (a finished take, a drag without SyncDuringDrag) |
 | ProcessView | Where am I in time, and which part of my source plays? | The clip | Its position or source range changes |
 | `TRtAtomic` | What is this value now (gain, pan, mute target)? | The node | The user turns a knob or toggles |
 
@@ -99,8 +99,10 @@ Consequences:
   changed is not published.
 - The call graph answered two questions until step 5 of `timeline-index`
   (`TAudioTrack::build_process_callbacks()` held every clip and was
-  rebuilt on every move); now it holds the recorder and the clip list's
-  step, and the clip list (`TAudioClipList`) answers the second.
+  rebuilt on every move); now it holds the recorder and the clips' step
+  (`TAudioTrack::process_clips()`), and the track's clip snapshot
+  (`TClipListSnapshot`, built from the track's `TTimeLineIndex`) answers
+  the second.
 
 ### 2.2 The ProcessView convention (2026-11-12)
 

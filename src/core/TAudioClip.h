@@ -77,11 +77,11 @@ public:
     void start_take(const TAudioRecorder* recorder);
     // The take's file is written: the clip lets go of its recorder and reads
     // the file through source, whole (TAudioTrack::take_file_written() puts
-    // it in the clip list's snapshot)
+    // it in the track's clip snapshot)
     void take_file_written(TBufferedAudioStreamReader* source);
     // GUI thread: the recorder while the take records or finishes, else nullptr
     const TAudioRecorder* recorder() const { return m_recorder; }
-    // GUI thread, for its track's clip list (TAudioClipList, the snapshot the
+    // GUI thread, for its track's clip snapshot (TAudioTrack, the snapshot the
     // audio thread reads): the clip plays unless it is
     // recorded or dragged without SyncDuringDrag. Its mute does not decide
     // it: a muted clip plays at gain 0 (its mute ramp)

@@ -105,10 +105,32 @@ static void nearest_frames()
     }
 }
 
+// The named factories (the first step towards private constructors): each
+// gives the same value as the construction it names
+static void named_factories()
+{
+    check(TTimeRef::zero() == TTimeRef() && TTimeRef::zero().universal_frame() == 0, "zero(): a zero duration");
+    check((TTimeRef::seconds_to_timeref(3.0) + TTimeRef::zero()) == TTimeRef::seconds_to_timeref(3.0), "zero(): adds nothing");
+    check(!TTimeRef::invalid().is_valid(), "invalid(): not is_valid()");
+    check(TTimeRef::invalid().universal_frame() == TTimeRef::INVALID, "invalid(): the INVALID value");
+    check(TTimeRef::zero().is_valid() && TTimeRef::max_length().is_valid(), "is_valid(): zero and the longest time are");
+    bool same = true;
+    for (uint rate : {22050u, 44100u, 48000u, 88200u, 96000u, 192000u, 12345u}) {
+        for (nframes_t frames : {0u, 1u, 63u, 1024u, 4800000u}) {
+            same = same && TTimeRef::from_frames(frames, rate) == TTimeRef(frames, rate)
+                   && TTimeRef::from_frames(uint64_t(frames), rate) == TTimeRef(uint64_t(frames), rate);
+        }
+    }
+    const uint64_t hours = uint64_t(48000) * 3600 * 1000;
+    same = same && TTimeRef::from_frames(hours, 48000) == TTimeRef(hours, uint(48000));
+    check(same, "from_frames(): the same value as TTimeRef(frames, rate), 32 and 64 bit");
+}
+
 int main()
 {
     frames_to_time();
     nearest_frames();
+    named_factories();
 
     const qint64 rate = TTimeRef::UNIVERSAL_SAMPLE_RATE;
 
