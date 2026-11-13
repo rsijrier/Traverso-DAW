@@ -520,7 +520,6 @@ void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, cons
 {
     for (auto* clip : clipsToRemove) {
         m_clips.remove(clip);
-        clips_changed(transaction);
         clip->removed_from_track();
         emit audioClipRemoved(clip);
     }
@@ -528,8 +527,13 @@ void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, cons
     for (auto* clip : clipsToAdd) {
         clip->set_track(this);
         m_clips.insert(clip);
-        clips_changed(transaction);
         emit audioClipAdded(clip);
+    }
+
+    // Once for the whole mutation: set_sources_active() walks every clip,
+    // so once per clip is quadratic when a track loads
+    if (!clipsToRemove.isEmpty() || !clipsToAdd.isEmpty()) {
+        clips_changed(transaction);
     }
 }
 
