@@ -91,6 +91,9 @@ QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
     node.setAttribute("numtakes", m_numtakes);
     node.setAttribute("showclipvolumeautomation", m_showClipVolumeAutomation);
     node.setAttribute("InputBus", m_busInName);
+    // Mono or stereo, as made (the new-track dialog): the pan law pans a
+    // mono track with equal power
+    node.setAttribute("channelcount", m_channelCount);
 
 
     if (! istemplate ) {
@@ -127,6 +130,11 @@ int TAudioTrack::set_state( const QDomNode & node )
 
     m_numtakes = e.attribute( "numtakes", "").toInt();
     m_showClipVolumeAutomation = e.attribute("showclipvolumeautomation", nullptr).toInt();
+    // A project file from before had no channel count for an audio track:
+    // stereo, as it loaded then, so it keeps its balance and its two Jack ports
+    bool ok = false;
+    const int channelCount = e.attribute("channelcount", "2").toInt(&ok);
+    set_channel_count(ok && channelCount >= 1 ? channelCount : 2);
 
     QDomElement ClipsNode = node.firstChildElement("Clips");
     QList<TAudioClip*> clipsToAdd;
