@@ -162,101 +162,107 @@ public:
     }
 
     friend TTimeRef operator-(const TTimeRef& left, const TTimeRef& right) {
-        Q_ASSERT_X(left.is_valid() && right.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator-", "arithmetic on an invalid TTimeRef");
+        Q_ASSERT_X(right.is_valid(), "TTimeRef::operator-", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left.m_universalFrame - right.m_universalFrame);
     }
 
     friend TTimeRef operator-(const TTimeRef& left, qint64 right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator-", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left.m_universalFrame - right);
     }
 
     friend TTimeRef operator-(const TTimeRef& left, double right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator-", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left.m_universalFrame - qint64(right));
     }
 
     friend TTimeRef& operator-=(TTimeRef& left, const TTimeRef& right) {
-        Q_ASSERT_X(left.is_valid() && right.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator-=", "arithmetic on an invalid TTimeRef");
+        Q_ASSERT_X(right.is_valid(), "TTimeRef::operator-=", "arithmetic on an invalid TTimeRef");
         left.m_universalFrame -= right.m_universalFrame;
         return left;
     }
 
     friend TTimeRef& operator-=(TTimeRef& left, qint64 right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator-=", "arithmetic on an invalid TTimeRef");
         left.m_universalFrame -= right;
         return left;
     }
 
     friend TTimeRef& operator-=(TTimeRef& left, double right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator-=", "arithmetic on an invalid TTimeRef");
         left.m_universalFrame -= qint64(right);
         return left;
     }
 
     friend TTimeRef operator+(const TTimeRef& left, const TTimeRef& right) {
-        Q_ASSERT_X(left.is_valid() && right.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator+", "arithmetic on an invalid TTimeRef");
+        Q_ASSERT_X(right.is_valid(), "TTimeRef::operator+", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left.m_universalFrame + right.m_universalFrame);
     }
 
     friend TTimeRef operator+(const TTimeRef& left, qint64 right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator+", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left.m_universalFrame + right);
     }
 
     friend TTimeRef operator+(const TTimeRef& left, double right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator+", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left.m_universalFrame + qint64(right));
     }
 
     friend TTimeRef& operator+=(TTimeRef& left, const TTimeRef& right) {
-        Q_ASSERT_X(left.is_valid() && right.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator+=", "arithmetic on an invalid TTimeRef");
+        Q_ASSERT_X(right.is_valid(), "TTimeRef::operator+=", "arithmetic on an invalid TTimeRef");
         left.m_universalFrame += right.m_universalFrame;
         return left;
     }
 
     friend TTimeRef& operator+=(TTimeRef& left, qint64 right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator+=", "arithmetic on an invalid TTimeRef");
         left.m_universalFrame += right;
         return left;
     }
 
     friend TTimeRef& operator+=(TTimeRef& left, double right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator+=", "arithmetic on an invalid TTimeRef");
         left.m_universalFrame += qint64(right);
         return left;
     }
 
     friend qreal operator/(const TTimeRef& left, const TTimeRef& right) {
-        Q_ASSERT_X(left.is_valid() && right.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator/", "arithmetic on an invalid TTimeRef");
+        Q_ASSERT_X(right.is_valid(), "TTimeRef::operator/", "arithmetic on an invalid TTimeRef");
         Q_ASSERT(right.m_universalFrame != 0);
         return qreal(left.m_universalFrame) / right.m_universalFrame;
     }
 
     friend qreal operator/(const TTimeRef& left, const qint64 right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator/", "arithmetic on an invalid TTimeRef");
         Q_ASSERT(right != 0);
         return qreal(left.m_universalFrame) / right;
     }
 
     friend qreal operator/(const TTimeRef& left, double right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator/", "arithmetic on an invalid TTimeRef");
         Q_ASSERT(!TFloatCompare::is_zero(right));
         return qreal(left.m_universalFrame) / qint64(right);
     }
 
     friend TTimeRef operator*(const qint64 left, TTimeRef& right) {
-        Q_ASSERT_X(right.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(right.is_valid(), "TTimeRef::operator*", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left * right.m_universalFrame);
     }
 
     friend TTimeRef operator*(const TTimeRef& left, const TTimeRef& right) {
-        Q_ASSERT_X(left.is_valid() && right.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator*", "arithmetic on an invalid TTimeRef");
+        Q_ASSERT_X(right.is_valid(), "TTimeRef::operator*", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left.m_universalFrame * right.m_universalFrame);
     }
 
     friend TTimeRef operator*(const TTimeRef& left, double right) {
-        Q_ASSERT_X(left.is_valid(), "TTimeRef", "the invalid time is calculated with");
+        Q_ASSERT_X(left.is_valid(), "TTimeRef::operator*", "arithmetic on an invalid TTimeRef");
         return TTimeRef(left.m_universalFrame * qint64(right));
     }
 
