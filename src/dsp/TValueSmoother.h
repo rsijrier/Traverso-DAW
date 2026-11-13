@@ -1,0 +1,75 @@
+// SPDX-FileCopyrightText: 2026 Remon Sijrier
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include "TChannelBuffer.h"
+#include "TRealTime.h"
+#include "TTypes.h"
+
+#include <cstdint>
+
+// What it is for: a gain that is set once per block but must not jump at
+// every block. A pan knob dragged in the GUI changes its gains in steps, one
+// per block; applied as they come, the steps are heard as a buzz (zipper
+// noise).
+//
+// What it does: it glides from its current value to a new target in a
+// straight line over GlideMilliseconds, frame by frame. A new target in the
+// middle of a glide starts a new glide from where it is. The last frame of a
+// glide is the target exactly, so it never overshoots.
+//
+// Who calls it: the audio thread. Once per block start_block() with the
+// target of that block, then apply() on every channel the gain is for (one
+// smoother can serve several channels: the fader's gain is the same on all of
+// them). At the target, apply() is one multiply per frame, or nothing for a
+// gain of 1.
+class TValueSmoother
+{
+public:
+    static constexpr double GlideMilliseconds = 20.0;
+
+    explicit TValueSmoother(float initial = 1.0f)
+        : m_current(initial)
+        , m_target(initial)
+        , m_blockStart(initial)
+    {}
+
+    // Audio thread: at value at once, with no glide (the first block, or a
+    // block that does not follow the last one)
+    void reset(float value) T_REALTIME_SAFE;
+
+    // Audio thread, once per block: this block's values, toward target.
+    // sampleRate: the frames per second of the block
+    void start_block(float target, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE;
+
+    // Audio thread, after start_block(): this block's values on channel
+    void apply(TChannelBuffer& channel) const T_REALTIME_SAFE;
+
+    // The frames of one glide at sampleRate (20 ms through TTimeRef)
+    static uint32_t glide_frames(uint sampleRate) T_REALTIME_SAFE;
+
+    // The value at the end of the last block, the target, the frames of the
+    // glide still to go (0: at the target)
+    float current() const T_REALTIME_SAFE { return m_current; }
+    float target() const T_REALTIME_SAFE { return m_target; }
+    uint32_t frames_remaining() const T_REALTIME_SAFE { return m_framesRemaining; }
+
+private:
+    // The value at the end of the last block
+    float     m_current;
+    // What the glide goes to
+    float     m_target;
+    // The change per frame of the glide in progress, signed
+    float     m_step{0.0f};
+    // Frames of the glide still to go; 0: at the target
+    uint32_t  m_framesRemaining{0};
+
+    // This block: from m_blockStart, m_blockStep per frame for
+    // m_blockGlideFrames frames, then the target
+    float     m_blockStart;
+    float     m_blockStep{0.0f};
+    uint32_t  m_blockGlideFrames{0};
+    bool      m_blockEndsGlide{false};
+    nframes_t m_blockFrames{0};
+};

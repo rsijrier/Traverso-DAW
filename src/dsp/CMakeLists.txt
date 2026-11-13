@@ -12,6 +12,7 @@ add_library(traversodsp STATIC
     TFaderLaw.h TFaderLaw.cpp
     TGain.h
     TGainRamp.h TGainRamp.cpp
+    TValueSmoother.h TValueSmoother.cpp
     TCpuFeatures.h TCpuFeatures.cpp
     TDenormals.h TDenormals.cpp
     gdither.h gdither_types.h gdither.cpp
