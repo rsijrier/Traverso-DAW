@@ -38,7 +38,7 @@ std::size_t timeline_first_at_or_after(const Item* items, std::size_t count, con
 // (no item that starts earlier can reach low), stops at the first start after
 // high, and keeps the ones that end at or after low. startOf(item) and
 // endOf(item) give an item's range. Real-time safe: the one walk of
-// TTimeLineIndex::window() and the audio thread's TClipListSnapshot::window()
+// TTimeLineEntityIndex::window() and the audio thread's TClipListSnapshot::window()
 template <class Item, class StartOf, class EndOf, class Visit>
 void timeline_window(const Item* items, std::size_t count, const TTimeRef& low, const TTimeRef& high,
                      const TTimeRef& longest, StartOf startOf, EndOf endOf, Visit visit) T_REALTIME_SAFE
@@ -91,7 +91,7 @@ TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf,
  *
  * Example, a track's clips (TAudioTrack):
  *
- *     TTimeLineIndex<TAudioClip> index;
+ *     TTimeLineEntityIndex<TAudioClip> index;
  *     index.insert(clipA);                          // A: 0 s .. 30 s
  *     index.insert(clipB);                          // B: 10 s .. 12 s
  *     index.insert(clipC);                          // C: 20 s .. 25 s
@@ -104,7 +104,7 @@ TTimeRef timeline_longest(const Item* items, std::size_t count, StartOf startOf,
  * (TTimeLineMarker) and the snap list (doc/ahead-of-use.md).
  */
 template <class Entity>
-class TTimeLineIndex
+class TTimeLineEntityIndex
 {
 public:
     // The entity, in order of its start (after equal starts)
@@ -112,7 +112,7 @@ public:
     {
         // Here, not on the class: a member of an Entity's class may hold the
         // index while Entity is still incomplete
-        static_assert(std::is_base_of_v<TTimeLineEntity, Entity>, "a TTimeLineIndex holds timeline entities");
+        static_assert(std::is_base_of_v<TTimeLineEntity, Entity>, "a TTimeLineEntityIndex holds timeline entities");
         Q_ASSERT(entity);
         Q_ASSERT(!contains(entity));
         const auto at = std::upper_bound(m_entities.begin(), m_entities.end(), entity, &TTimeLineEntity::comes_before);

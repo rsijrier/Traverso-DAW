@@ -21,18 +21,18 @@ target_include_directories(traverso_derived_ids_test PRIVATE ${CMAKE_SOURCE_DIR}
 target_link_libraries(traverso_derived_ids_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core Qt6::Xml)
 add_test(NAME derived_ids COMMAND traverso_derived_ids_test)
 
-# Headless test of TTimeLineIndex and its search, with a fake entity:
+# Headless test of TTimeLineEntityIndex and its search, with a fake entity:
 # TTimeLineEntity and TLocation are built in, core's other parts are not linked
-add_executable(traverso_timeline_index_test test_timeline_index.cpp
+add_executable(traverso_timeline_entity_index_test test_timeline_entity_index.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TTimeLineEntity.cpp ${CMAKE_SOURCE_DIR}/src/core/TLocation.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TLocation.h)
-target_include_directories(traverso_timeline_index_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
-target_link_libraries(traverso_timeline_index_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core)
-add_test(NAME timeline_index COMMAND traverso_timeline_index_test)
+target_include_directories(traverso_timeline_entity_index_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
+target_link_libraries(traverso_timeline_entity_index_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core)
+add_test(NAME timeline_entity_index COMMAND traverso_timeline_entity_index_test)
 
 # Headless test of the clip list's audio-thread side (TClipListSnapshot),
 # with callbacks on a fake clip: its build, its window against brute force, a
-# move, a drag built from a TTimeLineIndex. The audio runtime for
+# move, a drag built from a TTimeLineEntityIndex. The audio runtime for
 # TRealTimeCallBack.h and TProcessContext.h (header-only); TTimeLineEntity
 # and TLocation are built in, core's other parts are not linked
 add_executable(traverso_clip_list_snapshot_test test_clip_list_snapshot.cpp

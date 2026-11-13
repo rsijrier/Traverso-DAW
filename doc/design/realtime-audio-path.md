@@ -101,7 +101,7 @@ Consequences:
   (`TAudioTrack::build_process_callbacks()` held every clip and was
   rebuilt on every move); now it holds the recorder and the clips' step
   (`TAudioTrack::process_clips()`), and the track's clip snapshot
-  (`TClipListSnapshot`, built from the track's `TTimeLineIndex`) answers
+  (`TClipListSnapshot`, built from the track's `TTimeLineEntityIndex`) answers
   the second.
 
 ### 2.2 The ProcessView convention (2026-11-12)

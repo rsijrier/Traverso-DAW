@@ -5,7 +5,7 @@
 
 #include "TRealTime.h"
 #include "TRealTimeCallBack.h"
-#include "TTimeLineIndex.h"
+#include "TTimeLineEntityIndex.h"
 #include "TTimeRef.h"
 
 #include <algorithm>
@@ -20,7 +20,7 @@
  * One question (principles.md): whose turn is it now. Built on the GUI thread
  * by its track (TAudioTrack) from the clips as they are when the
  * transaction publishes it, never changed after; the audio thread walks it
- * with the same window as TTimeLineIndex (timeline_window()). It knows
+ * with the same window as TTimeLineEntityIndex (timeline_window()). It knows
  * nothing of a clip: an entry is a range and a TProcessCallBack.
  */
 struct TClipListSnapshot

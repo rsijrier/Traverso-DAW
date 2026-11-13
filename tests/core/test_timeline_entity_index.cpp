@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of TTimeLineIndex and its hand-written search
+// Headless test of TTimeLineEntityIndex and its hand-written search
 // (timeline_first_at_or_after), with a small fake entity: the fixed cases
 // (empty, all before, all after, exactly at a bound, equal starts, the
 // example of the header) and a randomised comparison with a brute-force
@@ -9,9 +9,9 @@
 // rates, ranges given as low/high whatever the direction, a loop jump as two
 // ranges, entities on frame boundaries and between them (times only through
 // TTimeRef's conversions). Seeded: the seed is printed, and
-// "traverso_timeline_index_test <seed>" replays a run.
+// "traverso_timeline_entity_index_test <seed>" replays a run.
 
-#include "TTimeLineIndex.h"
+#include "TTimeLineEntityIndex.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -48,7 +48,7 @@ static TTimeRef seconds(double s)
 
 // What the window must give: every entity whose range meets [low, high],
 // inclusive at both edges, in the index's order
-static std::vector<FakeEntity*> brute_force(const TTimeLineIndex<FakeEntity>& index, const TTimeRef& low,
+static std::vector<FakeEntity*> brute_force(const TTimeLineEntityIndex<FakeEntity>& index, const TTimeRef& low,
                                             const TTimeRef& high)
 {
     std::vector<FakeEntity*> found;
@@ -62,7 +62,7 @@ static std::vector<FakeEntity*> brute_force(const TTimeLineIndex<FakeEntity>& in
 
 static void test_fixed_cases()
 {
-    TTimeLineIndex<FakeEntity> index;
+    TTimeLineEntityIndex<FakeEntity> index;
     check(index.window(seconds(0), seconds(10)).empty() && index.longest() == TTimeRef::zero(), "empty index: nothing found");
 
     FakeEntity a(seconds(0), seconds(30));
@@ -112,7 +112,7 @@ static void test_fixed_cases()
           "latest end: a long clip that starts earlier ends later than the last one");
     index.remove(&late);
     index.remove(&longEarly);
-    check(TTimeLineIndex<FakeEntity>().latest_end() == TTimeRef::zero(), "latest end: zero without entities");
+    check(TTimeLineEntityIndex<FakeEntity>().latest_end() == TTimeRef::zero(), "latest end: zero without entities");
 
     // Moved: back in order
     a.move_to_location(seconds(100));
@@ -170,7 +170,7 @@ static bool random_round(std::mt19937_64& random, uint rate, uint period)
                                                   : seconds_between(120.0);
         storage.push_back(std::make_unique<FakeEntity>(start, start + length));
     }
-    TTimeLineIndex<FakeEntity> index;
+    TTimeLineEntityIndex<FakeEntity> index;
     for (const auto& entity : storage) {
         index.insert(entity.get());
     }
@@ -221,7 +221,7 @@ static bool random_round(std::mt19937_64& random, uint rate, uint period)
 // The track's GUI searches as they were (TAudioTrack::get_clip_after(),
 // get_clip_before(), get_clip_at_location() before 2026-11-13: linear over
 // the sorted clips), against the index's searches that replace them
-static FakeEntity* old_clip_after(const TTimeLineIndex<FakeEntity>& index, const TTimeRef& pos)
+static FakeEntity* old_clip_after(const TTimeLineEntityIndex<FakeEntity>& index, const TTimeRef& pos)
 {
     for (FakeEntity* clip : index.entities()) {
         if (clip->get_location_start() > pos) {
@@ -231,7 +231,7 @@ static FakeEntity* old_clip_after(const TTimeLineIndex<FakeEntity>& index, const
     return nullptr;
 }
 
-static FakeEntity* old_clip_before(const TTimeLineIndex<FakeEntity>& index, const TTimeRef& pos)
+static FakeEntity* old_clip_before(const TTimeLineEntityIndex<FakeEntity>& index, const TTimeRef& pos)
 {
     TTimeRef shortestDistance = TTimeRef::max_length();
     FakeEntity* nearest = nullptr;
@@ -247,7 +247,7 @@ static FakeEntity* old_clip_before(const TTimeLineIndex<FakeEntity>& index, cons
     return nearest;
 }
 
-static FakeEntity* old_clip_at_location(const TTimeLineIndex<FakeEntity>& index, const TTimeRef& location)
+static FakeEntity* old_clip_at_location(const TTimeLineEntityIndex<FakeEntity>& index, const TTimeRef& location)
 {
     for (FakeEntity* clip : index.entities()) {
         if (clip->get_location_start() < location && clip->get_location_end() > location) {
@@ -267,7 +267,7 @@ static void test_searches_against_old(unsigned seed)
     int queries = 0;
     for (int round = 0; round < 2000; ++round) {
         std::vector<std::unique_ptr<FakeEntity>> storage;
-        TTimeLineIndex<FakeEntity> index;
+        TTimeLineEntityIndex<FakeEntity> index;
         const int count = int(random() % 40);
         for (int i = 0; i < count; ++i) {
             // Some equal starts and zero lengths on purpose

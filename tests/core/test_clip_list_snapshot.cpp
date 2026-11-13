@@ -7,7 +7,7 @@
 // SyncDuringDrag), the longest length, and its window against a brute-force
 // check of the fakes themselves, not of the snapshot's entries: which
 // callbacks the window calls; a drag whose order the index has not caught up
-// with, built from a TTimeLineIndex as the track does; an empty snapshot.
+// with, built from a TTimeLineEntityIndex as the track does; an empty snapshot.
 // Seeded ("<seed>" replays); times only through TTimeRef's conversions.
 //
 // Not covered here: which clips the track puts in (the clips that play,
@@ -17,7 +17,7 @@
 
 #include "TClipListSnapshot.h"
 #include "TProcessContext.h"
-#include "TTimeLineIndex.h"
+#include "TTimeLineEntityIndex.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -164,7 +164,7 @@ private:
     int m_id;
 };
 
-static std::shared_ptr<const Snapshot> build_from(const TTimeLineIndex<DragClip>& index)
+static std::shared_ptr<const Snapshot> build_from(const TTimeLineEntityIndex<DragClip>& index)
 {
     std::vector<Snapshot::Entry> entries;
     for (DragClip* clip : index.entities()) {
@@ -179,7 +179,7 @@ static void test_drag_without_resort()
     DragClip a(1, seconds(0), seconds(5));
     DragClip b(2, seconds(10), seconds(15));
     DragClip c(3, seconds(20), seconds(25));
-    TTimeLineIndex<DragClip> index;
+    TTimeLineEntityIndex<DragClip> index;
     index.insert(&a);
     index.insert(&b);
     index.insert(&c);
@@ -206,7 +206,7 @@ static void test_empty()
     check(window_of(*empty, TTimeRef::zero(), seconds(1)).empty(), "empty: the window visits nothing");
     check(window_of(*empty, TTimeRef::max_length(), TTimeRef::max_length()).empty(), "empty: at the longest time, no overflow");
     check(Snapshot{}.longest == TTimeRef::zero(), "a default snapshot: longest is zero");
-    TTimeLineIndex<DragClip> index;
+    TTimeLineEntityIndex<DragClip> index;
     check(index.longest() == TTimeRef::zero() && index.window(TTimeRef::zero(), seconds(1)).empty(), "empty index: longest zero, nothing found");
 }
 

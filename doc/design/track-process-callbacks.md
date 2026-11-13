@@ -22,7 +22,7 @@ the same day.
   (`realtime-audio-path.md` 2.1): `attach_recorder()` and
   `detach_recorder()` call it, nothing else; the vector starts with the
   clips' step.
-- The track holds its clips: on the GUI side a `TTimeLineIndex<TAudioClip>`
+- The track holds its clips: on the GUI side a `TTimeLineEntityIndex<TAudioClip>`
   (`m_clips`, sorted by start, the truth), for the audio thread a
   `TClipListSnapshot` (`m_rtClips`, built when the transaction commits)
   of the clips that play

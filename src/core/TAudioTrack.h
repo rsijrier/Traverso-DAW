@@ -34,7 +34,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TRealTimeCallBack.h"
 #include "TRtSnapshot.h"
 #include "TRtValue.h"
-#include "TTimeLineIndex.h"
+#include "TTimeLineEntityIndex.h"
 #include "TTimeRef.h"
 #include "TTrack.h"
 
@@ -137,7 +137,7 @@ private:
 
     // GUI thread: the clips, the truth, sorted by start (equal starts keep
     // their order)
-    TTimeLineIndex<TAudioClip>      m_clips;
+    TTimeLineEntityIndex<TAudioClip>      m_clips;
     // Audio thread: the clips that play, as entries {start, end, process()},
     // built from m_clips when the transaction commits (build_rt_clips());
     // once per transaction however many clips change, the call graph is not

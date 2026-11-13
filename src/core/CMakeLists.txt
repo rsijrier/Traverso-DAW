@@ -67,7 +67,7 @@ add_library(traversocore STATIC
     TUndoCommand.h
     TViewPortScroller.h TViewPortScroller.cpp
     TTimeLineEntity.h TTimeLineEntity.cpp
-    TTimeLineIndex.h
+    TTimeLineEntityIndex.h
     TSelectionService.h TSelectionService.cpp
 )
 
