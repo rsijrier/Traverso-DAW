@@ -149,6 +149,50 @@ public:
     // The longest length of an entity, 0 when there is none
     TTimeRef longest() const { return m_longest; }
 
+    // The searches of the GUI side, in the order of the index (sorted by
+    // start; equal starts in the order they came). nullptr when none.
+
+    // The first entity whose start lies after t
+    Entity* first_starting_after(const TTimeRef& t) const
+    {
+        std::size_t i = first_at_or_after(t);
+        while (i < m_entities.size() && !(start_of(m_entities[i]) > t)) {
+            ++i;
+        }
+        return i < m_entities.size() ? m_entities[i] : nullptr;
+    }
+
+    // The entity with the latest start before t; of equal starts the first
+    Entity* last_starting_before(const TTimeRef& t) const
+    {
+        const std::size_t end = first_at_or_after(t);
+        if (end == 0) {
+            return nullptr;
+        }
+        std::size_t i = end - 1;
+        const TTimeRef start = start_of(m_entities[i]);
+        while (i > 0 && start_of(m_entities[i - 1]) == start) {
+            --i;
+        }
+        return m_entities[i];
+    }
+
+    // The first entity that covers t: starts before it and ends after it,
+    // both strictly (a clip under the cursor)
+    Entity* first_covering(const TTimeRef& t) const
+    {
+        Entity* found = nullptr;
+        timeline_window(m_entities.data(), m_entities.size(), t, t, m_longest,
+                        [](const Entity* entity) { return entity->location().get_start(); },
+                        [](const Entity* entity) { return entity->location().get_end(); },
+                        [&found, &t](Entity* entity) T_REALTIME_SAFE {
+                            if (!found && entity->location().get_start() < t && entity->location().get_end() > t) {
+                                found = entity;
+                            }
+                        });
+        return found;
+    }
+
     // The latest end of all entities, zero when there is none. Not the end
     // of the last one in the order: an entity that starts earlier can end
     // later
@@ -181,6 +225,15 @@ public:
     }
 
 private:
+    static TTimeRef start_of(const Entity* entity) { return entity->location().get_start(); }
+
+    // The first index whose entity starts at or after t
+    std::size_t first_at_or_after(const TTimeRef& t) const
+    {
+        return timeline_first_at_or_after(m_entities.data(), m_entities.size(), t,
+                                          [](const Entity* entity) { return entity->location().get_start(); });
+    }
+
     void update_longest()
     {
         m_longest = timeline_longest(m_entities.data(), m_entities.size(),

@@ -393,12 +393,7 @@ bool TAudioTrack::get_export_range(TTimeRef& trackExportStartLocation, TTimeRef&
 
 TAudioClip* TAudioTrack::get_clip_after(const TTimeRef& pos) const
 {
-    for(TAudioClip* clip : sorted_clips()) {
-        if (clip->get_location_start() > pos) {
-            return clip;
-        }
-    }
-    return nullptr;
+    return m_clips.first_starting_after(pos);
 }
 
 TAudioClip *TAudioTrack::get_audio_clip_after(TAudioClip *audioClip) const
@@ -424,31 +419,13 @@ TAudioClip *TAudioTrack::get_audio_clip_before(TAudioClip *audioClip) const
 
 TAudioClip* TAudioTrack::get_clip_before(const TTimeRef& pos) const
 {
-    TTimeRef shortestDistance = TTimeRef::max_length();
-    TAudioClip* nearest = nullptr;
-
-    for(TAudioClip* clip : sorted_clips()) {
-        if (clip->get_location_start() < pos) {
-            TTimeRef diff = pos - clip->get_location_start();
-            if (diff < shortestDistance) {
-                shortestDistance = diff;
-                nearest = clip;
-            }
-        }
-    }
-
-    return nearest;
+    return m_clips.last_starting_before(pos);
 }
 
 
 TAudioClip *TAudioTrack::get_clip_at_location(const TTimeRef &location) const
 {
-    for(TAudioClip* clip : sorted_clips()) {
-        if (clip->get_location_start() < location && clip->get_location_end() > location) {
-            return clip;
-        }
-    }
-    return nullptr;
+    return m_clips.first_covering(location);
 }
 
 void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transaction)

@@ -75,11 +75,15 @@ public :
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
 
+    // GUI side, searches on the clips' index (m_clips): the first clip
+    // starting after pos; the clip with the latest start before pos; the
+    // first clip covering location (start < location < end)
     TAudioClip* get_clip_after(const TTimeRef& pos) const;
-    TAudioClip* get_audio_clip_after(TAudioClip* audioClip) const;
     TAudioClip* get_clip_before(const TTimeRef& pos) const;
-    TAudioClip* get_audio_clip_before(TAudioClip* audioClip) const;
     TAudioClip* get_clip_at_location(const TTimeRef& location) const;
+    // The neighbours in the order, not a time search
+    TAudioClip* get_audio_clip_after(TAudioClip* audioClip) const;
+    TAudioClip* get_audio_clip_before(TAudioClip* audioClip) const;
 
     TSheet* get_sheet() const {return m_sheet;}
     QDomNode get_state(QDomDocument doc, bool istemplate=false);

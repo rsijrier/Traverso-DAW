@@ -218,6 +218,84 @@ static bool random_round(std::mt19937_64& random, uint rate, uint period)
     return true;
 }
 
+// The track's GUI searches as they were (TAudioTrack::get_clip_after(),
+// get_clip_before(), get_clip_at_location() before 2026-11-13: linear over
+// the sorted clips), against the index's searches that replace them
+static FakeEntity* old_clip_after(const TTimeLineIndex<FakeEntity>& index, const TTimeRef& pos)
+{
+    for (FakeEntity* clip : index.entities()) {
+        if (clip->get_location_start() > pos) {
+            return clip;
+        }
+    }
+    return nullptr;
+}
+
+static FakeEntity* old_clip_before(const TTimeLineIndex<FakeEntity>& index, const TTimeRef& pos)
+{
+    TTimeRef shortestDistance = TTimeRef::max_length();
+    FakeEntity* nearest = nullptr;
+    for (FakeEntity* clip : index.entities()) {
+        if (clip->get_location_start() < pos) {
+            TTimeRef diff = pos - clip->get_location_start();
+            if (diff < shortestDistance) {
+                shortestDistance = diff;
+                nearest = clip;
+            }
+        }
+    }
+    return nearest;
+}
+
+static FakeEntity* old_clip_at_location(const TTimeLineIndex<FakeEntity>& index, const TTimeRef& location)
+{
+    for (FakeEntity* clip : index.entities()) {
+        if (clip->get_location_start() < location && clip->get_location_end() > location) {
+            return clip;
+        }
+    }
+    return nullptr;
+}
+
+static void test_searches_against_old(unsigned seed)
+{
+    std::mt19937_64 random(seed + 1);
+    auto frames = [&](uint64_t maxSeconds) { return TTimeRef::from_frames(uint64_t(random() % (maxSeconds * 48000)), 48000u); };
+    auto seconds_between = [&](double maxSeconds) {
+        return TTimeRef::seconds_to_timeref(double(random()) / double(std::mt19937_64::max()) * maxSeconds);
+    };
+    int queries = 0;
+    for (int round = 0; round < 2000; ++round) {
+        std::vector<std::unique_ptr<FakeEntity>> storage;
+        TTimeLineIndex<FakeEntity> index;
+        const int count = int(random() % 40);
+        for (int i = 0; i < count; ++i) {
+            // Some equal starts and zero lengths on purpose
+            const TTimeRef start = (i > 0 && random() % 5 == 0) ? storage.back()->get_location_start()
+                                   : (random() % 2 ? frames(300) : seconds_between(300.0));
+            const TTimeRef length = random() % 6 == 0 ? TTimeRef::zero() : seconds_between(60.0);
+            storage.push_back(std::make_unique<FakeEntity>(start, start + length));
+            index.insert(storage.back().get());
+        }
+        for (int q = 0; q < 50; ++q, ++queries) {
+            // Also exactly on a start or an end
+            TTimeRef t = frames(320);
+            if (!storage.empty() && random() % 3 == 0) {
+                const FakeEntity& on = *storage[std::size_t(random() % storage.size())];
+                t = random() % 2 ? on.get_location_start() : on.get_location_end();
+            }
+            if (index.first_starting_after(t) != old_clip_after(index, t)
+                || index.last_starting_before(t) != old_clip_before(index, t)
+                || index.first_covering(t) != old_clip_at_location(index, t)) {
+                std::printf("FAILED: the searches against the old code (seed %u, round %d, query %d)\n", seed, round, q);
+                ++failures;
+                return;
+            }
+        }
+    }
+    std::printf("searches: %d queries on 2000 sets: as the old code\n", queries);
+}
+
 static void test_randomised(unsigned seed)
 {
     std::printf("randomised: seed %u\n", seed);
@@ -245,6 +323,7 @@ int main(int argc, char** argv)
 
     test_fixed_cases();
     test_search();
+    test_searches_against_old(seed);
     test_randomised(seed);
 
     if (failures) {
