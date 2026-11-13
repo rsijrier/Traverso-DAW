@@ -31,3 +31,10 @@ add_test(NAME gain_ramp COMMAND traverso_gain_ramp_test)
 add_executable(traverso_value_smoother_test test_value_smoother.cpp)
 target_link_libraries(traverso_value_smoother_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
 add_test(NAME value_smoother COMMAND traverso_value_smoother_test)
+
+# Headless test of the pan law (pan_gains()): equal power for mono (-3 dB in
+# the centre), the balance for stereo, Legacy bit for bit the pan code before
+# the pan law, the law's name in the project file
+add_executable(traverso_pan_law_test test_pan_law.cpp)
+target_link_libraries(traverso_pan_law_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME pan_law COMMAND traverso_pan_law_test)

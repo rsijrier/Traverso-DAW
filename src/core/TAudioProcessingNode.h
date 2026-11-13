@@ -9,6 +9,7 @@
 #include "TContextItem.h"
 
 #include "TGainRamp.h"
+#include "TPanLaw.h"
 #include "TRealTime.h"
 #include "TRtValue.h"
 #include "TValueSmoother.h"
@@ -51,6 +52,10 @@ public:
     // GUI thread: its track's solo mutes it (TTrack); a clip has no solo
     void set_muted_by_solo(bool muted);
     void set_pan(float pan);
+    // GUI thread: how pan sounds: the project's law (TPanLaw) and the
+    // channels of the track's sound (1: mono, 2: stereo)
+    void set_pan_law(TPanLaw law);
+    void set_pan_channels(int channelCount);
 
     bool is_muted() const {return m_isMuted;}
 
@@ -63,10 +68,10 @@ public:
     bool mute_silences_cycle() const T_REALTIME_SAFE { return m_muteRamp.is_silent(); }
 
     // Audio thread: the pan on the first two channels of bus, the left gain
-    // on channel 0, the right one on channel 1. The pan is read once per
-    // cycle; its gains glide (TValueSmoother), so a pan dragged in the GUI
-    // gives no zipper noise. The owner calls it at its pan point, once per
-    // cycle in which it plays
+    // on channel 0, the right one on channel 1, by the pan law (pan_gains()).
+    // The pan is read once per cycle; its gains glide (TValueSmoother), so a
+    // pan dragged in the GUI gives no zipper noise. The owner calls it at its
+    // pan point, once per cycle in which it plays
     void apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE;
 
 private:
@@ -85,6 +90,9 @@ private:
     // The pan: the GUI sets it, the audio thread reads it once per cycle
     // (apply_pan())
     TRtAtomic<float>              m_pan{0.0f};
+    // Set by the owner when the project or the track changes them
+    TRtAtomic<TPanLaw>            m_panLaw{TPanLaw::Legacy};
+    TRtAtomic<int>                m_panChannels{2};
     // The audio thread's: the left and the right gain, gliding to the gains
     // of the pan; the cycle of the last apply_pan(), none before the first
     TValueSmoother                m_panLeft;

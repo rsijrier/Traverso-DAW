@@ -41,13 +41,24 @@ void TAudioProcessingNode::set_pan(float pan)
     emit panChanged();
 }
 
+void TAudioProcessingNode::set_pan_law(TPanLaw law)
+{
+    TRtTransaction transaction;
+    m_panLaw.set(law, transaction);
+}
+
+void TAudioProcessingNode::set_pan_channels(int channelCount)
+{
+    Q_ASSERT(channelCount >= 1);
+    TRtTransaction transaction;
+    m_panChannels.set(channelCount, transaction);
+}
+
 void TAudioProcessingNode::apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE
 {
-    const float pan = m_pan.rt_value();
-    // The balance: panned right the left channel goes down, panned left the
-    // right one
-    const float leftGain = pan > 0.0f ? 1.0f - pan : 1.0f;
-    const float rightGain = pan < 0.0f ? 1.0f + pan : 1.0f;
+    const TPanGains gains = pan_gains(m_panLaw.rt_value(), m_panChannels.rt_value(), m_pan.rt_value());
+    const float leftGain = gains.left;
+    const float rightGain = gains.right;
 
     // A cycle that does not follow the last one (the first, a stopped
     // transport) starts at the gains at once, as the mute ramp does. The
