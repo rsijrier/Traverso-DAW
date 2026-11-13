@@ -1963,6 +1963,13 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     directories: 20 runs alone and a full `ctest -j6` green, on both.
   - **Not reproduced:** passed 25 times on its own, 3 full `ctest -j8`
     runs, and 150 runs under full CPU load (12 busy loops on 12 cores).
+  - **Seen a third time** (2026-11-13 about 22:09, branch `timeline-index`
+    at the rename to `TTimeLineEntityIndex`, Clang Debug, full `ctest -j6`
+    right after the GCC build): the same check, `the reader is not starved
+    by the writer: FAILED`, the rest ok. Output kept in
+    `reports/night-2026-11-13/tS4-clang-failed.log` and
+    `tS4-clang-LastTest.log` (on that branch's worktree, not committed).
+    Then 10 runs alone and a full `ctest -j6` green.
   - **First suspect, timing under load:** the estimator checks
     (`TTransportPositionEstimator`) take fixed times as arguments and use
     no clock. The clock is in the seqlock test
