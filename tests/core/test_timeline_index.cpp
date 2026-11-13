@@ -101,6 +101,19 @@ static void test_fixed_cases()
     check(index.longest() == seconds(60), "trimmed longer: longest 60 s");
     check(index.window(seconds(70), seconds(70)) == std::vector<FakeEntity*>{&c}, "trimmed longer: found far after its start");
 
+    // The latest end, not the end of the last-starting one: C (20..80 s,
+    // trimmed) ends after D (40..45 s), the last in the order
+    check(index.entities().back() == &d && index.latest_end() == seconds(80), "latest end: C trimmed to 80 s, not D's 45 s");
+    FakeEntity late(seconds(90), seconds(91));
+    FakeEntity longEarly(seconds(5), seconds(200));
+    index.insert(&late);
+    index.insert(&longEarly);
+    check(index.entities().back() == &late && index.latest_end() == seconds(200),
+          "latest end: a long clip that starts earlier ends later than the last one");
+    index.remove(&late);
+    index.remove(&longEarly);
+    check(TTimeLineIndex<FakeEntity>().latest_end() == TTimeRef::zero(), "latest end: zero without entities");
+
     // Moved: back in order
     a.move_to_location(seconds(100));
     index.resort();

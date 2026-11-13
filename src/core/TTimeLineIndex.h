@@ -149,6 +149,18 @@ public:
     // The longest length of an entity, 0 when there is none
     TTimeRef longest() const { return m_longest; }
 
+    // The latest end of all entities, zero when there is none. Not the end
+    // of the last one in the order: an entity that starts earlier can end
+    // later
+    TTimeRef latest_end() const
+    {
+        TTimeRef end = TTimeRef::zero();
+        for (const Entity* entity : m_entities) {
+            end = std::max(end, entity->location().get_end());
+        }
+        return end;
+    }
+
     // The entities whose range meets [low, high] (low <= high), in order of
     // their start
     std::vector<Entity*> window(const TTimeRef& low, const TTimeRef& high) const

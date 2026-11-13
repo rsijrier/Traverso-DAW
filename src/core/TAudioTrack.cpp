@@ -115,11 +115,7 @@ QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
 
 TTimeRef TAudioTrack::get_end_location() const
 {
-    TTimeRef endLocation{};
-    if (!sorted_clips().empty()) {
-        endLocation = sorted_clips().back()->get_location_end();
-    }
-    return endLocation;
+    return m_clips.latest_end();
 }
 
 

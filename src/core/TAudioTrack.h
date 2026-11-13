@@ -85,7 +85,7 @@ public :
     QDomNode get_state(QDomDocument doc, bool istemplate=false);
     QList<TAudioClip*> get_audioclips() const {return QList<TAudioClip*>(sorted_clips().begin(), sorted_clips().end());}
 
-    // Return the rightmost AudioClip track end location
+    // The latest end of the track's clips (GUI side), zero without clips
     TTimeRef get_end_location() const;
 
     bool get_export_range(TTimeRef& trackExportStartLocation, TTimeRef& trackExportEndLocation);
