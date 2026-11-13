@@ -256,6 +256,37 @@ T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
     touches the same raw constructor and factories (Foundations: "TimeRef
     enforcement and timebase"; T27; "Decisions waiting": the upgrade path
     before a release).
+  Added (Remon, 2026-11-13, from `timeline-index`, where the first named
+  factories came: `zero()`, `invalid()`, `is_valid()`, `from_frames()`,
+  aa8d9ccd):
+  - It starts with an inventory of the callers outside TTimeRef:
+    `universal_frame()`, the raw constructors, `INVALID`, the frame
+    functions, and the casts between `qint64`, `long long`, `int64_t` and
+    `nframes_t` around them (e.g. `TAudioClip::process()`). Per caller: a
+    boundary or logic. Code outside TTimeRef is part of the refactor, not
+    left behind.
+  - One internal type, `std::int64_t`, also for `INVALID`, hidden behind
+    `invalid()` and `is_valid()`; `TTimeRef::UniversalFrame` as its alias
+    for the boundaries that need the raw number (project file, peak file,
+    hash).
+  - The frame functions (`frame_nearest()`, `frame_at_or_before()`,
+    `frame_at_or_after()`, `frames_covering()`) return `std::int64_t`:
+    signed (a position relative to a cycle can be negative) and 64-bit
+    (2^32 frames at 48 kHz is about 25 hours).
+  - The constructors with a raw number private; callers use named
+    factories. No casts to hide an ambiguity.
+  - `frames_in_cycle(start, end, cycleStart, cycleFrames, rate)` ->
+    `{offset, count}`: the one place where a signed 64-bit frame position
+    meets a cycle's `nframes_t`, tested on its own.
+  Where it meets what is above: the int64_t point and "the raw constructor
+  private, named factories" are the same goal as the revision goal's first
+  point. `frames_in_cycle()` takes the place of "one call for
+  `to_nframes(frame_*(...))` (8 sites)". Two conflicts:
+  `from_frames()` has two overloads today (`nframes_t` and `uint64_t`),
+  against "no overloads on several integer types"; and the
+  `Q_ASSERT_X` count is outdated, since `timeline-index` added one to every
+  arithmetic operator (now 18 more), and they move to support's own assert
+  macro with the rest.
 - **T13 (medium): clocks.** One function per domain: monotonic for intervals
   (driver cycles, scheduler, rings, autorepeat, profiling), wall time only
   where stored; stored times in UTC (backup file name, session log header).
@@ -1697,7 +1728,9 @@ From the GPU waveform test program, clip edges in variant A (branch
   the GUI writes. The same pattern as the mute target
   (`m_muteGainTarget`): the GUI sets it in the transaction of the user
   action, the audio thread reads `rt_value()`. Found in the inventory of
-  `timeline-index` step 1.
+  `timeline-index` step 1. Also on this list (Remon, 2026-11-13): the
+  track's `m_isArmed`, a plain `bool` the GUI writes and the audio thread
+  reads (`TAudioTrack::process()`, `armed()`).
 - **T146 The clip's read source on the audio thread** (Remon, 2026-11-12;
   milestone: `TRecordingSession`, T136). An existing race, so a silent
   error: `TAudioClip::process()` reads `m_readSource` and
@@ -1705,7 +1738,10 @@ From the GPU waveform test program, clip edges in variant A (branch
   the GUI thread, also when a recording finishes and the clip gets its
   source. Wanted: the source swap published to the audio thread, the old
   source freed after a grace period (on a non-real-time thread). Found in
-  the inventory of `timeline-index` step 1.
+  the inventory of `timeline-index` step 1. With it (Remon, 2026-11-13):
+  the source in the clip's `ProcessView` (its channel count, its
+  validity, the reader pointer), so `process()` reads the source only
+  through the view.
 - **T147 The stream reader's window as a snapshot for the DiskIO thread**
   (Remon, 2026-11-12; milestone: the DiskIO work after `timeline-index`).
   An existing race, so a silent error: `TBufferedAudioStreamReader`'s
@@ -1724,7 +1760,9 @@ From the GPU waveform test program, clip edges in variant A (branch
   reaching them through `m_track`. Goal: `m_track` out of the audio path,
   which removes the `m_track` race and the track dependency in the hot
   path. The "audible flag" of the original plan is no longer needed: mute
-  is the node's gain ramp.
+  is the node's gain ramp. Also in step 5 (Remon, 2026-11-13): silence
+  clips and clips with an invalid or inactive source out of `process()`
+  itself; they are not playable, so not in the track's clip snapshot.
 - **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
   (Remon, 2026-11-11; milestone *core headless*). From the track
   process-callback PoC (`doc/design/track-process-callbacks.md`): two tests
