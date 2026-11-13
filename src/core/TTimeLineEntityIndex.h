@@ -38,7 +38,7 @@ std::size_t timeline_first_at_or_after(const Item* items, std::size_t count, con
 // (no item that starts earlier can reach low), stops at the first start after
 // high, and keeps the ones that end at or after low. startOf(item) and
 // endOf(item) give an item's range. Real-time safe: the one walk of
-// TTimeLineEntityIndex::window() and the audio thread's TClipListSnapshot::window()
+// TTimeLineEntityIndex::window() and the audio thread's TClipSchedule::window()
 template <class Item, class StartOf, class EndOf, class Visit>
 void timeline_window(const Item* items, std::size_t count, const TTimeRef& low, const TTimeRef& high,
                      const TTimeRef& longest, StartOf startOf, EndOf endOf, Visit visit) T_REALTIME_SAFE

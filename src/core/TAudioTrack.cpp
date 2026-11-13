@@ -450,20 +450,20 @@ void TAudioTrack::clips_changed(TRtTransaction& transaction)
     m_rtClips.mark_changed(transaction);
 }
 
-std::shared_ptr<const TClipListSnapshot> TAudioTrack::build_rt_clips() const
+std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clips() const
 {
     // The clips that play, with their position now and their process() as
     // the entry's step. build() sorts them itself: during a drag with
     // SyncDuringDrag m_clips waits for the drop to be resorted
-    std::vector<TClipListSnapshot::Entry> entries;
+    std::vector<TScheduledClip> entries;
     entries.reserve(m_clips.size());
     for (TAudioClip* clip : m_clips.entities()) {
         if (clip->is_playable()) {
-            entries.push_back(TClipListSnapshot::Entry{clip->location().get_start(), clip->location().get_end(),
+            entries.push_back(TScheduledClip{clip->location().get_start(), clip->location().get_end(),
                                                        TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip)});
         }
     }
-    return TClipListSnapshot::build(std::move(entries));
+    return TClipSchedule::build(std::move(entries));
 }
 
 void TAudioTrack::set_sources_active()
@@ -475,7 +475,7 @@ void TAudioTrack::set_sources_active()
 
 int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
 {
-    const TClipListSnapshot* clips = m_rtClips.rt_snapshot();
+    const TClipSchedule* clips = m_rtClips.rt_snapshot();
     // The covered range as low and high, whatever the direction
     const TTimeRef start = context.get_start_location();
     const TTimeRef end = context.get_end_location();
@@ -484,7 +484,7 @@ int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
 
     int result = 0;
     // Each clip still decides its own overlap and rounding
-    clips->window(low, high, [&](const TClipListSnapshot::Entry& entry) T_REALTIME_SAFE { result |= entry.process(context); });
+    clips->window(low, high, [&](const TScheduledClip& entry) T_REALTIME_SAFE { result |= entry.process(context); });
     return result;
 }
 

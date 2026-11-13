@@ -23,31 +23,31 @@
  * with the same window as TTimeLineEntityIndex (timeline_window()). It knows
  * nothing of a clip: an entry is a range and a TProcessCallBack.
  */
-struct TClipListSnapshot
+struct TScheduledClip
 {
-    struct Entry
-    {
-        TTimeRef         start;
-        TTimeRef         end;
-        TProcessCallBack process;
-    };
+    TTimeRef         start;
+    TTimeRef         end;
+    TProcessCallBack process;
+};
 
+struct TClipSchedule
+{
     // Sorted by start, equal starts in the order given to build()
-    std::vector<Entry> entries;
+    std::vector<TScheduledClip> entries;
     TTimeRef           longest = TTimeRef::zero();
 
     // GUI thread: the entries sorted by start, with the longest length. During
     // a drag with SyncDuringDrag the clips' own order waits for the drop: the
     // snapshot sorts its entries itself
-    static std::shared_ptr<const TClipListSnapshot> build(std::vector<Entry> entries)
+    static std::shared_ptr<const TClipSchedule> build(std::vector<TScheduledClip> entries)
     {
-        auto snapshot = std::make_shared<TClipListSnapshot>();
+        auto snapshot = std::make_shared<TClipSchedule>();
         std::stable_sort(entries.begin(), entries.end(),
-                         [](const Entry& left, const Entry& right) { return left.start < right.start; });
+                         [](const TScheduledClip& left, const TScheduledClip& right) { return left.start < right.start; });
         snapshot->entries = std::move(entries);
         snapshot->longest = timeline_longest(snapshot->entries.data(), snapshot->entries.size(),
-                                             [](const Entry& entry) { return entry.start; },
-                                             [](const Entry& entry) { return entry.end; });
+                                             [](const TScheduledClip& entry) { return entry.start; },
+                                             [](const TScheduledClip& entry) { return entry.end; });
         return snapshot;
     }
 
@@ -58,7 +58,7 @@ struct TClipListSnapshot
     void window(const TTimeRef& low, const TTimeRef& high, Visit visit) const T_REALTIME_SAFE
     {
         timeline_window(entries.data(), entries.size(), low, high, longest,
-                        [](const Entry& entry) T_REALTIME_SAFE { return entry.start; },
-                        [](const Entry& entry) T_REALTIME_SAFE { return entry.end; }, visit);
+                        [](const TScheduledClip& entry) T_REALTIME_SAFE { return entry.start; },
+                        [](const TScheduledClip& entry) T_REALTIME_SAFE { return entry.end; }, visit);
     }
 };

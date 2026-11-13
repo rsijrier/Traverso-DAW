@@ -28,7 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include <vector>
 
-#include "TClipListSnapshot.h"
+#include "TClipSchedule.h"
 #include "TContextItem.h"
 #include "TProcessContext.h"
 #include "TRealTimeCallBack.h"
@@ -152,8 +152,8 @@ private:
     // (freeing what leaves the project for good) must keep a grace period:
     // a clip may only be deleted once the audio thread no longer sees a
     // snapshot with it (track-process-callbacks.md).
-    TRtSnapshot<TClipListSnapshot>  m_rtClips{[this]() { return build_rt_clips(); },
-                                              std::make_shared<const TClipListSnapshot>()};
+    TRtSnapshot<TClipSchedule>  m_rtClips{[this]() { return build_rt_clips(); },
+                                              std::make_shared<const TClipSchedule>()};
     // GUI thread: the attached take's recorder
     TAudioRecorder*      m_recorder{nullptr};
     // Built by build_process_callbacks(); the audio thread calls those of
@@ -166,7 +166,7 @@ private:
     const std::vector<TAudioClip*>& sorted_clips() const { return m_clips.entities(); }
     // GUI thread, when the transaction commits: the snapshot of the clips
     // that play
-    std::shared_ptr<const TClipListSnapshot> build_rt_clips() const;
+    std::shared_ptr<const TClipSchedule> build_rt_clips() const;
     // The one mutation path of a clip coming, going or starting or stopping
     // to play: the sources, and a new clip snapshot in the transaction of
     // the user action (a move: clip_position_changed())

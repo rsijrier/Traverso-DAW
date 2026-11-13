@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of the clip list's audio-thread side (TClipListSnapshot),
+// Headless test of the clip list's audio-thread side (TClipSchedule),
 // filled with callbacks on a small fake clip: the order of a build (also
 // after a move whose order the GUI side has not caught up with, a drag with
 // SyncDuringDrag), the longest length, and its window against a brute-force
@@ -15,7 +15,7 @@
 // snapshot and the audio thread applying it (TRtSnapshot, TRtTransaction),
 // and the real TAudioClip and TAudioTrack (T140, the core headless).
 
-#include "TClipListSnapshot.h"
+#include "TClipSchedule.h"
 #include "TProcessContext.h"
 #include "TTimeLineEntityIndex.h"
 
@@ -59,7 +59,7 @@ struct FakeClip
     }
 };
 
-using Snapshot = TClipListSnapshot;
+using Snapshot = TClipSchedule;
 
 static TTimeRef seconds(double s)
 {
@@ -69,9 +69,9 @@ static TTimeRef seconds(double s)
 // As the track builds it: an entry per clip, in the clips' order
 static std::shared_ptr<const Snapshot> build(const std::vector<FakeClip*>& clips)
 {
-    std::vector<Snapshot::Entry> entries;
+    std::vector<TScheduledClip> entries;
     for (FakeClip* clip : clips) {
-        entries.push_back(Snapshot::Entry{clip->start, clip->end, TProcessCallBack::from_method<FakeClip, &FakeClip::process>(clip)});
+        entries.push_back(TScheduledClip{clip->start, clip->end, TProcessCallBack::from_method<FakeClip, &FakeClip::process>(clip)});
     }
     return Snapshot::build(std::move(entries));
 }
@@ -81,7 +81,7 @@ static std::vector<int> window_of(const Snapshot& snapshot, const TTimeRef& low,
 {
     TProcessContext context;
     s_calledCount = 0;
-    snapshot.window(low, high, [&context](const Snapshot::Entry& entry) T_REALTIME_SAFE { entry.process(context); });
+    snapshot.window(low, high, [&context](const TScheduledClip& entry) T_REALTIME_SAFE { entry.process(context); });
     return std::vector<int>(s_called, s_called + s_calledCount);
 }
 
@@ -166,9 +166,9 @@ private:
 
 static std::shared_ptr<const Snapshot> build_from(const TTimeLineEntityIndex<DragClip>& index)
 {
-    std::vector<Snapshot::Entry> entries;
+    std::vector<TScheduledClip> entries;
     for (DragClip* clip : index.entities()) {
-        entries.push_back(Snapshot::Entry{clip->location().get_start(), clip->location().get_end(),
+        entries.push_back(TScheduledClip{clip->location().get_start(), clip->location().get_end(),
                                           TProcessCallBack::from_method<DragClip, &DragClip::process>(clip)});
     }
     return Snapshot::build(std::move(entries));
