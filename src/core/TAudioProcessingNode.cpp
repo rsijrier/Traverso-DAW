@@ -20,26 +20,56 @@ TAudioProcessingNode::TAudioProcessingNode(TSession *session, TContextItem* owne
 {
     Q_ASSERT(owner);
     m_isMuted = false;
-    m_pan = 0.0f;
 }
 
 void TAudioProcessingNode::set_pan(float pan)
 {
-    if ( pan < -1.0f ) {
-        m_pan=-1.0;
-    } else {
-        if ( pan > 1.0f ) {
-            m_pan=1.0;
-        } else {
-            m_pan=pan;
-        }
+    float value = pan;
+    if (pan < -1.0f) {
+        value = -1.0f;
+    } else if (pan > 1.0f) {
+        value = 1.0f;
+    }
+    if (std::fabs(pan) < std::numeric_limits<float>::epsilon()) {
+        value = 0.0f;
     }
 
-    if (std::fabs(pan) < std::numeric_limits<float>::epsilon()) {
-        m_pan = 0.0f;
-    }
+    // Joins the transaction of a larger change, if one is open
+    TRtTransaction transaction;
+    m_pan.set(value, transaction);
 
     emit panChanged();
+}
+
+void TAudioProcessingNode::apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE
+{
+    const float pan = m_pan.rt_value();
+    // The balance: panned right the left channel goes down, panned left the
+    // right one
+    const float leftGain = pan > 0.0f ? 1.0f - pan : 1.0f;
+    const float rightGain = pan < 0.0f ? 1.0f + pan : 1.0f;
+
+    // A cycle that does not follow the last one (the first, a stopped
+    // transport) starts at the gains at once, as the mute ramp does. The
+    // same number twice follows too: a late driver wakeup processes more
+    // than one block under one cycle number
+    const uint64_t cycle = context.get_cycle();
+    const bool follows = m_panLastCycle && (cycle == *m_panLastCycle || cycle == *m_panLastCycle + 1);
+    m_panLastCycle = cycle;
+    if (!follows) {
+        m_panLeft.reset(leftGain);
+        m_panRight.reset(rightGain);
+    }
+
+    const uint rate = context.get_sample_rate();
+    m_panLeft.start_block(leftGain, rate, nframes);
+    m_panRight.start_block(rightGain, rate, nframes);
+    if (bus->get_channel_count() >= 1) {
+        m_panLeft.apply(bus->get_buffer(0));
+    }
+    if (bus->get_channel_count() >= 2) {
+        m_panRight.apply(bus->get_buffer(1));
+    }
 }
 
 void TAudioProcessingNode::set_muted( bool muted )
