@@ -139,7 +139,7 @@ private:
     // their order)
     TTimeLineEntityIndex<TAudioClip>      m_clips;
     // Audio thread: the clips that play, as entries {start, end, process()},
-    // built from m_clips when the transaction commits (build_rt_clips());
+    // built from m_clips when the transaction commits (build_rt_clip_schedule());
     // once per transaction however many clips change, the call graph is not
     // rebuilt for it.
     //
@@ -152,7 +152,7 @@ private:
     // (freeing what leaves the project for good) must keep a grace period:
     // a clip may only be deleted once the audio thread no longer sees a
     // snapshot with it (track-process-callbacks.md).
-    TRtSnapshot<TClipSchedule>  m_rtClips{[this]() { return build_rt_clips(); },
+    TRtSnapshot<TClipSchedule>  m_rtClipSchedule{[this]() { return build_rt_clip_schedule(); },
                                               std::make_shared<const TClipSchedule>()};
     // GUI thread: the attached take's recorder
     TAudioRecorder*      m_recorder{nullptr};
@@ -166,7 +166,7 @@ private:
     const std::vector<TAudioClip*>& sorted_clips() const { return m_clips.entities(); }
     // GUI thread, when the transaction commits: the snapshot of the clips
     // that play
-    std::shared_ptr<const TClipSchedule> build_rt_clips() const;
+    std::shared_ptr<const TClipSchedule> build_rt_clip_schedule() const;
     // The one mutation path of a clip coming, going or starting or stopping
     // to play: the sources, and a new clip snapshot in the transaction of
     // the user action (a move: clip_position_changed())

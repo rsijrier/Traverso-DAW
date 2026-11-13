@@ -41,14 +41,14 @@ struct TClipSchedule
     // snapshot sorts its entries itself
     static std::shared_ptr<const TClipSchedule> build(std::vector<TScheduledClip> entries)
     {
-        auto snapshot = std::make_shared<TClipSchedule>();
+        auto schedule = std::make_shared<TClipSchedule>();
         std::stable_sort(entries.begin(), entries.end(),
                          [](const TScheduledClip& left, const TScheduledClip& right) { return left.start < right.start; });
-        snapshot->entries = std::move(entries);
-        snapshot->longest = timeline_longest(snapshot->entries.data(), snapshot->entries.size(),
+        schedule->entries = std::move(entries);
+        schedule->longest = timeline_longest(schedule->entries.data(), schedule->entries.size(),
                                              [](const TScheduledClip& entry) { return entry.start; },
                                              [](const TScheduledClip& entry) { return entry.end; });
-        return snapshot;
+        return schedule;
     }
 
     // Audio thread: visit(entry) for every entry whose range meets [low, high]

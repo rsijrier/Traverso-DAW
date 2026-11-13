@@ -435,7 +435,7 @@ void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transa
         if (!clip->is_moving()) {
             m_clips.resort();
         }
-        m_rtClips.mark_changed(transaction);
+        m_rtClipSchedule.mark_changed(transaction);
     }
 }
 
@@ -447,10 +447,10 @@ void TAudioTrack::clip_playability_changed(TRtTransaction& transaction)
 void TAudioTrack::clips_changed(TRtTransaction& transaction)
 {
     set_sources_active();
-    m_rtClips.mark_changed(transaction);
+    m_rtClipSchedule.mark_changed(transaction);
 }
 
-std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clips() const
+std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clip_schedule() const
 {
     // The clips that play, with their position now and their process() as
     // the entry's step. build() sorts them itself: during a drag with
@@ -475,7 +475,7 @@ void TAudioTrack::set_sources_active()
 
 int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
 {
-    const TClipSchedule* clips = m_rtClips.rt_snapshot();
+    const TClipSchedule* schedule = m_rtClipSchedule.rt_snapshot();
     // The covered range as low and high, whatever the direction
     const TTimeRef start = context.get_start_location();
     const TTimeRef end = context.get_end_location();
@@ -484,7 +484,7 @@ int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
 
     int result = 0;
     // Each clip still decides its own overlap and rounding
-    clips->window(low, high, [&](const TScheduledClip& entry) T_REALTIME_SAFE { result |= entry.process(context); });
+    schedule->window(low, high, [&](const TScheduledClip& entry) T_REALTIME_SAFE { result |= entry.process(context); });
     return result;
 }
 
