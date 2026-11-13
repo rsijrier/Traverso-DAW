@@ -496,7 +496,6 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
 
     nframes_t nframes = context.get_nframes_to_process();
     const TTimeRef startLocation = context.get_start_location();
-    const TTimeRef endLocation = context.get_end_location();
     AudioBus* bus = context.get_ringbuffer_read_bus();
 
     if (!m_isReadSourceValid) {
@@ -513,10 +512,6 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
 
     // The position, once: nothing else of it is read on this thread
     const ProcessView& view = m_processView.rt_value();
-
-    if ((startLocation >= view.end) || (endLocation <= view.start)) {
-        return 0;
-    }
 
     Q_ASSERT(m_track);
     Q_ASSERT(m_readSource);
