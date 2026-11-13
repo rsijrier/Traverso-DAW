@@ -30,7 +30,7 @@ target_include_directories(traverso_timeline_entity_index_test PRIVATE ${CMAKE_S
 target_link_libraries(traverso_timeline_entity_index_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core)
 add_test(NAME timeline_entity_index COMMAND traverso_timeline_entity_index_test)
 
-# Headless test of the clip list's audio-thread side (TClipSchedule),
+# Headless test of the clip schedule (TClipSchedule), the audio thread's side,
 # with callbacks on a fake clip: its build, its window against brute force, a
 # move, a drag built from a TTimeLineEntityIndex. The audio runtime for
 # TRealTimeCallBack.h and TProcessContext.h (header-only); TTimeLineEntity

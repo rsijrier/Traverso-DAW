@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of the clip list's audio-thread side (TClipSchedule),
+// Headless test of the clip schedule, the audio thread's side of a track's
+// clips (TClipSchedule),
 // filled with callbacks on a small fake clip: the order of a build (also
 // after a move whose order the GUI side has not caught up with, a drag with
 // SyncDuringDrag), the longest length, and its window against a brute-force
@@ -273,6 +274,6 @@ int main(int argc, char** argv)
         std::printf("%d check(s) failed\n", failures);
         return 1;
     }
-    std::printf("all clip list schedule tests passed\n");
+    std::printf("all clip schedule tests passed\n");
     return 0;
 }

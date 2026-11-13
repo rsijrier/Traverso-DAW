@@ -14,7 +14,7 @@
 
 /**
  * @brief What the audio thread reads of a track's clips: the ones that play,
- *        each as its range and the step that processes it, sorted by start,
+ *        each as its range and the callback that processes it, sorted by start,
  *        with the longest length.
  *
  * One question (principles.md): whose turn is it now. Built on the GUI thread

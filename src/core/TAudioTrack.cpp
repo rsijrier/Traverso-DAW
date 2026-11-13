@@ -237,7 +237,7 @@ void TAudioTrack::detach_recorder(TRtTransaction& transaction)
 void TAudioTrack::take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction)
 {
     Q_ASSERT(clip->get_track() == this);
-    // The finished take plays: into the clip list, in the transaction that
+    // The finished take plays: into the clip schedule, in the transaction that
     // also detaches the recorder
     clip->take_file_written(source);
     clip_playability_changed(transaction);
@@ -298,7 +298,7 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     float panFactor;
 
 
-    // The recorder of a take, then the clip list (the clips that play),
+    // The recorder of a take, then the clip schedule (the clips that play),
     // into the process bus (build_process_callbacks())
     for (const TProcessCallBack& callback : m_processCallbacks.rt_value()) {
         processResult |= callback(context);
@@ -453,7 +453,7 @@ void TAudioTrack::clips_changed(TRtTransaction& transaction)
 std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clip_schedule() const
 {
     // The clips that play, with their position now and their process() as
-    // the entry's step. build() sorts them itself: during a drag with
+    // the entry's callback. build() sorts them itself: during a drag with
     // SyncDuringDrag m_clips waits for the drop to be resorted
     std::vector<TScheduledClip> entries;
     entries.reserve(m_clips.size());

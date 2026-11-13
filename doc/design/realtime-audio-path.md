@@ -79,16 +79,16 @@ path: every structure the audio thread reads answers one question.
 | Structure | Question | Owner | Changes when |
 |---|---|---|---|
 | Call graph | Whom do I call? | The track | The recorder comes or goes |
-| Clip list | Whose turn is it now? | The track (`m_rtClips`, from `m_clips`) | A clip comes, goes, or moves, or starts or stops playing (a finished take, a drag without SyncDuringDrag) |
+| Clip schedule | Whose turn is it now? | The track (`m_rtClipSchedule`, from `m_clips`) | A clip comes, goes, or moves, or starts or stops playing (a finished take, a drag without SyncDuringDrag) |
 | ProcessView | Where am I in time, and which part of my source plays? | The clip | Its position or source range changes |
 | `TRtAtomic` | What is this value now (gain, pan, mute target)? | The node | The user turns a knob or toggles |
 
 Consequences:
 - Each change is a new snapshot; what the audio thread sees is never
   changed after publish.
-- The call graph stays dumb (call every step, no conditions); the clip
-  list is smart (a time search); a clip still decides its own overlap.
-- A move changes two structures (the clip list and the clip's
+- The call graph stays dumb (call every callback, no conditions); the clip
+  schedule is smart (a time search); a clip still decides its own overlap.
+- A move changes two structures (the clip schedule and the clip's
   ProcessView). Both are published through
   `TAudioClip::publish_process_view()`, in the same transaction: one user action, one cycle.
 - Lifetime (Remon calls it rule 6; written out here 2026-11-13): whatever a
@@ -99,9 +99,9 @@ Consequences:
   changed is not published.
 - The call graph answered two questions until step 5 of `timeline-index`
   (`TAudioTrack::build_process_callbacks()` held every clip and was
-  rebuilt on every move); now it holds the recorder and the clips' step
-  (`TAudioTrack::process_clips()`), and the track's clip snapshot
-  (`TClipListSnapshot`, built from the track's `TTimeLineEntityIndex`) answers
+  rebuilt on every move); now it holds the recorder and the clips' callback
+  (`TAudioTrack::process_clips()`), and the track's clip schedule
+  (`TClipSchedule`, built from the track's `TTimeLineEntityIndex`) answers
   the second.
 
 ### 2.2 The ProcessView convention (2026-11-12)

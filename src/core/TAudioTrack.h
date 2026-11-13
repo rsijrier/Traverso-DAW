@@ -70,7 +70,7 @@ public :
     // applies the transaction
     void detach_recorder(TRtTransaction& transaction);
     // The take of clip is written: the clip reads it through source and is in
-    // the track's clip snapshot from the cycle that applies the transaction
+    // the track's clip schedule from the cycle that applies the transaction
     void take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction);
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
@@ -111,15 +111,15 @@ public :
 
     // GUI thread, from TAudioClip::publish_process_view(): the clip
     // published its position (also during a drag with SyncDuringDrag): a
-    // new clip snapshot in the same transaction, and back in order on the
+    // new clip schedule in the same transaction, and back in order on the
     // GUI side unless it is being dragged (the order waits for the drop). A
     // clip that is not (yet) on this track, e.g. while a split prepares its
     // new clips, changes nothing
     void clip_position_changed(TAudioClip* clip, TRtTransaction& transaction);
     // Which of its clips play changed (a take finished, a drag began or
-    // ended): their sources and a new clip snapshot
+    // ended): their sources and a new clip schedule
     void clip_playability_changed(TRtTransaction& transaction);
-    // Audio thread: the call graph's step for the clips. Calls process() of
+    // Audio thread: the call graph's callback for the clips. Calls process() of
     // every clip whose range meets this cycle's
     int process_clips(TProcessContext& context) T_REALTIME_SAFE;
     // GUI thread: the call graph process() walks: the recorder while it is
@@ -168,7 +168,7 @@ private:
     // that play
     std::shared_ptr<const TClipSchedule> build_rt_clip_schedule() const;
     // The one mutation path of a clip coming, going or starting or stopping
-    // to play: the sources, and a new clip snapshot in the transaction of
+    // to play: the sources, and a new clip schedule in the transaction of
     // the user action (a move: clip_position_changed())
     void clips_changed(TRtTransaction& transaction);
     // A clip's source reads from disk exactly while the clip plays. Interim:

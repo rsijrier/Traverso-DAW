@@ -17,14 +17,14 @@ the same day.
   (`TRtSnapshot`), never the audio thread.
 - One function builds it:
   `TAudioTrack::build_process_callbacks(transaction)`: the attached
-  take's recorder, then the clips' step (`TAudioTrack::process_clips()`;
+  take's recorder, then the clips' callback (`TAudioTrack::process_clips()`;
   `timeline-index` step 5, folded into the track 2026-11-13). It answers "whom do I call" only
   (`realtime-audio-path.md` 2.1): `attach_recorder()` and
   `detach_recorder()` call it, nothing else; the vector starts with the
-  clips' step.
+  clips' callback.
 - The track holds its clips: on the GUI side a `TTimeLineEntityIndex<TAudioClip>`
   (`m_clips`, sorted by start, the truth), for the audio thread a
-  `TClipListSnapshot` (`m_rtClips`, built when the transaction commits)
+  `TClipSchedule` (`m_rtClipSchedule`, built when the transaction commits)
   of the clips that play
   (`TAudioClip::is_playable()`: no recorder, not dragged without
   SyncDuringDrag), searched by time. A clip that comes, goes, moves or
@@ -51,7 +51,7 @@ the same day.
   deleted).
 - A take ends in two transactions, as before: the recorder leaves the
   process callbacks at the stop (`detach_recorder()`), the clip enters
-  the clip list when its file is written (`TSheet::finish_take()` calls
+  the clip schedule when its file is written (`TSheet::finish_take()` calls
   `TAudioTrack::take_file_written()`; later `TRecordingSession`, T136).
 - A clip outlives every snapshot that holds it, but nothing in the clip
   list makes that so: a snapshot's entry points to its clip, and releasing

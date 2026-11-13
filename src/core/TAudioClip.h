@@ -71,22 +71,22 @@ public:
     void set_audio_source(TBufferedAudioStreamReader* source);
     // The clip of a take that is recorded (doc/design/audio-recorder.md): saved
     // as a take, its length is what its recorder captured, it shows the
-    // recording's waveform, and its track's clip list leaves it out of the
+    // recording's waveform, and its track's clip schedule leaves it out of the
     // audio thread's snapshot while it has the recorder. Before its source is set: its source has no file until
     // take_file_written(), and it gets no file waveform meanwhile
     void start_take(const TAudioRecorder* recorder);
     // The take's file is written: the clip lets go of its recorder and reads
     // the file through source, whole (TAudioTrack::take_file_written() puts
-    // it in the track's clip snapshot)
+    // it in the track's clip schedule)
     void take_file_written(TBufferedAudioStreamReader* source);
     // GUI thread: the recorder while the take records or finishes, else nullptr
     const TAudioRecorder* recorder() const { return m_recorder; }
-    // GUI thread, for its track's clip snapshot (TAudioTrack, the snapshot the
+    // GUI thread, for its track's clip schedule (TAudioTrack, the schedule the
     // audio thread reads): the clip plays unless it is
     // recorded or dragged without SyncDuringDrag. Its mute does not decide
     // it: a muted clip plays at gain 0 (its mute ramp)
     bool is_playable() const;
-    // GUI thread: the clip list says whether the clip is in its snapshot;
+    // GUI thread: the track says whether the clip is in its clip schedule;
     // its source reads from disk exactly then
     void set_source_active(bool active);
     int process(TProcessContext &context) T_REALTIME_SAFE;
@@ -201,7 +201,7 @@ private:
     TRtValue<ProcessView> m_processView;
     // While its take is recorded: the recorder, the session's, which gives
     // the length (in the device's rate, which the source's need not be until
-    // the file is read); GUI thread only, the clip list leaves the clip out of
+    // the file is read); GUI thread only, the clip schedule leaves the clip out of
     // its snapshot while it is set
     const TAudioRecorder* m_recorder{nullptr};
     TTimeRef m_sourceLength;
@@ -223,8 +223,8 @@ private:
     // The position as it is now, to the audio thread (location_set())
     void publish_process_view();
     TTimeRef source_range_length() const {return m_sourceEndLocation - m_sourceStartLocation;}
-    // Whether it plays changed: its track's clip list publishes a new
-    // snapshot (TAudioTrack::clip_playability_changed())
+    // Whether it plays changed: its track publishes a new clip
+    // schedule (TAudioTrack::clip_playability_changed())
     void playability_changed();
 
     friend class TResourcesManager;

@@ -1763,7 +1763,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   path. The "audible flag" of the original plan is no longer needed: mute
   is the node's gain ramp. Also in step 5 (Remon, 2026-11-13): silence
   clips and clips with an invalid or inactive source out of `process()`
-  itself; they are not playable, so not in the track's clip snapshot.
+  itself; they are not playable, so not in the track's clip schedule.
 - **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
   (Remon, 2026-11-11; milestone *core headless*). From the track
   process-callback PoC (`doc/design/track-process-callbacks.md`): two tests

@@ -452,8 +452,9 @@ void TAudioClip::publish_process_view()
     // Joins the transaction of the user action when one is open
     TRtTransaction transaction;
     m_processView.set(ProcessView{m_location.get_start(), m_location.get_end(), m_sourceStartLocation}, transaction);
-    // The clip list in the same transaction: one user action, one cycle.
-    // It also puts the clip back in order, unless it is being dragged
+    // The track's clip schedule in the same transaction: one user action,
+    // one cycle. And the track's index (m_clips) back in order, unless the
+    // clip is being dragged
     if (m_track) {
         m_track->clip_position_changed(this, transaction);
     }
@@ -773,7 +774,8 @@ void TAudioClip::attach_to_sheet()
 //      thread, but we use m_track in ::process(). Could this result in an invalid pointer?
 void TAudioClip::set_track( TAudioTrack * track )
 {
-    // The clip is in the track's clip list once it is in the track's clips
+    // The clip is in the track's clip schedule once it is in the track's
+    // index (m_clips)
     // (TAudioTrack::apply_clip_mutation()); mute and solo change no list,
     // they set the node's gain target
     m_track = track;
