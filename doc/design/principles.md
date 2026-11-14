@@ -35,3 +35,22 @@ Two layers, with a different weight:
   The way there: T148 (with the controller migration).
 
 Its application on the audio path: `realtime-audio-path.md`, section 2.1.
+
+## Comparing floats (Remon, 2026-11-14)
+
+What it is for: every float comparison on the audio path says which
+question it answers, so a reader does not have to work out why `==` or a
+margin was chosen.
+
+- "Does the difference matter for the sound?": `nearly_equal()`,
+  `is_nearly_one()`, `is_nearly_zero()`, with a margin of 1e-6 (-120 dB).
+- "Are these the same bits?": `exactly_equal()`. For a value against a
+  stored copy of itself, against an exact constant it was set to, and
+  where samples must stay bit-identical to older code.
+- Bounds (`<`, `>`, `<=`, `>=`) are not equality and stay as they are.
+- A comment above the comparison says why this kind.
+
+The rules, with the reasons (rounding, exact numbers, FMA on ARM64), are
+at the top of `src/support/TFloatCompare.h`. The CMake option
+`TRAVERSO_WARN_FLOAT_EQUAL` turns on `-Wfloat-equal` for `src/dsp` and
+`src/core`, so the compiler reports every raw `==` on floats.
