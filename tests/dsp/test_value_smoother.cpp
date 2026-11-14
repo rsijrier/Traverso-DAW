@@ -4,7 +4,10 @@
 // Headless test of TValueSmoother, the glide of a gain set once per block.
 // Run on a signal of ones, so every sample is the value of its frame.
 // Checked at 44.1, 48 and 96 kHz and buffer sizes 32 to 4096:
-// - a glide reaches its target in exactly the frames of 20 ms, not earlier;
+// - a jump (one new target) reaches it in exactly the frames of 20 ms at
+//   every buffer size; a drag (a new target in consecutive blocks) glides
+//   over 20 ms or one block, whichever is longer; reset() makes the next
+//   change a jump again;
 // - it never overshoots, and moves the same way at every frame;
 // - a new target halfway through a glide continues from the current value;
 // - settled, the block gets the plain gain (the same samples as a fixed gain);
@@ -16,6 +19,7 @@
 #include "TChannelBuffer.h"
 #include "TValueSmoother.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -89,6 +93,7 @@ int main()
         check(TValueSmoother::glide_frames(rate) == expected[r], "a glide is the frames of 20 ms", rate, 0);
 
         for (const nframes_t bufferSize : {nframes_t(32), nframes_t(64), nframes_t(1024), nframes_t(4096)}) {
+            // A jump: 20 ms at every buffer size
             const uint32_t glide = TValueSmoother::glide_frames(rate);
 
             // From 1 to 0.25: down, monotonic, exactly at the target at the
@@ -127,6 +132,38 @@ int main()
                 check(values[glide - 1] == 1.0f && values[glide - 2] < 1.0f, "up: at the target at the last frame",
                       rate, bufferSize);
             }
+        }
+
+        // A drag: a new target in every block. The first change is a jump
+        // (20 ms); from the second on the glide lasts 20 ms or the block,
+        // whichever is longer, and ends exactly at the target
+        for (const nframes_t bufferSize : {nframes_t(32), nframes_t(64), nframes_t(1024), nframes_t(4096)}) {
+            const uint32_t jump = TValueSmoother::glide_frames(rate);
+            const uint32_t drag = std::max<uint32_t>(jump, bufferSize);
+            TValueSmoother smoother(1.0f);
+            std::vector<float> values;
+            run(smoother, 1, 0.9f, rate, bufferSize, values);
+            const uint32_t afterJump = jump > bufferSize ? jump - bufferSize : 0;
+            check(smoother.frames_remaining() == afterJump, "a first change is a jump: 20 ms", rate, bufferSize);
+            values.clear();
+            run(smoother, 1, 0.5f, rate, bufferSize, values);
+            const uint32_t afterDrag = drag > bufferSize ? drag - bufferSize : 0;
+            check(smoother.frames_remaining() == afterDrag, "a change in the next block too is a drag: max(20 ms, block)",
+                  rate, bufferSize);
+            bool overshoot = false;
+            for (float v : values) {
+                if (v < 0.5f || v > 1.0f) overshoot = true;
+            }
+            check(!overshoot, "a drag never overshoots", rate, bufferSize);
+            if (drag == bufferSize) {
+                check(values.back() == 0.5f && values[bufferSize - 2] > 0.5f,
+                      "a drag over the block ends exactly at the target at its last frame", rate, bufferSize);
+            }
+            // reset(): the next change is a jump again
+            smoother.reset(0.5f);
+            values.clear();
+            run(smoother, 1, 0.2f, rate, bufferSize, values);
+            check(smoother.frames_remaining() == afterJump, "after reset() a change is a jump again", rate, bufferSize);
         }
 
         // A new target halfway: the next glide starts from the current value,
