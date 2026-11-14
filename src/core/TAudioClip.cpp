@@ -345,7 +345,7 @@ void TAudioClip::set_left_edge(const TTimeRef &location)
     emit edgeMoved(true);
 }
 
-void TAudioClip::move_cut(TAudioClip& left, TAudioClip& right, const TTimeRef& location)
+void TAudioClip::move_shared_edge(TAudioClip& left, TAudioClip& right, const TTimeRef& location)
 {
     TRtTransaction transaction;
     left.set_right_edge(location);

@@ -128,7 +128,7 @@ TRtValue<ProcessView> m_processView;
   `location_set()` (which every position setter ends in) and by the drop
   (`set_as_moving(false)`). It opens a `TRtTransaction`, which joins the
   one of the user action, so an edit of several values (both edges of a cut,
-  `TAudioClip::move_cut()`; the source start and the start at a left edge)
+  `TAudioClip::move_shared_edge()`; the source start and the start at a left edge)
   lands in one cycle.
 - During a drag it publishes on every move only when the clip sounds while
   dragged (`SyncDuringDrag`); otherwise once on the drop

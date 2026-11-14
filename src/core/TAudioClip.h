@@ -158,10 +158,12 @@ public:
 
     bool is_moving() const {return m_isMoving;}
 
-    // The cut between two adjoining clips to location: left's right edge and
-    // right's left edge in one transaction, so the audio thread never sees
-    // one moved and the other not (a gap or an overlap at the cut)
-    static void move_cut(TAudioClip& left, TAudioClip& right, const TTimeRef& location);
+    // The cut between two adjoining clips moves to location: left's right edge
+    // and right's left edge together.
+    // Why one function: both edges change in one TRtTransaction, so the audio
+    // thread gets the cut as one event. Two separate calls could give it a
+    // cycle with a gap or an overlap at the cut.
+    static void move_shared_edge(TAudioClip& left, TAudioClip& right, const TTimeRef& location);
 
     // What the audio thread reads of the clip's position: where it is on the
     // timeline, and which part of its source plays.
