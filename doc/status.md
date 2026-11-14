@@ -666,6 +666,26 @@ Other open tasks:
   (`disconnect_from_jack()` removes the input bus the recorder holds, see
   T163). Today the Track Manager dialog and the track panel (a circle with
   M or S) show the count, read only.
+- **T165 Disarm during a take = punch out on that track** (Remon,
+  2026-11-14; later, after T136). Today a disarm during a take is refused
+  (T136, never silently); a punch-out ends that track's take at once and
+  lets the other takes run on.
+- **T166 The writer's `m_isRecording` is a race between the GUI and the
+  DiskIO thread** (high: a race; Fable, recording session research
+  2026-11-14). `TBufferedAudioStreamWriter::m_isRecording` (`.h:79`) is a
+  plain bool, written on the GUI thread (`set_recording()`, from
+  `TAudioRecorder::create()` and `finish_file()`), read on the DiskIO
+  thread (`TBufferedAudioStreamWriter.cpp:243`, `:251`, `:286`). TSan reports
+  it in the `audio_recorder` test (T161). Proposal: an atomic with
+  release/acquire, or the finish as a message the DiskIO thread takes.
+- **T167 The writer's channel-count check also in a release build**
+  (Remon, 2026-11-14; Fable, same research). `ringbuffer_write()`
+  (`TBufferedAudioStreamWriter.cpp:187`) asserts that the input bus has
+  the writer's channel count, and in a release build reads the writer's
+  count of buffers from the bus. A device restart during a take can change
+  the bus's channels (`AudioBus::audiodevice_params_changed()`). As a check
+  that works in every build: refuse the cycle (write nothing) and log,
+  real-time safe.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
@@ -2028,6 +2048,15 @@ From the GPU waveform test program, clip edges in variant A (branch
     SyncDuringDrag); `resources_manager()` at `:246`, `:247` (the split).
   Besides: a clip's `process()` needs a read source with its ring buffer,
   and the track's constructor a `TSheet` (session, project, render bus).
+  - When a `TSheet` can be made headless (Remon, 2026-11-14): turn the
+    runtime tests of T136 into ctests: two play presses in one cycle give
+    one take and keep record mode (night-run finding b1), and removing a
+    track during a take is refused (T163).
+  - When this is done (Remon, 2026-11-14): the session's services struct
+    and `TAudioTake`'s clip creator (T136) are seams for headless tests,
+    because `TResourcesManager` and `TAudioClip` cannot be made headless
+    yet; replace the functions that only stand in for those objects with
+    the objects themselves.
   Overlap: the singleton note under T107, T136.
 - **T142 `TBusTrack`: mute through the node's ramp** (Remon, 2026-11-11,
   from the mute gain ramp of `track-steps-poc`). **Done on
@@ -2070,6 +2099,8 @@ From the GPU waveform test program, clip edges in variant A (branch
   to 48: `TAudioRecorder.h`, `TPeakStream.h`, `TRtTransaction.h`;
   `TSheet.h` 10 to 11). The aim is fewer dependencies in each class, not
   more.
+  Work order: `doc/design/recording-session-work-order.md` (2026-11-14),
+  Fable reviews it before any code.
   - Already decided or written down, so not a new direction:
     `TRecordingSession` as a class of its own, a permanent member of the
     sheet (composition) with two verbs, `start_takes()` and `end_takes()`
