@@ -224,14 +224,14 @@ bool TAudioTrack::new_take(QString& name, QString& fileName)
     return true;
 }
 
-void TAudioTrack::attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction)
+void TAudioTrack::start_take(TAudioRecorder* recorder, TRtTransaction& transaction)
 {
     Q_ASSERT(recorder && !m_recorder);
     m_recorder = recorder;
     build_process_callbacks(transaction);
 }
 
-void TAudioTrack::detach_recorder(TRtTransaction& transaction)
+void TAudioTrack::stop_take(TRtTransaction& transaction)
 {
     m_recorder = nullptr;
     build_process_callbacks(transaction);

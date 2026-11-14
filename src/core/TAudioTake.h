@@ -25,6 +25,8 @@ class TRtTransaction;
 struct TTakeTarget
 {
     TAudioTrack* track{nullptr};
+    // For the user's messages: which track does not record
+    QString      trackName;
     QString      name;
     // Without its extension: the writer adds the format's
     QString      fileName;

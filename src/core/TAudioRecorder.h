@@ -27,11 +27,11 @@ struct TRecordingSettings;
 // (doc/design/audio-recorder.md).
 //
 // Where it comes from:
-//   - The recording session makes it per armed track when recording starts
-//     (create()) and owns it: today TSheet (RunningTake), later
-//     TRecordingSession (T136).
+//   - A take (TAudioTake) makes it when the take starts (create()) and owns
+//     it; the recording session (TRecordingSession) owns the takes. Export
+//     can use it without a take: one bus into one file.
 //   - The track calls it in the audio thread, as part of its call graph,
-//     while it is attached (TAudioTrack::attach_recorder()).
+//     while it is attached (TAudioTrack::start_take()).
 //
 // Its life, in order (section 5 of the design):
 //   1. At the stop the session detaches it from the track.
@@ -39,8 +39,9 @@ struct TRecordingSettings;
 //      has, then emits fileFinished().
 //   3. At fileFinished() the session takes the writer out of the disk I/O.
 //   4. Once the take's clip reads the file, file_opened(): emits finished().
-//   5. The session deletes the recorder, and its writer with it, after the
-//      audio thread applied the transactions that let go of it.
+//   5. The session deletes its take, and with it the recorder and its
+//      writer, after the audio thread applied the transactions that let go
+//      of it (TRtTransaction::after_applied()).
 class TAudioRecorder : public QObject
 {
     Q_OBJECT

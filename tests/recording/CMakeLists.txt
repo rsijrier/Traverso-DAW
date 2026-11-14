@@ -40,3 +40,20 @@ add_executable(traverso_audio_take_test test_audio_take.cpp
 target_include_directories(traverso_audio_take_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
 target_link_libraries(traverso_audio_take_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
 add_test(NAME audio_take COMMAND traverso_audio_take_test)
+
+# Headless test of TRecordingSession (T136 step 2): start, seek, stop, an
+# empty take, none started, discard_last(), discard_undone(), close(); the
+# real takes, recorders, writers, schedulers, peak builds and undo stack,
+# stand-ins for the tracks, clips, steps and the resources manager
+add_executable(traverso_recording_session_test test_recording_session.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TRecordingSession.h ${CMAKE_SOURCE_DIR}/src/core/TRecordingSession.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TRecordingCommand.h ${CMAKE_SOURCE_DIR}/src/core/TRecordingCommand.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TPeakBuildService.h ${CMAKE_SOURCE_DIR}/src/core/TPeakBuildService.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TAudioTake.h ${CMAKE_SOURCE_DIR}/src/core/TAudioTake.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.h ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.h ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.cpp)
+target_include_directories(traverso_recording_session_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+target_link_libraries(traverso_recording_session_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
+add_test(NAME recording_session COMMAND traverso_recording_session_test)

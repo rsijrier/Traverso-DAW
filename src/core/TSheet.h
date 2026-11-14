@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TIOGroup.h"
 #include "TObjectIdTags.h"
 #include "TSession.h"
-#include "TRecordingSettings.h"
+
 #include <QDomNode>
 #include "TTypes.h"
 #include "TRealTime.h"
@@ -39,8 +39,10 @@ class TAudioTrack;
 class TBufferedAudioStreamReader;
 class TBufferedAudioStreamWriter;
 class TAudioClip;
-class TAudioTake;
-struct TTakeClipCreator;
+class TRecordingSession;
+struct TRecordingServices;
+struct TTakeContext;
+struct TRecordingSettings;
 class TRtTransaction;
 class TIOScheduler;
 class TAudioClipManager;
@@ -147,7 +149,7 @@ public:
     bool is_changed() const {return m_changed;}
     bool is_recording() const {return m_isRecording;}
     // Takes of the last recording whose files are still being written
-    bool has_unfinished_takes() const {return !m_runningTakes.empty();}
+    bool has_unfinished_takes() const;
     qreal minimum_hzoom() const override;
 
     QUndoCommand* create_command_mutate_clips(const QList<TAudioClip*>& clipsToAdd,
@@ -165,30 +167,13 @@ public:
     void discard_undone_recordings();
 
 private:
-    // Session state (doc/design/audio-recorder.md); it moves with the session
-    // out of TSheet (decision 4 there).
-    // The takes being recorded or written, until the writer finished the
-    // file; then in m_finishedTakes until the audio thread applied the
-    // transaction that lets go of the recorder (one owner throughout)
-    std::vector<std::unique_ptr<TAudioTake>> m_runningTakes;
-    std::vector<std::unique_ptr<TAudioTake>> m_finishedTakes;
-    // What each take is given for its clip and source (TAudioTake.h)
-    TTakeClipCreator take_clip_creator();
-    // The recording session while it runs (doc/design/recording-session.md):
-    // all its takes and the steps that put them in their tracks; one undo
-    // step when the last take is written
-    QList<TAudioClip*> m_sessionTakes;
-    std::vector<std::unique_ptr<QUndoCommand>> m_sessionSteps;
-    // The user's settings, read once when the recording starts
-    TRecordingSettings m_sessionSettings;
-    void start_takes();
-    void split_takes();
-    void detach_takes(TRtTransaction& transaction);
-    void finish_take_files();
-    void finish_take(TAudioTake* take);
-    void close_running_takes();
-    void push_recording_session();
-    void drop_empty_take(TAudioClip* clip);
+    // The song's recordings (TRecordingSession.h)
+    std::unique_ptr<TRecordingSession> m_recordingSession;
+    // What the session uses of this song and its project
+    TRecordingServices recording_services();
+    // What the takes of a start are given: the files' place and rate, the
+    // device's facts now, the location (the settings are the session's)
+    TTakeContext take_context() const;
     TProject*            m_project;
     friend class TObjectFactory;
     SongId               m_objectId;
@@ -270,7 +255,6 @@ signals:
 
 private slots:
     void prepare_recording();
-    void stop_takes_at_transport_stop();
     void config_changed();
     void update_idle_limit();
 };

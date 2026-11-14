@@ -81,12 +81,12 @@ public :
     // clip is made by the take (TAudioTake)
     bool new_take(QString& name, QString& fileName);
     // GUI thread. A take of this track starts (doc/design/audio-recorder.md):
-    // its recorder (the session owns it) joins the call graph, from the cycle
-    // that applies the transaction
-    void attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction);
+    // its recorder (its take's, TAudioTake) joins the call graph, from the
+    // cycle that applies the transaction
+    void start_take(TAudioRecorder* recorder, TRtTransaction& transaction);
     // GUI thread. The recording stops: the recorder leaves the call graph,
     // from the cycle that applies the transaction
-    void detach_recorder(TRtTransaction& transaction);
+    void stop_take(TRtTransaction& transaction);
     // GUI thread. The take of clip is written: the clip reads it through
     // source, and is in the clip schedule from the cycle that applies the
     // transaction

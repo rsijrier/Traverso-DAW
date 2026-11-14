@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioClip.h"
 #include "TAudioRecorder.h"
 #include "TAudioTake.h"
+#include "TRecordingSession.h"
 #include "TPeakStream.h"
 #include "TRtTransaction.h"
 #include "TExportSpecification.h"
@@ -126,7 +127,8 @@ TSheet::~TSheet()
     // Its streams went before (~TProject deletes the clips first); the
     // schedulers are the application's
     m_readScheduler->remove_group(&m_ioGroup);
-    close_running_takes();
+    // Before the history stack goes: the session holds it
+    m_recordingSession->close();
     delete m_masterOutBusTrack;
     delete m_renderBus;
     delete m_clipRenderBus;
@@ -165,11 +167,15 @@ void TSheet::init()
     set_related_context_item( m_audioClipManager );
     m_selectionService = new TSelectionService(this);
     create_history_stack();
+    m_recordingSession = std::make_unique<TRecordingSession>(recording_services());
     m_timeLineRuler = TObjectFactory::make_derived<RulerTag>(this);
     m_timeLineRuler->set_history_stack(get_history_stack());
 
     connect(this, &TSheet::prepareRecording, this, &TSheet::prepare_recording);
-    connect(this, &TSession::transportStopped, this, &TSheet::stop_takes_at_transport_stop);
+    // The audio thread stopped rolling before it posted transportStopped(),
+    // as master's takes ended. A start before this runs rolls with the
+    // recorders still attached: the stop+play race of T134
+    connect(this, &TSession::transportStopped, this, [this]() { m_recordingSession->end_takes(); });
     connect(&config(), &TConfig::configChanged, this, &TSheet::config_changed);
 
     TAudioBusConfiguration busConfig;
@@ -890,7 +896,7 @@ void TSheet::seek_finished()
     // switch is exact). Also when no take runs: tracks armed again after a
     // seek without armed tracks record from the next seek on.
     if (m_resumeTransport && is_recording() && m_readyToRecord) {
-        split_takes();
+        m_recordingSession->split(get_armed_tracks(), take_context());
         // The new takes reach their tracks through the audio thread's queue:
         // rolling starts through the same queue, behind them, so the first
         // cycle records into them
@@ -956,6 +962,96 @@ void TSheet::set_recording(bool recording, bool realtime) T_REALTIME_SAFE
 }
 
 
+bool TSheet::has_unfinished_takes() const
+{
+    return m_recordingSession->has_takes();
+}
+
+TTakeContext TSheet::take_context() const
+{
+    // The device's now: after a rate change the takes start at the new rate
+    TAudioDevice& device = audio_device();
+    return TTakeContext{
+        .sourcesDir = get_audio_sources_dir(),
+        .projectRate = m_project->project_rate(),
+        .device = TRecordingDevice{
+            .rate = device.get_sample_rate(),
+            .bufferSize = device.get_buffer_size(),
+            .captureLatencyFrames = device.get_capture_latency_frames(),
+            .playbackLatencyFrames = device.get_playback_latency_frames(),
+        },
+        .settings = TRecordingSettings{},
+        .location = get_transport_location(),
+    };
+}
+
+TRecordingServices TSheet::recording_services()
+{
+    return TRecordingServices{
+        .readScheduler = m_readScheduler,
+        .writeScheduler = m_writeScheduler,
+        .ioGroup = &m_ioGroup,
+        .peakBuilds = m_project->get_peak_builds(),
+        .historyStack = [this]() { return get_history_stack(); },
+        .prepareTake = [](TAudioTrack* track, TTakeTarget& target) {
+            if (!track->new_take(target.name, target.fileName)) {
+                return false;
+            }
+            target.trackName = track->get_name();
+            target.bus = track->get_input_bus();
+            return true;
+        },
+        .startTake = [](TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction) {
+            track->start_take(recorder, transaction);
+        },
+        .stopTake = [](TAudioTrack* track, TRtTransaction& transaction) { track->stop_take(transaction); },
+        .addTakesStep = [this](const QList<TAudioClip*>& clips) {
+            return std::unique_ptr<QUndoCommand>(create_command_mutate_clips(clips, {}, QString()));
+        },
+        .dropEmptyTake = [this](TAudioClip* clip) {
+            TLOG_I("recording", "take {} got no frames, dropped", clip->get_name().toStdString());
+            // Applied here, then out of the resources manager, in this order
+            std::unique_ptr<QUndoCommand> step(create_command_mutate_clips({}, {clip}, QString()));
+            step->redo();
+            resources_manager()->drop_empty_take(clip);
+            return step;
+        },
+        // Queued on the resources manager: the stack is in the middle of a
+        // push or an undo when it drops the session, and the call is dropped
+        // if the project goes first
+        .discardTakes = [resources = QPointer<TResourcesManager>(resources_manager())](const QList<TAudioClip*>& takes) {
+            if (resources) {
+                QMetaObject::invokeMethod(resources.data(), [resources, takes] { resources->discard_takes(takes); },
+                                          Qt::QueuedConnection);
+            }
+        },
+        .save = [this]() { m_project->save(true); },
+        .inform = [](const QString& message) { tInformUser().warning(message); },
+        .clipCreator = TTakeClipCreator{
+            .makeSource = [this](const QString& name, const QString& fileName, uint channelCount) {
+                return resources_manager()->create_recording_source(get_audio_sources_dir(), name, fileName, channelCount,
+                                                                    object_id());
+            },
+            .makeClip = [](TAudioTrack* track, const QString& name, const TTimeRef& location) {
+                TAudioClip* clip = resources_manager()->new_audio_clip(name);
+                clip->set_track(track);
+                clip->attach_to_sheet();
+                clip->move_to_location(location);
+                return clip;
+            },
+            .giveSource = [](TAudioClip* clip, const TAudioRecorder* recorder, TBufferedAudioStreamReader* source) {
+                clip->start_take(recorder);
+                resources_manager()->set_source_for_clip(clip, source);
+            },
+            .openFile = [](TBufferedAudioStreamReader* source, const QString& fileName) {
+                return source->set_file(fileName) >= 0;
+            },
+            .takeWritten = [](TAudioTrack* track, TAudioClip* clip, TBufferedAudioStreamReader* source,
+                              TRtTransaction& transaction) { track->take_file_written(clip, source, transaction); },
+        },
+    };
+}
+
 // NON RT thread save function, should only be called from GUI thread!!
 void TSheet::prepare_recording()
 {
@@ -970,10 +1066,12 @@ void TSheet::prepare_recording()
         return;
     }
 
-    m_sessionSettings = TRecordingSettings::from_config();
-    start_takes();
-
-    if (m_runningTakes.empty()) {
+    // The user's settings, read once per recording
+    TTakeContext context = take_context();
+    context.settings = TRecordingSettings::from_config();
+    // What this start started, not takes of an earlier recording that still
+    // finish (T130)
+    if (m_recordingSession->start(get_armed_tracks(), context) == 0) {
         tInformUser().warning(tr("Recording did not start: no track could create its file"));
         return;
     }
@@ -985,229 +1083,30 @@ void TSheet::prepare_recording()
     m_readyToRecord = true;
 }
 
-// A take on every armed track at the transport location, in its track at
-// once (it shows as it records); the session's undo step follows when the
-// recording ends (push_recording_session())
-void TSheet::start_takes()
-{
-    // Takes make their sources, and ids are made on the GUI thread only
-    Q_ASSERT(QThread::currentThread() == this->thread());
-    const QList<TAudioTrack*> armedTracks = get_armed_tracks();
 
-    // The device's now: after a rate change the takes start at the new rate
-    TAudioDevice& device = audio_device();
-    const TRecordingDevice recordingDevice{
-        .rate = device.get_sample_rate(),
-        .bufferSize = device.get_buffer_size(),
-        .captureLatencyFrames = device.get_capture_latency_frames(),
-        .playbackLatencyFrames = device.get_playback_latency_frames(),
-    };
 
-    const TTakeContext context{
-        .sourcesDir = get_audio_sources_dir(),
-        .projectRate = m_project->project_rate(),
-        .device = recordingDevice,
-        .settings = m_sessionSettings,
-        .location = get_transport_location(),
-    };
-    const TTakeClipCreator creator = take_clip_creator();
 
-    // The recorders reach their clips and tracks in the event that puts the
-    // takes in them (the step's own transaction joins this one)
-    TRtTransaction transaction;
-    std::vector<std::unique_ptr<TAudioTake>> started;
-    QList<TAudioClip*> newClips;
-    for (TAudioTrack* track : std::as_const(armedTracks)) {
-        TTakeTarget target{.track = track};
-        if (!track->new_take(target.name, target.fileName)) {
-            continue;
-        }
-        target.bus = track->get_input_bus();
-        TAudioTake::Failure failure = TAudioTake::Failure::None;
-        std::unique_ptr<TAudioTake> take = TAudioTake::start(target, context, creator, failure);
-        if (!take) {
-            if (failure == TAudioTake::Failure::NoChannels) {
-                tInformUser().warning(tr("Track %1 does not record: its input bus has no channels").arg(track->get_name()));
-            } else {
-                tInformUser().warning(tr("Track %1 does not record: its file could not be created").arg(track->get_name()));
-            }
-            continue;
-        }
-        add_audio_source_to_diskio(take->writer());
-        // From the DiskIO thread
-        connect(take->writer(), &TBufferedAudioStreamWriter::fileFinished, this,
-                [this, t = take.get()]() { finish_take(t); }, Qt::QueuedConnection);
-        newClips.append(take->clip());
-        started.push_back(std::move(take));
-    }
-    if (started.empty()) {
-        return;
-    }
-    // The disk belongs to the recording: no peak builds meanwhile
-    m_ioGroup.set_recording(true);
 
-    for (std::unique_ptr<TAudioTake>& take : started) {
-        take->track()->attach_recorder(take->recorder(), transaction);
-        m_runningTakes.push_back(std::move(take));
-    }
-    std::unique_ptr<QUndoCommand> step(create_command_mutate_clips(newClips, {}, QString()));
-    step->redo();
-    m_sessionSteps.push_back(std::move(step));
-    m_sessionTakes.append(newClips);
-}
 
-TTakeClipCreator TSheet::take_clip_creator()
-{
-    return TTakeClipCreator{
-        .makeSource = [this](const QString& name, const QString& fileName, uint channelCount) {
-            return resources_manager()->create_recording_source(get_audio_sources_dir(), name, fileName, channelCount,
-                                                                object_id());
-        },
-        .makeClip = [](TAudioTrack* track, const QString& name, const TTimeRef& location) {
-            TAudioClip* clip = resources_manager()->new_audio_clip(name);
-            clip->set_track(track);
-            clip->attach_to_sheet();
-            clip->move_to_location(location);
-            return clip;
-        },
-        .giveSource = [](TAudioClip* clip, const TAudioRecorder* recorder, TBufferedAudioStreamReader* source) {
-            clip->start_take(recorder);
-            resources_manager()->set_source_for_clip(clip, source);
-        },
-        .openFile = [](TBufferedAudioStreamReader* source, const QString& fileName) {
-            return source->set_file(fileName) >= 0;
-        },
-        .takeWritten = [](TAudioTrack* track, TAudioClip* clip, TBufferedAudioStreamReader* source,
-                          TRtTransaction& transaction) { track->take_file_written(clip, source, transaction); },
-    };
-}
 
-// The running takes leave their tracks: from the cycle that applies the
-// transaction the audio thread does not call their recorders
-void TSheet::detach_takes(TRtTransaction& transaction)
-{
-    for (const std::unique_ptr<TAudioTake>& take : m_runningTakes) {
-        take->track()->detach_recorder(transaction);
-    }
-}
 
-// The audio thread no longer writes: the writers complete their files, and
-// finish_take() follows for each
-void TSheet::finish_take_files()
-{
-    for (const std::unique_ptr<TAudioTake>& take : m_runningTakes) {
-        if (!take->recorder()->is_finishing()) {
-            take->finish_file();
-        }
-    }
-}
-
-// The audio thread stopped rolling before it posted transportStopped(), as
-// master's takes ended. A start before this runs rolls with the recorders
-// still attached: the stop+play race of T134
-void TSheet::stop_takes_at_transport_stop()
-{
-    {
-        TRtTransaction transaction;
-        detach_takes(transaction);
-    }
-    finish_take_files();
-}
-
-void TSheet::split_takes()
-{
-    TLOG_I("recording", "seek during the recording: new takes at {}", TTimeRef::timeref_to_ms_3(m_transportLocation));
-    // The running takes are written to their end, the new takes keep the
-    // session going meanwhile. One event: the old recorders leave and the
-    // new ones arrive in the same cycle (start_takes() joins it)
-    TRtTransaction transaction;
-    detach_takes(transaction);
-    // Not rolling during the seek: nothing writes
-    finish_take_files();
-    start_takes();
-}
-
-// A take that got no frames (stopped at once, or within the latency
-// compensation): nothing to keep and nothing to ask. Out of its track and
-// the session's takes; the removal joins the session's steps, so its undo
-// and redo leave the take out as well. Its empty file goes at the next save.
-void TSheet::drop_empty_take(TAudioClip* clip)
-{
-    TLOG_I("recording", "take {} got no frames, dropped", clip->get_name().toStdString());
-    std::unique_ptr<QUndoCommand> step(create_command_mutate_clips({}, {clip}, QString()));
-    step->redo();
-    m_sessionSteps.push_back(std::move(step));
-    m_sessionTakes.removeAll(clip);
-    resources_manager()->drop_empty_take(clip);
-}
-
-void TSheet::push_recording_session()
-{
-    if (m_sessionTakes.isEmpty()) {
-        // Nothing recorded (every take was empty): no undo step
-        m_sessionSteps.clear();
-        return;
-    }
-    const QString description = tr("Recording to %n Clip(s)", "", int(m_sessionTakes.size()));
-    // Queued on the resources manager: the stack is in the middle of a push
-    // or an undo when it drops the session, and the call is dropped if the
-    // project goes first
-    QPointer<TResourcesManager> resources = resources_manager();
-    auto discard = [resources](const QList<TAudioClip*>& takes) {
-        if (resources) {
-            QMetaObject::invokeMethod(resources.data(), [resources, takes] { resources->discard_takes(takes); },
-                                      Qt::QueuedConnection);
-        }
-    };
-    auto* command = new TRecordingCommand(std::move(discard), std::move(m_sessionSteps), m_sessionTakes, description);
-    m_sessionSteps.clear();
-    m_sessionTakes.clear();
-    if (QUndoStack* undoStack = get_history_stack()) {
-        // Its first redo does nothing: the takes are in their tracks
-        undoStack->push(command);
-    } else {
-        delete command;   // applied: the takes stay
-    }
-}
 
 bool TSheet::discard_last_recording()
 {
-    QUndoStack* undoStack = get_history_stack();
-    if (!undoStack || is_recording() || !m_runningTakes.empty()) {
+    if (is_recording()) {
         return false;
     }
-    TRecordingCommand* last = TRecordingCommand::last_discardable(*undoStack);
-    if (!last) {
-        return false;
-    }
-    // It makes itself obsolete in this undo, so the stack deletes it;
-    // deleted undone, it discards its takes
-    last->discard_on_undo();
-    undoStack->undo();
-    return true;
+    return m_recordingSession->discard_last();
 }
 
 void TSheet::discard_undone_recordings()
 {
-    QUndoStack* undoStack = get_history_stack();
-    if (!undoStack) {
-        return;
-    }
-    QList<TAudioClip*> takes;
-    for (int i = undoStack->index(); i < undoStack->count(); ++i) {
-        if (auto* session = dynamic_cast<const TRecordingCommand*>(undoStack->command(i))) {
-            takes.append(session->takes());
-            const_cast<TRecordingCommand*>(session)->set_handled();
-        }
-    }
-    if (!takes.isEmpty()) {
-        resources_manager()->discard_takes(takes);
-    }
+    m_recordingSession->discard_undone();
 }
 
 qreal TSheet::minimum_hzoom() const
 {
-    if (m_runningTakes.empty()) {
+    if (!m_recordingSession->has_takes()) {
         return TSession::minimum_hzoom();
     }
     // hzoom counts frames per pixel at 44100 Hz and the recording runs at the
@@ -1221,85 +1120,7 @@ qreal TSheet::minimum_hzoom() const
     return limit;
 }
 
-// The writer wrote the take's file to its end (DiskIO, queued)
-void TSheet::finish_take(TAudioTake* finished)
-{
-    auto it = std::find_if(m_runningTakes.begin(), m_runningTakes.end(),
-                           [finished](const std::unique_ptr<TAudioTake>& take) { return take.get() == finished; });
-    Q_ASSERT(it != m_runningTakes.end());
-    TAudioRecorder* recorder = finished->recorder();
-    Q_ASSERT(recorder->is_finishing());
-    TAudioClip* clip = finished->clip();
 
-    // The writer completed level 0 of the take's peak file on DiskIO; the
-    // levels above it follow in the read DiskIO's idle time. Asked for before
-    // the clip's file waveform asks for its peak file: that one joins the
-    // job and shows level 0 meanwhile.
-    if (const std::shared_ptr<TPeakStream> peaks = recorder->peaks(); peaks && !peaks->write_failed()) {
-        post_process_peaks(peaks);
-    }
-
-    const bool empty = recorder->is_empty();
-    if (!finished->open_file()) {
-        if (empty) {
-            TLOG_W("recording", "{}: no frames recorded", finished->name().toStdString());
-        } else {
-            TLOG_E("recording", "{}: the recorded file cannot be read", finished->name().toStdString());
-        }
-    } else {
-        add_audio_source_to_diskio(finished->source());
-    }
-
-    // The writer is done: out of the disk io, it goes with the recorder
-    remove_audio_source_from_diskio(finished->writer());
-
-    // The take waits in m_finishedTakes until the audio thread applied the
-    // transaction below, which lets go of its recorder, and the track's
-    // detach before it; then it is deleted in the GUI thread (also when this
-    // transaction joins an open one: T138)
-    m_finishedTakes.push_back(std::move(*it));
-    m_runningTakes.erase(it);
-    {
-        TRtTransaction transaction;
-        // Also when the file could not be opened: the clip lets go of its
-        // recorder either way
-        finished->take_written(transaction);
-        transaction.after_applied(this, [this, finished]() {
-            std::erase_if(m_finishedTakes,
-                          [finished](const std::unique_ptr<TAudioTake>& take) { return take.get() == finished; });
-        });
-    }
-
-    if (empty) {
-        drop_empty_take(clip);
-    }
-
-    if (m_runningTakes.empty()) {
-        m_ioGroup.set_recording(false);
-        // The session is over: one undo step for all its takes
-        push_recording_session();
-        // all clips have set their resulting ReadSource
-        // length and whatsoever, let's do an autosave:
-        m_project->save(true);
-    }
-
-    // After the session's own handling (an empty take is out of its track)
-    recorder->file_opened();
-}
-
-// A project closed while takes still finish their files: each file gets
-// what was written and its header now (the writer's destructor closes it,
-// with its recorder).
-// The project is off the audio device by now (TProject::set_project_closed()
-// waits for it before the project deletes itself), so nothing writes.
-void TSheet::close_running_takes()
-{
-    for (const std::unique_ptr<TAudioTake>& take : m_runningTakes) {
-        remove_audio_source_from_diskio(take->writer());
-    }
-    m_runningTakes.clear();
-    m_finishedTakes.clear();
-}
 
 
 void TSheet::set_transport_location(TTimeRef location)

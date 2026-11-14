@@ -1,0 +1,406 @@
+// SPDX-FileCopyrightText: 2026 Remon Sijrier
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// Headless test of TRecordingSession (doc/design/recording-session-work-order.md,
+// step 2), with stand-ins for the tracks, the clips, the undo steps and the
+// resources manager (TRecordingServices, TTakeClipCreator), and the real
+// takes, recorders, writers, schedulers, peak builds and undo stack. The
+// Dummy driver's cycles feed the recorders that the stand-in tracks hold,
+// as a track's call graph does.
+// Checked:
+// - a start with two tracks that record, one whose bus has no channels and
+//   one that is not armed: two takes, both recorders into their tracks in
+//   one transaction, one step that adds both clips, one message;
+// - a seek: the running takes leave their tracks, new ones start;
+// - the stop: every file finished, the session's end pushes one undo step
+//   with every take and saves, the takes are deleted only after the audio
+//   thread let go of them;
+// - an empty take is dropped and leaves no undo step;
+// - a start where no track records: none started, no step;
+// - discard_last() and discard_undone() on the real undo stack;
+// - close() with a take that runs.
+// Not checked here: a written file opened by its source (the source is a
+// stand-in, so the reader is not put in the read scheduler).
+
+#include "AudioBus.h"
+#include "TAudioBusConfiguration.h"
+#include "TAudioDevice.h"
+#include "TAudioDeviceClient.h"
+#include "TAudioDeviceSetup.h"
+#include "TAudioTake.h"
+#include "TBufferedAudioStream.h"
+#include "TInformUser.h"
+#include "TIOGroup.h"
+#include "TIOScheduler.h"
+#include "TPeakBuildService.h"
+#include "TPeakCache.h"
+#include "TProcessContext.h"
+#include "TProject.h"
+#include "TRecordingSession.h"
+#include "TRtTransaction.h"
+#include "TSession.h"
+#include "TTimeLineRuler.h"
+#include "TWaveform.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QStringList>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QUndoCommand>
+#include <QUndoStack>
+
+#include <array>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+
+
+// What the writer needs of core. TExportSpecification's project export
+// (prepare_export(), the CD's table of contents) and its warnings for a
+// specification that is not valid are not reached by a recording. They go
+// when the file's part of TExportSpecification is split off (T137).
+[[noreturn]] static void not_reached(const char* what)
+{
+    std::printf("not reached in this test: %s\n", what);
+    std::abort();
+}
+TInformUser& tInformUser()
+{
+    not_reached("tInformUser()");
+}
+void TInformUser::warning(const QString&)
+{
+    not_reached("TInformUser::warning()");
+}
+QString TProject::get_title() const { not_reached("TProject"); }
+QString TProject::get_discid() const { not_reached("TProject"); }
+QString TProject::get_performer() const { not_reached("TProject"); }
+QString TProject::get_arranger() const { not_reached("TProject"); }
+QString TProject::get_songwriter() const { not_reached("TProject"); }
+QString TProject::get_message() const { not_reached("TProject"); }
+QString TProject::get_upc_ean() const { not_reached("TProject"); }
+int TProject::get_genre() { not_reached("TProject"); }
+TTimeLineRuler* TSession::get_timeline_ruler() const
+{
+    not_reached("TSession::get_timeline_ruler()");
+}
+QString TTimeLineRuler::get_cdrdao_tracklist(TExportSpecification*, QString, bool)
+{
+    not_reached("TTimeLineRuler::get_cdrdao_tracklist()");
+}
+// The writer's peak file: TWaveform.cpp's own line
+QString TWaveform::peak_path(const TBufferedAudioStream* source)
+{
+    return TPeakCache::path_for(source->get_filename());
+}
+
+
+static int failures = 0;
+
+static void check(bool ok, const char* what)
+{
+    std::printf("%s: %s\n", what, ok ? "ok" : "FAILED");
+    if (!ok) {
+        ++failures;
+    }
+}
+
+static constexpr uint Rate = 48000;
+static constexpr nframes_t BufferSize = 256;
+
+// The stand-in tracks: opaque pointers, never dereferenced
+static std::array<int, 4> s_trackObjects;
+static TAudioTrack* track_at(int index) { return reinterpret_cast<TAudioTrack*>(&s_trackObjects[size_t(index)]); }
+static TAudioTrack* const TrackA = track_at(0);
+static TAudioTrack* const TrackB = track_at(1);
+static TAudioTrack* const Silent = track_at(2);      // its bus has no channels
+static TAudioTrack* const Unarmed = track_at(3);     // does not record
+
+// The stand-in clips and sources: one per take, opaque
+static std::array<int, 64> s_clipObjects;
+static std::array<int, 64> s_sourceObjects;
+
+// A step that counts what was done with it
+class CountingStep final : public QUndoCommand
+{
+public:
+    explicit CountingStep(int& redos) : m_redos(redos) {}
+    void redo() override { ++m_redos; }
+    void undo() override {}
+
+private:
+    int& m_redos;
+};
+
+// The audio thread's side, as the tracks' call graphs and the sheet's tick:
+// the buses filled, the recorders the tracks hold called
+struct Audio
+{
+    TIOScheduler& readScheduler;
+    TIOScheduler& writeScheduler;
+    AudioBus& busA;
+    AudioBus& busB;
+    std::atomic<TAudioRecorder*> recorderA{nullptr};
+    std::atomic<TAudioRecorder*> recorderB{nullptr};
+    std::atomic<int> cycles{0};
+
+    int process(TProcessContext& context) T_REALTIME_SAFE
+    {
+        readScheduler.tick();
+        writeScheduler.tick();
+        const nframes_t nframes = context.get_nframes_to_process();
+        for (AudioBus* bus : {&busA, &busB}) {
+            for (uint channel = 0; channel < bus->get_channel_count(); ++channel) {
+                audio_sample_t* samples = bus->get_buffer(channel).get_data(nframes);
+                for (nframes_t frame = 0; frame < nframes; ++frame) {
+                    samples[frame] = 0.25f;
+                }
+            }
+        }
+        if (TAudioRecorder* recorder = recorderA.load(std::memory_order_acquire)) {
+            recorder->process(context);
+        }
+        if (TAudioRecorder* recorder = recorderB.load(std::memory_order_acquire)) {
+            recorder->process(context);
+        }
+        cycles.fetch_add(1);
+        return 0;
+    }
+};
+
+// What the stand-ins were asked
+struct Seen
+{
+    QStringList messages;
+    QStringList order;
+    std::vector<TRtTransaction*> startTransactions;
+    int addSteps{0};
+    int addedClips{0};
+    int stepRedos{0};
+    int dropped{0};
+    int discarded{0};
+    int saves{0};
+    int nextClip{0};
+    int recordersDestroyed{0};
+};
+
+// The GUI thread's event loop as far as the session needs it: queued
+// signals, and the deletes after the audio thread let go (deferred deletes,
+// which processEvents() leaves alone)
+static void run_gui_events(QCoreApplication& app)
+{
+    app.processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+template <typename Done>
+static bool wait_for(QCoreApplication& app, Done done)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!done() && timer.elapsed() < 10000) {
+        run_gui_events(app);
+        QThread::msleep(2);
+    }
+    return done();
+}
+
+static TAudioBusConfiguration bus_config(const char* name, int channels)
+{
+    TAudioBusConfiguration config;
+    config.name = QString::fromUtf8(name);
+    config.type = QStringLiteral("input");
+    config.bustype = QStringLiteral("software");
+    config.channelcount = channels;
+    config.isInternalBus = true;
+    return config;
+}
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    QTemporaryDir dir;
+    if (!dir.isValid()) {
+        std::printf("no temporary directory\n");
+        return 1;
+    }
+    TPeakCache::set_directory(dir.filePath(QStringLiteral("peaks")));
+
+    TAudioDevice device;
+    TAudioDeviceSetup setup;
+    setup.set_driver_type("Dummy");
+    setup.set_sample_rate(Rate);
+    setup.set_buffer_size(BufferSize);
+    device.set_parameters(setup);
+
+    TIOScheduler readScheduler;
+    readScheduler.set_output_sample_rate(Rate);
+    readScheduler.set_buffer_size(BufferSize);
+    readScheduler.start();
+    TIOScheduler writeScheduler;
+    writeScheduler.set_output_sample_rate(Rate);
+    writeScheduler.set_buffer_size(BufferSize);
+    writeScheduler.start();
+    TIOGroup ioGroup;
+    readScheduler.add_group(&ioGroup);
+    TPeakBuildService peakBuilds;
+    QUndoStack undoStack;
+
+    AudioBus busA(device, bus_config("a", 2));
+    AudioBus busB(device, bus_config("b", 1));
+    AudioBus busSilent(device, bus_config("silent", 0));
+
+    Audio audio{readScheduler, writeScheduler, busA, busB};
+    TAudioDeviceClient client(QStringLiteral("test session"));
+    client.set_process_callback(TProcessCallBack::from_method<Audio, &Audio::process>(&audio));
+    device.add_client(&client);
+
+    Seen seen;
+    std::map<TAudioTrack*, int> takeNumbers;
+    TRecordingServices services{
+        .readScheduler = &readScheduler,
+        .writeScheduler = &writeScheduler,
+        .ioGroup = &ioGroup,
+        .peakBuilds = &peakBuilds,
+        .historyStack = [&undoStack]() { return &undoStack; },
+        .prepareTake = [&](TAudioTrack* track, TTakeTarget& target) {
+            if (track == Unarmed) {
+                return false;
+            }
+            const int number = ++takeNumbers[track];
+            const QString trackName = track == TrackA ? "A" : track == TrackB ? "B" : "silent";
+            target.trackName = trackName;
+            target.name = QStringLiteral("%1-take-%2").arg(trackName).arg(number);
+            target.fileName = target.name;
+            target.bus = track == TrackA ? &busA : track == TrackB ? &busB : &busSilent;
+            return true;
+        },
+        .startTake = [&](TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction) {
+            seen.order << QStringLiteral("start %1").arg(track == TrackA ? "A" : "B");
+            seen.startTransactions.push_back(&transaction);
+            QObject::connect(recorder, &QObject::destroyed, &app, [&seen]() { ++seen.recordersDestroyed; });
+            (track == TrackA ? audio.recorderA : audio.recorderB).store(recorder, std::memory_order_release);
+        },
+        .stopTake = [&](TAudioTrack* track, TRtTransaction&) {
+            seen.order << QStringLiteral("stop %1").arg(track == TrackA ? "A" : "B");
+            (track == TrackA ? audio.recorderA : audio.recorderB).store(nullptr, std::memory_order_release);
+        },
+        .addTakesStep = [&](const QList<TAudioClip*>& clips) {
+            ++seen.addSteps;
+            seen.addedClips += int(clips.size());
+            return std::unique_ptr<QUndoCommand>(new CountingStep(seen.stepRedos));
+        },
+        .dropEmptyTake = [&](TAudioClip*) {
+            ++seen.dropped;
+            auto step = std::make_unique<CountingStep>(seen.stepRedos);
+            step->redo();
+            return std::unique_ptr<QUndoCommand>(std::move(step));
+        },
+        .discardTakes = [&](const QList<TAudioClip*>& takes) { seen.discarded += int(takes.size()); },
+        .save = [&]() { ++seen.saves; },
+        .inform = [&](const QString& message) { seen.messages << message; },
+        .clipCreator = TTakeClipCreator{
+            .makeSource = [&](const QString&, const QString&, uint) {
+                return reinterpret_cast<TBufferedAudioStreamReader*>(&s_sourceObjects[size_t(seen.nextClip)]);
+            },
+            .makeClip = [&](TAudioTrack*, const QString&, const TTimeRef&) {
+                return reinterpret_cast<TAudioClip*>(&s_clipObjects[size_t(seen.nextClip++)]);
+            },
+            .giveSource = [](TAudioClip*, const TAudioRecorder*, TBufferedAudioStreamReader*) {},
+            // The source is a stand-in: nothing to open
+            .openFile = [](TBufferedAudioStreamReader*, const QString&) { return false; },
+            .takeWritten = [](TAudioTrack*, TAudioClip*, TBufferedAudioStreamReader*, TRtTransaction&) {},
+        },
+    };
+
+    TRecordingSession session(services);
+    const TTakeContext context{
+        .sourcesDir = dir.path() + QLatin1Char('/'),
+        .projectRate = Rate,
+        .device = TRecordingDevice{Rate, BufferSize, 0, 0},
+        .settings = TRecordingSettings{},
+        .location = TTimeRef(),
+    };
+
+    // A start: A and B record, the silent one is told, the unarmed one not
+    const int started = session.start({TrackA, TrackB, Silent, Unarmed}, context);
+    check(started == 2, "start: two takes");
+    check(seen.messages.size() == 1 && seen.messages.first().contains("silent"), "start: one message, for the track without channels");
+    check(seen.startTransactions.size() == 2 && seen.startTransactions[0] == seen.startTransactions[1],
+          "start: both recorders into their tracks in one transaction");
+    check(seen.addSteps == 1 && seen.addedClips == 2 && seen.stepRedos == 1, "start: one step adds both clips, applied");
+    check(session.has_takes() && session.has_take_on(TrackA) && session.has_take_on(TrackB) && !session.has_take_on(Silent),
+          "start: the session has takes on A and B");
+
+    int mark = audio.cycles.load();
+    check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "cycles record");
+
+    // A seek: the running takes end, new ones start
+    seen.order.clear();
+    TTakeContext later = context;
+    later.location = TTimeRef::from_frames(nframes_t(Rate), Rate);
+    check(session.split({TrackA, TrackB}, later) == 2, "seek: two new takes");
+    check(seen.order == QStringList({"stop A", "stop B", "start A", "start B"}), "seek: the old takes leave before the new ones come");
+    check(seen.addSteps == 2, "seek: a second step adds the new clips");
+    mark = audio.cycles.load();
+    check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "cycles record after the seek");
+
+    // The stop: every file finished, one undo step, saved, the takes deleted
+    seen.order.clear();
+    session.end_takes();
+    check(seen.order == QStringList({"stop A", "stop B"}), "stop: the running takes leave their tracks");
+    check(wait_for(app, [&] { return !session.has_takes(); }), "stop: every file finished");
+    check(undoStack.count() == 1 && undoStack.command(0)->text() == "Recording to 4 Clip(s)", "stop: one undo step with the four takes");
+    check(seen.saves == 1 && seen.dropped == 0, "stop: saved once, nothing dropped");
+    check(wait_for(app, [&] { return seen.recordersDestroyed == 4; }), "stop: the four takes deleted after the audio thread let go");
+
+    // discard_last(): the step undone and dropped, its takes discarded
+    check(session.discard_last(), "discard_last(): the recording is discarded");
+    check(undoStack.count() == 0 && seen.discarded == 4, "discard_last(): off the stack, its four takes discarded");
+
+    // An empty take: dropped, no undo step
+    seen.saves = 0;
+    check(session.start({TrackA}, context) == 1, "empty: one take");
+    session.end_takes();
+    check(wait_for(app, [&] { return !session.has_takes(); }), "empty: the file finished");
+    check(seen.dropped == 1 && undoStack.count() == 0 && seen.saves == 1, "empty: dropped, no undo step, saved");
+
+    // No track records: none started, no step
+    const int steps = seen.addSteps;
+    check(session.start({Silent, Unarmed}, context) == 0 && !session.has_takes() && seen.addSteps == steps,
+          "none: no take, no step");
+
+    // discard_undone(): a session undone is discarded
+    check(session.start({TrackB}, context) == 1, "undone: one take");
+    mark = audio.cycles.load();
+    check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "undone: cycles record");
+    session.end_takes();
+    check(wait_for(app, [&] { return !session.has_takes() && undoStack.count() == 1; }), "undone: one undo step");
+    undoStack.undo();
+    const int discardedBefore = seen.discarded;
+    session.discard_undone();
+    check(seen.discarded == discardedBefore + 1, "discard_undone(): the undone take discarded");
+
+    // close() with a take that runs. As in the application the project is
+    // off the audio device first: here the audio side lets go of the
+    // recorder and runs a cycle without it
+    check(session.start({TrackA}, context) == 1, "close: one take");
+    audio.recorderA.store(nullptr, std::memory_order_release);
+    mark = audio.cycles.load();
+    check(wait_for(app, [&] { return audio.cycles.load() > mark + 1; }), "close: the audio side let go");
+    session.close();
+    check(!session.has_takes(), "close: no takes left");
+
+    device.remove_client(&client);
+    readScheduler.remove_group(&ioGroup);
+    check(device.shutdown() != 0, "the device shuts down");
+
+    if (failures) {
+        std::printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("all recording session tests passed\n");
+    return 0;
+}
