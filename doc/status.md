@@ -584,24 +584,43 @@ Other open tasks:
   and the bounce shift (Fable 2026-11-11, finding 3).
 - **T42 Project file converter**: upgrade when the version is bumped; removes the
   default fades of older versions.
-- **T43 Gain ramp of the fader**: a click-free fader change. Mute and
-  solo ramp through `TGainRamp` (T142, `night/mute-ramp`); start, stop and
-  seek are T143. Not checked yet whether a fader change clicks today.
-  The clip still cuts hard at gain 0 (`TAudioClip::process()`, the check
-  `TFloatCompare::is_zero(m_audio.get_gain())` returns 0): a plain read
-  of the GUI-written gain, a click when the fader crosses 0; T142 removed
-  the same cut from the bus track (Fable 2026-11-11, finding 11). The
-  ramp state per transport (multi-transport §9.3) is dropped (Remon
-  2026-11-11: no second pass per cycle).
-  With it (Remon, 2026-11-14): the animated gain goes. Once a gain jump
-  through `set_gain()` glides on the audio thread (the fader on
-  `TValueSmoother`, after `pan-law` and `pan-law-glide-block` are merged),
-  `TAudioProcessingNode::set_gain_animated()`, its `QPropertyAnimation` and
-  the `gain` `Q_PROPERTY` go; `TFaderCommand::do_action()`/`undo_action()`
-  call `set_gain()`. The GUI does not animate instead (it would have to in
-  four views, and tell a jump from a drag). Investigation:
-  `reports/pan-2026-11-13/gain-animation-report.md` (main repo). The amount
-  of work is looked at after the two branches.
+- **T43 Gain ramp: click-free mute, solo and fader.**
+  - Mute and solo: done (`TGainRamp` in `TAudioProcessingNode`, 20 ms;
+    T142, `night/mute-ramp`). Start, stop and seek are T143.
+  - Fader, still to do (Remon, 2026-11-14):
+    1. `GainEnvelope::m_gain` becomes a `TRtAtomic<float>`, read once per
+       cycle. Today it is a plain float written by the GUI (`set_gain()`)
+       and read in the audio thread (`process_gain()`, and the gain-zero
+       check in `TAudioClip::process()`): the same race pan had (T145).
+    2. The fader is the second user of `TValueSmoother`, with the same
+       glide rule as pan. In `process_gain()`:
+
+           Situation                    Fader
+           settled, with curve          curve->process(..., gain), as now
+           settled, without curve       apply_gain_to_buffers(gain), as now
+           gliding, with curve          curve->process(..., 1.0f), then
+                                        smoother.apply() on the buffer
+           gliding, without curve       smoother.apply() only
+
+       While gliding the curve gets gain 1.0f, otherwise the gain is
+       applied twice. The smoother smooths only the manual gain, never the
+       curve: automation must play exactly as drawn. Settled paths are the
+       code of today, so old projects stay bit-identical.
+    3. Remove `set_gain_animated()` and its `QPropertyAnimation` (and the
+       `gain` `Q_PROPERTY`, which has no other user) from
+       `TAudioProcessingNode`; its callers (`TFaderCommand::do_action()`,
+       `undo_action()`) use `set_gain()`. The smoother makes a gain jump
+       click-free; a view that wants a visible slide animates itself.
+       Investigation: `reports/pan-2026-11-13/gain-animation-report.md`
+       (main repo).
+  - Tests: a gain jump with automation (the level after the glide equals
+    the settled path's); a jump without automation; old project render
+    byte-identical; a glide towards 1 still multiplies until it ends.
+  - Still open, seen before: the clip cuts hard at gain 0
+    (`TAudioClip::process()`, the gain-zero check, `is_nearly_zero()` on a
+    plain read of the GUI-written gain), a click when the fader crosses 0;
+    T142 removed the same cut from the bus track (Fable 2026-11-11,
+    finding 11).
 - **T45 Encode settings come with sane defaults** (proposed low; Remon
   2026-10-28): whoever makes a `TAudioEncodeSettings` is forced to start from
   sane defaults, never undefined; what the user then chooses is the user's.
