@@ -539,6 +539,34 @@ Other open tasks:
   allocations, so for the load time; not for the amount of memory in
   use, which stays as it is. Done when a stream's buffers come from the
   pool and the load at 64 frames no longer scales with the slot count.
+- **T153 `-ffp-contract=off` project-wide** (Remon, 2026-11-14; rank: Remon
+  to place). Same bits on every platform; needed once reference renders are
+  compared across platforms. Costs a little speed on ARM, nothing on x86-64
+  today (GCC builds `-std=gnu++23`, default `-ffp-contract=fast`; there is no
+  FMA to contract into without `-mfma`; on ARM64 FMA is always there).
+- **T154 The `audio_recorder` test fails rarely under parallel ctest**
+  (Remon, 2026-11-14; rank: Remon to place). Assert "TSMP: event from other
+  than GUI thread" (`TAudioThreadMessageQueue::post_gui_event()`), seen once
+  on `pan-law` (GCC Debug, full `ctest -j6`), 20 runs alone green. Treat it
+  as a possible real bug:
+  1. reproduce in a loop and count;
+  2. log the sending thread and a stack in the assert (test build only);
+  3. only if the test never created the queue on its main thread, add
+     `tsmp()` at the start of its `main()` and show the loop no longer
+     fails over the same number of runs. If the event comes from recorder
+     code on another thread, it is a recorder bug.
+  Related: the TSan data race in the same test
+  (`TBufferedAudioStreamWriter::set_recording()` written on the GUI thread,
+  read by the I/O thread; `reports/night-2026-11-14.md`).
+- **T155 `TAudioTrack::process()`: a stale comment and the pre-fader
+  plugins' result** (Remon, 2026-11-14; rank: Remon to place). The comment
+  "Get the render bus from sheet, a bit hackish" describes code that is
+  gone; and the pre-fader plugins don't count in `processResult`, so a
+  plugin tail without clips skips the meters and the post sends. Is that
+  intended?
+- **T156 Sends rebuild: pre-fader sends tap after the pre-fader plugins**
+  (Remon, 2026-11-14; rank: Remon to place). Today they tap before them.
+  Sends were never released, so free to change.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
