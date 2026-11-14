@@ -5,8 +5,6 @@
 
 #include "TRealTime.h"
 
-#include <QString>
-
 #include <optional>
 
 // What it is for: how loud the left and the right channel are for a pan
@@ -47,7 +45,3 @@ std::optional<float> pan_from_request(float pan);
 // law, for a track of channelCount channels (1: mono, otherwise stereo)
 TPanGains pan_gains(TPanLaw law, int channelCount, float pan) T_REALTIME_SAFE;
 
-// The law's name in the project file, and back. A missing or unknown name
-// is Legacy: an older project keeps how it sounded
-QString pan_law_name(TPanLaw law);
-TPanLaw pan_law_from_name(const QString& name);

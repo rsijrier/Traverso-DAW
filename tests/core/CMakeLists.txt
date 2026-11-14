@@ -41,3 +41,10 @@ add_executable(traverso_clip_schedule_test test_clip_schedule.cpp
 target_include_directories(traverso_clip_schedule_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
 target_link_libraries(traverso_clip_schedule_test PRIVATE traverso_compiler_settings traverso_test_common traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME clip_schedule COMMAND traverso_clip_schedule_test)
+
+# Headless test of the pan law's name in the project file; TPanLawName.cpp
+# is built in, core's other parts are not linked
+add_executable(traverso_pan_law_name_test test_pan_law_name.cpp ${CMAKE_SOURCE_DIR}/src/core/TPanLawName.cpp)
+target_include_directories(traverso_pan_law_name_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
+target_link_libraries(traverso_pan_law_name_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME pan_law_name COMMAND traverso_pan_law_name_test)

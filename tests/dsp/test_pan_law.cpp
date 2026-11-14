@@ -10,7 +10,6 @@
 // - EqualPower, stereo: the balance, the same gains as Legacy.
 // - Legacy: the samples of the pan code before the pan law, bit for bit,
 //   for a pan that does not change, on both channels, mono and stereo.
-// - The law's name in the project file: a missing or unknown name is Legacy.
 // - The pan set_pan() stores: NaN and inf refused, clamped, epsilon to 0.
 
 #include "TChannelBuffer.h"
@@ -178,16 +177,6 @@ int main()
             }
         }
         check(identical, "legacy: the samples of the old pan code, bit for bit");
-    }
-
-    // The name in the project file
-    {
-        check(pan_law_name(TPanLaw::EqualPower) == "equalpower" && pan_law_name(TPanLaw::Legacy) == "legacy",
-              "the law's names in the project file");
-        check(pan_law_from_name("equalpower") == TPanLaw::EqualPower, "equalpower reads back");
-        check(pan_law_from_name("legacy") == TPanLaw::Legacy, "legacy reads back");
-        check(pan_law_from_name(QString()) == TPanLaw::Legacy, "no pan law in the file: Legacy");
-        check(pan_law_from_name("something else") == TPanLaw::Legacy, "an unknown pan law: Legacy");
     }
 
     if (failures) {

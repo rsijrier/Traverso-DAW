@@ -6,6 +6,7 @@ add_library(traversocore STATIC
     TClip.h
     TAudioClipGroup.cpp
     TClipSchedule.h
+    TPanLawName.h TPanLawName.cpp
     TAudioClipManager.cpp
     TAudioClipFactory.h TAudioClipFactory.cpp
     TAudioFileCopyConvert.cpp

@@ -53,13 +53,3 @@ TPanGains pan_gains(TPanLaw law, int channelCount, float pan) T_REALTIME_SAFE
     }
     return gains;
 }
-
-QString pan_law_name(TPanLaw law)
-{
-    return law == TPanLaw::EqualPower ? QStringLiteral("equalpower") : QStringLiteral("legacy");
-}
-
-TPanLaw pan_law_from_name(const QString& name)
-{
-    return name == QLatin1String("equalpower") ? TPanLaw::EqualPower : TPanLaw::Legacy;
-}
