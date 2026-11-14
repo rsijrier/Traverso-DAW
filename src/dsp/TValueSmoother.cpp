@@ -29,6 +29,7 @@ void TValueSmoother::reset(float value) T_REALTIME_SAFE
     m_blockStep = 0.0f;
     m_blockGlideFrames = 0;
     m_blockEndsGlide = false;
+    m_targetChangedLastBlock = false;
 }
 
 void TValueSmoother::start_block(float target, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
@@ -36,12 +37,15 @@ void TValueSmoother::start_block(float target, uint sampleRate, nframes_t nframe
     // Exact: pan_gains() gives the same float for the same pan, so a
     // different float means a new target; the glide ends by counting
     // frames, not by comparing
-    if (!TFloatCompare::exactly_equal(target, m_target)) {
+    const bool changed = !TFloatCompare::exactly_equal(target, m_target);
+    if (changed) {
         m_target = target;
-        // At least one block: a value arrives at most once per block
-        m_framesRemaining = std::max<uint32_t>(glide_frames(sampleRate), nframes);
+        // A drag glides over at least the block, a jump over 20 ms
+        m_framesRemaining = m_targetChangedLastBlock ? std::max<uint32_t>(glide_frames(sampleRate), nframes)
+                                                     : glide_frames(sampleRate);
         m_step = float((double(m_target) - double(m_current)) / double(m_framesRemaining));
     }
+    m_targetChangedLastBlock = changed;
 
     m_blockStart = m_current;
     m_blockStep = m_step;

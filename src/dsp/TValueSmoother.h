@@ -19,14 +19,19 @@
 // a new glide from where it is. The last frame of a glide is the target
 // exactly, so it never overshoots.
 //
-// How long a glide takes: the longer of GlideMilliseconds (20 ms) and one
-// block.
-// - At least one block: a new value arrives at most once per block. A glide
+// How long a glide takes: a jump stays a jump, a drag glides over the block.
+// - A jump (the target did not change in the block before, such as a
+//   double-click to the centre): GlideMilliseconds (20 ms), the declick time
+//   of TGainRamp (mute). Short enough to be heard as a jump, not a slide,
+//   at every buffer size.
+// - A drag (the target changed in the block before too): the longer of
+//   20 ms and one block. A new value arrives at most once per block; a glide
 //   shorter than the block stands still for the rest of it, so a drag at a
-//   large buffer becomes glide, hold, glide, hold. Over the whole block a
-//   drag becomes a straight line through the values of the blocks.
-// - At least 20 ms: the declick time of TGainRamp (mute), so a single jump
-//   at a small buffer is neither a click nor heard as a fade.
+//   large buffer would become glide, hold, glide, hold (an amplitude
+//   modulation at the block rate). Over the whole block a drag becomes a
+//   straight line through the values of the blocks.
+// At small buffers both are 20 ms: most blocks get no new value from a GUI
+// that sends one every ~16.7 ms, and 20 ms already covers the gap.
 //
 // Who calls it: the audio thread. Once per block start_block() with the
 // target of that block, then apply() on every channel the gain is for (one
@@ -46,7 +51,8 @@ public:
 
     // Audio thread: at value at once, with no glide (the first block, or a
     // block that does not follow the last one). Also clears this block's
-    // glide, so an apply() that follows gives value
+    // glide, so an apply() that follows gives value; the next change is a
+    // jump
     void reset(float value) T_REALTIME_SAFE;
 
     // Audio thread, once per block: this block's values, toward target.
@@ -56,8 +62,8 @@ public:
     // Audio thread, after start_block(): this block's values on channel
     void apply(TChannelBuffer& channel) const T_REALTIME_SAFE;
 
-    // The frames of 20 ms at sampleRate (through TTimeRef): the shortest
-    // glide; a block longer than that glides over the block
+    // The frames of 20 ms at sampleRate (through TTimeRef): the glide of a
+    // jump, and the shortest glide of a drag
     static uint32_t glide_frames(uint sampleRate) T_REALTIME_SAFE;
 
     // The value at the end of the last block, the target, the frames of the
@@ -75,6 +81,8 @@ private:
     float     m_step{0.0f};
     // Frames of the glide still to go; 0: at the target
     uint32_t  m_framesRemaining{0};
+    // The target changed in the last block: a change now is a drag
+    bool      m_targetChangedLastBlock{false};
 
     // This block: from m_blockStart, m_blockStep per frame for
     // m_blockGlideFrames frames, then the target
