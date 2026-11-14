@@ -1874,6 +1874,23 @@ From the GPU waveform test program, clip edges in variant A (branch
     knows no owners; the context stays time and cycle; a bus track that
     recreates its bus is a structural change, so a new graph, no
     `TRtValue` for the bus.
+  The signatures on the audio path that are not yet
+  `int process(TProcessContext&)` (2026-11-14), for the same session:
+  - `TFadeCurve::process(context, clipStart, clipEnd)`: a fade becomes a
+    step in the clip's chain (T146: the fade ranges in the ProcessView);
+  - `TCurve::process(bus, start, end, nframes, channels, makeupgain)` and
+    `GainEnvelope::process(bus, nframes)`, `process_gain(bus, start, end,
+    nframes, channels)`: the fader and its curve (T43);
+  - `TAudioPlugin::process(bus, nframes)` (virtual) and
+    `TAudioPluginChain::process_pre_fader(bus, nframes)`,
+    `process_post_fader(bus, nframes)`;
+  - `TTrack::process_pre_sends(nframes)`, `process_post_sends(nframes)`;
+  - `TAudioProcessingNode::apply_pan(context, bus)`,
+    `apply_mute_gain(context, bus)`;
+  - the project's meters, `SpectralMeter::process(bus, nframes)` and
+    `CorrelationMeter::process(bus, nframes)`.
+  Already `int process(TProcessContext&)`: `TProject`, `TSheet`,
+  `TAudioTrack`, `TBusTrack`, `TAudioClip`, `TAudioRecorder`.
 - **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
   (Remon, 2026-11-11; milestone *core headless*). From the track
   process-callback PoC (`doc/design/track-process-callbacks.md`): two tests
