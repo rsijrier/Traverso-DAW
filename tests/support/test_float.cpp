@@ -25,6 +25,30 @@ static void check(bool ok, const char* what)
 
 int main()
 {
+    // exactly_equal(): the same bits, nothing more
+    check(TFloatCompare::exactly_equal(0.75f, 0.75f) && TFloatCompare::exactly_equal(0.75, 0.75), "exactly_equal: equal values");
+    check(!TFloatCompare::exactly_equal(1.0f, std::nextafter(1.0f, 2.0f)), "exactly_equal: one ulp apart is not equal (float)");
+    check(!TFloatCompare::exactly_equal(1.0, std::nextafter(1.0, 2.0)), "exactly_equal: one ulp apart is not equal (double)");
+    check(TFloatCompare::exactly_equal(0.0f, -0.0f) && TFloatCompare::exactly_equal(0.0, -0.0), "exactly_equal: 0 and -0 are equal");
+    {
+        const float nanF = std::numeric_limits<float>::quiet_NaN();
+        const double nanD = std::numeric_limits<double>::quiet_NaN();
+        check(!TFloatCompare::exactly_equal(nanF, nanF) && !TFloatCompare::exactly_equal(nanD, nanD),
+              "exactly_equal: NaN is not equal to itself");
+        check(!TFloatCompare::exactly_equal(nanF, 0.0f) && !TFloatCompare::exactly_equal(nanF, 1.0f),
+              "exactly_equal: NaN is not equal to anything");
+    }
+    // Why nearly_equal() exists: a sum that is equal in mathematics but not
+    // in bits (volatile, so the compiler cannot fold it)
+    {
+        volatile float a = 0.3f, b = 0.4f;
+        volatile double c = 0.1, d = 0.2;
+        check(!TFloatCompare::exactly_equal(float(a + b), 0.7f) && TFloatCompare::nearly_equal(float(a + b), 0.7f),
+              "0.3f + 0.4f: not exactly 0.7f, but nearly");
+        check(!TFloatCompare::exactly_equal(double(c + d), 0.3) && TFloatCompare::nearly_equal(double(c + d), 0.3),
+              "0.1 + 0.2: not exactly 0.3, but nearly");
+    }
+
     // Doubles around 1 (curve values, normalised fade shapes): rounding
     // differences count as equal, real differences do not
     check(TFloatCompare::nearly_equal(1.0, 1.0), "equal doubles are equal");
