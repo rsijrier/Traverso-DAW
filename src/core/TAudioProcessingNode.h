@@ -71,7 +71,7 @@ public:
     // The pan is read once per cycle; its gains glide (TGainSmoother), so a
     // pan dragged in the GUI gives no zipper noise. The owner calls it at its
     // pan point, once per cycle in which it plays
-    void apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE;
+    void apply_pan(const TProcessContext& context, AudioBus* bus) T_REALTIME_SAFE;
 
 private:
     // Made with the node and never replaced: the audio thread reads them

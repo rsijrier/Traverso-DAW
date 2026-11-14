@@ -319,7 +319,7 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
 
 
     // The pan point: after the pre-fader plugins, before the fader
-    m_audio.apply_pan(context, m_processBus, nframes);
+    m_audio.apply_pan(context, m_processBus);
 
     // Apply fader Gain/envelope
     m_audio.get_fader()->process_gain(m_processBus, startLocation, endLocation, nframes, m_processBus->get_channel_count());
