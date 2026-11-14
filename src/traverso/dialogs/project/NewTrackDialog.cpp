@@ -91,19 +91,19 @@ void NewTrackDialog::create_track()
         TSheet* sheet = qobject_cast<TSheet*>(session);
         TTrack* track;
 
-        if (isBusTrack->isChecked()) {
-                track = session->new_bus_track(title, 2);
+        const int channelCount = stereoRadioButton->isChecked() ? 2 : 1;
 
+        // A bus track gets its channels when it is made: its process bus has
+        // that many, now and after a reload. An audio track plays into the
+        // song's two-channel render bus; its count is that of its Jack ports
+        // and of the pan law
+        if (isBusTrack->isChecked()) {
+                track = session->new_bus_track(title, channelCount);
         } else {
                 Q_ASSERT(sheet);
                 track = sheet->new_audio_track(title, TAudioTrack::INITIAL_HEIGHT);
+                track->set_channel_count(channelCount);
         }
-
-        int channelCount = 1;
-        if (stereoRadioButton->isChecked()) {
-            channelCount = 2;
-        }
-        track->set_channel_count(channelCount);
 
 
         TCommand* command = session->add_track(track);

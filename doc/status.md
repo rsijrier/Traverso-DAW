@@ -567,6 +567,15 @@ Other open tasks:
 - **T156 Sends rebuild: pre-fader sends tap after the pre-fader plugins**
   (Remon, 2026-11-14; rank: Remon to place). Today they tap before them.
   Sends were never released, so free to change.
+- **T158 A mono bus track pans into a stereo bus with the pan law**
+  (Remon, 2026-11-14; with the routing and sends work, T40 and T156; rank:
+  Remon to place). In a DAW a mono bus is panned where it is mixed into a
+  stereo output: one channel becomes two, with the pan law (equal power),
+  as an audio track is. Here a mono bus track's process bus has one channel
+  and the pan works inside it, with the balance: panned right, its only
+  channel gets softer, and nothing places it between two speakers. Bus
+  tracks keep the balance until then (`doc/decisions.md`, 2026-11-14). A
+  stereo bus keeps the balance.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
