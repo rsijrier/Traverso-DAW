@@ -4,8 +4,16 @@
 // TClipSchedule
 //
 // What it is for:
-//   The audio thread asks every cycle: which clips on this track must play now?
-//   This list answers that by time; only the clips it finds are called.
+//   Playing the clips of a track that are due now, with as little work as
+//   possible. Every cycle the audio thread asks: which clips on this track
+//   play now? This list holds the clips that can play, sorted by start, so
+//   a quick search finds the few that are due, and only those are called.
+//
+// Why a list of its own:
+//   The track's call graph only says whom to call: the recorder, then this
+//   list. Which clips are due changes with every cycle and every move, so
+//   that question has its own list (principles.md: one question per
+//   structure). A clip that moves only gives a new list.
 //
 // Where it comes from:
 //   - The track's index (m_clips) holds the real clips. That is the truth.
@@ -47,6 +55,9 @@ struct TClipSchedule
 {
     // Sorted by start, equal starts in the order given to build()
     std::vector<TScheduledClip> entries;
+    // The longest clip's length. Why: the search for a cycle starts at
+    // low - longest, because no clip that starts earlier can still reach the
+    // cycle (TTimeLineSearch::window())
     TTimeRef           longest = TTimeRef::zero();
 
     // GUI thread. The new schedule, sorted by start, with the longest length.
