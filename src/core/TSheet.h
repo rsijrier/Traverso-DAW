@@ -137,6 +137,10 @@ public:
     bool get_export_range(TTimeRef &exportStartLocation, TTimeRef &exportEndLocation);
 
     void solo_track(TTrack* track);
+    // Every audio track is muted by solo when another track is soloed, else
+    // not. Derived from the solos, never saved: after a solo changes and
+    // after the sheet's tracks are loaded
+    void apply_solo_state();
     void create(int tracksToCreate);
 
     bool any_audio_track_armed();

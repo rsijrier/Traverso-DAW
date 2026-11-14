@@ -54,7 +54,7 @@ TTrack::TTrack(TrackId id, TSession* session)
     connect(&m_audio, &TAudioProcessingNode::muteChanged, this, &TTrack::audibleStateChanged);
 
     m_sortIndex = -1;
-    m_isSolo = m_mutedBySolo = false;
+    m_isSolo = false;
     m_showTrackVolumeAutomation = false;
     m_preSendOn = false;
     m_channelCount = 2;
@@ -91,7 +91,6 @@ void TTrack::get_state(QDomDocument& doc, QDomElement& node, bool /*istemplate*/
     node.setAttribute("pan", m_audio.get_pan());
     node.setAttribute("mute", m_audio.is_muted());
     node.setAttribute("solo", m_isSolo);
-    node.setAttribute("mutedbysolo", m_mutedBySolo);
     node.setAttribute("showtrackvolumeautomation", m_showTrackVolumeAutomation);
     node.setAttribute("sortindex", m_sortIndex);
     node.setAttribute("height", m_session->get_track_height(object_id()));
@@ -135,7 +134,6 @@ int TTrack::set_state( const QDomNode & node )
     }
     m_audio.set_muted(e.attribute( "mute", "" ).toInt());
     set_solo(e.attribute( "solo", "" ).toInt());
-    set_muted_by_solo(e.attribute( "mutedbysolo", "0").toInt());
     m_audio.set_pan( e.attribute( "pan", "" ).toFloat() );
     m_session->set_track_height(object_id(), e.attribute( "height", "90" ).toInt());
 
@@ -216,17 +214,13 @@ bool TTrack::is_solo()
     return m_isSolo;
 }
 
-bool TTrack::is_muted_by_solo()
-{
-    return m_mutedBySolo;
-}
-
 
 void TTrack::set_muted_by_solo(bool muted)
 {
     PENTER;
-    m_mutedBySolo = muted;
-    m_audio.set_muted_by_solo(m_mutedBySolo);
+    // Derived from the solos (TSheet::apply_solo_state()), so not saved:
+    // the node holds it, for its mute gain
+    m_audio.set_muted_by_solo(muted);
     emit audibleStateChanged();
 }
 
@@ -234,7 +228,6 @@ void TTrack::set_solo(bool solo)
 {
     m_isSolo = solo;
     if (solo) {
-        m_mutedBySolo = false;
         m_audio.set_muted_by_solo(false);
     }
     emit soloChanged(m_isSolo);

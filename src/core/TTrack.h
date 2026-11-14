@@ -84,7 +84,6 @@ public:
     int get_channel_count() const {return m_channelCount;}
     int get_type() const {return m_type;}
 
-    bool is_muted_by_solo();
     bool is_solo();
     bool presend_on() const {return m_preSendOn;}
     bool show_track_volume_automation() const {return m_showTrackVolumeAutomation;}
@@ -138,7 +137,6 @@ protected:
     int             m_sortIndex;
     int             m_type{};
     int             m_channelCount;
-    bool            m_mutedBySolo;
     bool            m_isSolo;
     bool		m_showTrackVolumeAutomation;
     bool		m_preSendOn;

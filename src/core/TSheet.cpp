@@ -269,6 +269,10 @@ int TSheet::set_state( const QDomNode & node )
 
     m_audioClipManager->set_state(node.firstChildElement("ClipManager"));
 
+    // Muted by solo follows from the solos the tracks loaded with; a file's
+    // old "mutedbysolo" is not read
+    apply_solo_state();
+
     QDomNode workSheetsNode = node.firstChildElement("WorkSheets");
     QDomNode workSheetNode = workSheetsNode.firstChild();
 
@@ -468,7 +472,6 @@ void TSheet::solo_track(TTrack *track)
 {
     bool wasSolo = track->is_solo();
 
-    track->set_muted_by_solo(!wasSolo);
     track->set_solo(!wasSolo);
 
     QList<TAudioTrack*> tracks = get_audio_tracks();
@@ -490,16 +493,20 @@ void TSheet::solo_track(TTrack *track)
         if (wasSolo) {
             foreach(TAudioTrack* sgTrack, busTrackAudioTracks) {
                 sgTrack->set_solo(false);
-                sgTrack->set_muted_by_solo(false);
             }
         } else {
             foreach(TAudioTrack* sgTrack, busTrackAudioTracks) {
                 sgTrack->set_solo(true);
-                sgTrack->set_muted_by_solo(true);
             }
         }
     }
 
+    apply_solo_state();
+}
+
+void TSheet::apply_solo_state()
+{
+    QList<TAudioTrack*> tracks = get_audio_tracks();
     bool hasSolo = false;
 
     foreach(TTrack* t, tracks) {
