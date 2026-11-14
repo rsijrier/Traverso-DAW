@@ -7,8 +7,6 @@
 #include "TRealTime.h"
 #include "TTypes.h"
 
-#include <cstdint>
-
 // What it is for: following a value that moves, such as a pan dragged in
 // the GUI (later also the fader), without steps. The audio thread reads the
 // value once per block; applied as it comes, every block is a step, heard as
@@ -21,8 +19,8 @@
 //
 // How long a glide takes: a jump stays a jump, a drag glides over the block.
 // - A jump (the target did not change in the block before, such as a
-//   double-click to the centre): GlideMilliseconds (20 ms), the declick time
-//   of TGainRamp (mute). Short enough to be heard as a jump, not a slide,
+//   double-click to the centre): the declick time (TDeclick, 20 ms), as
+//   for mute (TGainRamp). Short enough to be heard as a jump, not a slide,
 //   at every buffer size.
 // - A drag (the target changed in the block before too): the longer of
 //   20 ms and one block. A new value arrives at most once per block; a glide
@@ -41,8 +39,6 @@
 class TGainSmoother
 {
 public:
-    static constexpr double GlideMilliseconds = 20.0;
-
     explicit TGainSmoother(float initial = 1.0f)
         : m_current(initial)
         , m_target(initial)
@@ -62,15 +58,11 @@ public:
     // Audio thread, after start_block(): this block's values on channel
     void apply(TChannelBuffer& channel) const T_REALTIME_SAFE;
 
-    // The frames of 20 ms at sampleRate (through TTimeRef): the glide of a
-    // jump, and the shortest glide of a drag
-    static uint32_t glide_frames(uint sampleRate) T_REALTIME_SAFE;
-
     // The value at the end of the last block, the target, the frames of the
     // glide still to go (0: at the target)
     float current() const T_REALTIME_SAFE { return m_current; }
     float target() const T_REALTIME_SAFE { return m_target; }
-    uint32_t frames_remaining() const T_REALTIME_SAFE { return m_framesRemaining; }
+    nframes_t frames_remaining() const T_REALTIME_SAFE { return m_framesRemaining; }
 
 private:
     // The value at the end of the last block
@@ -80,7 +72,7 @@ private:
     // The change per frame of the glide in progress, signed
     float     m_step{0.0f};
     // Frames of the glide still to go; 0: at the target
-    uint32_t  m_framesRemaining{0};
+    nframes_t m_framesRemaining{0};
     // The target changed in the last block: a change now is a drag
     bool      m_targetChangedLastBlock{false};
 
@@ -88,7 +80,7 @@ private:
     // m_blockGlideFrames frames, then the target
     float     m_blockStart;
     float     m_blockStep{0.0f};
-    uint32_t  m_blockGlideFrames{0};
+    nframes_t m_blockGlideFrames{0};
     bool      m_blockEndsGlide{false};
     nframes_t m_blockFrames{0};
 };

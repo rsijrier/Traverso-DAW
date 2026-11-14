@@ -281,7 +281,7 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
     // can differ
     m_processCallBackData.set_real_time(m_isRealTime.load(std::memory_order_relaxed));
 
-    const quint64 cycle = m_cycleCount.load(std::memory_order_relaxed) + 1;
+    const cycle_t cycle = m_cycleCount.load(std::memory_order_relaxed) + 1;
     TLog::set_audio_cycle(cycle);
     m_processCallBackData.set_cycle(cycle);
 
@@ -933,7 +933,7 @@ bool TAudioDevice::wait_until_changes_applied(int timeoutMilliseconds)
     // processes that cycle with the new state and counts it. A change posted
     // after a cycle started waits for the next one, so two counts later the
     // old state is certainly no longer in use.
-    const quint64 start = m_cycleCount.load(std::memory_order_acquire);
+    const cycle_t start = m_cycleCount.load(std::memory_order_acquire);
 
     // Check once per audio period, the time between two cycles
     const unsigned long periodMicroseconds = (m_rate > 0) ? (1000000UL * m_bufferSize) / m_rate : 1000;

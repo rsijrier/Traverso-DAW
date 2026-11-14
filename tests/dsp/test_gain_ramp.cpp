@@ -3,7 +3,7 @@
 
 // Headless test of TGainRamp, the mute and solo gain: run on a signal of
 // ones, so every sample is the gain of its frame. Checked at buffer sizes
-// 32, 64, 1024 and 4096: monotonic, no overshoot, at the target after RampMilliseconds
+// 32, 64, 1024 and 4096: monotonic, no overshoot, at the target after the declick time (TDeclick)
 // and exactly, on the smoothstep, a reversal halfway ramps back from where it is, starting at
 // the target is a flat gain, a cycle that does not follow the last one
 // starts at the target, the same cycle number twice continues the ramp;
@@ -11,6 +11,7 @@
 // keeps its level.
 
 #include "TChannelBuffer.h"
+#include "TDeclick.h"
 #include "TGainRamp.h"
 
 #include <cmath>
@@ -29,7 +30,7 @@ static void check(bool ok, const char* what, nframes_t bufferSize)
 
 static constexpr uint Rate = 48000;
 // The ramp's length at 48 kHz (20 ms: 960 frames)
-static constexpr nframes_t RampFrames = nframes_t(TGainRamp::RampMilliseconds * Rate / 1000.0 + 0.5);
+static const nframes_t RampFrames = TDeclick::frames(Rate);
 
 // The gain at a linear position x of the ramp
 static double smoothstep(double x)
@@ -39,7 +40,7 @@ static double smoothstep(double x)
 
 // Runs cycles from cycle on, toward target, and appends the gain of every
 // frame to gains
-static uint64_t run(TGainRamp& ramp, uint64_t cycle, int cycles, float target, nframes_t bufferSize,
+static cycle_t run(TGainRamp& ramp, cycle_t cycle, int cycles, float target, nframes_t bufferSize,
                     std::vector<float>& gains)
 {
     TChannelBuffer buffer(bufferSize);
@@ -86,7 +87,7 @@ static void test_buffer_size(nframes_t bufferSize)
     {
         TGainRamp ramp;
         std::vector<float> gains;
-        uint64_t cycle = run(ramp, 1, 1, 1.0f, bufferSize, gains);
+        cycle_t cycle = run(ramp, 1, 1, 1.0f, bufferSize, gains);
         gains.clear();
         cycle = run(ramp, cycle, cycles_for(RampFrames, bufferSize), 0.0f, bufferSize, gains);
         check(monotonic(gains, 0, gains.size(), true), "down: monotonic", bufferSize);
@@ -107,7 +108,7 @@ static void test_buffer_size(nframes_t bufferSize)
     {
         TGainRamp ramp;
         std::vector<float> gains;
-        uint64_t cycle = run(ramp, 1, 1, 0.0f, bufferSize, gains);
+        cycle_t cycle = run(ramp, 1, 1, 0.0f, bufferSize, gains);
         check(gains.front() == 0.0f && gains.back() == 0.0f, "up: starting at 0 is silent", bufferSize);
         gains.clear();
         cycle = run(ramp, cycle, cycles_for(RampFrames, bufferSize), 1.0f, bufferSize, gains);
@@ -146,7 +147,7 @@ static void test_buffer_size(nframes_t bufferSize)
     {
         TGainRamp ramp;
         std::vector<float> gains;
-        uint64_t cycle = run(ramp, 1, 1, 1.0f, bufferSize, gains);
+        cycle_t cycle = run(ramp, 1, 1, 1.0f, bufferSize, gains);
         gains.clear();
         run(ramp, cycle + 5, 1, 0.0f, bufferSize, gains);
         check(gains.front() == 0.0f && gains.back() == 0.0f, "after a gap: at the target at once", bufferSize);
@@ -160,7 +161,7 @@ static void test_reversal()
     const nframes_t bufferSize = 32;
     TGainRamp ramp;
     std::vector<float> gains;
-    uint64_t cycle = run(ramp, 1, 1, 1.0f, bufferSize, gains);
+    cycle_t cycle = run(ramp, 1, 1, 1.0f, bufferSize, gains);
     gains.clear();
     cycle = run(ramp, cycle, 4, 0.0f, bufferSize, gains);
     const float reached = gains.back();
@@ -198,7 +199,7 @@ static void test_two_clips(nframes_t bufferSize)
     std::vector<float> mixed;
     const int cycles = 1 + cycles_for(RampFrames, bufferSize);
     for (int i = 0; i < cycles; ++i) {
-        const uint64_t cycle = uint64_t(i + 1);
+        const cycle_t cycle = cycle_t(i + 1);
         bus.silence(0, bufferSize);
         // A: muted from the second cycle on
         audio_sample_t* data = render.get_data(bufferSize);

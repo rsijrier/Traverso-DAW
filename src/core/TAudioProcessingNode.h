@@ -95,7 +95,7 @@ private:
     // of the pan; the cycle of the last apply_pan(), none before the first
     TGainSmoother                m_panLeft;
     TGainSmoother                m_panRight;
-    std::optional<uint64_t>       m_panLastCycle;
+    std::optional<cycle_t>        m_panLastCycle;
     QPointer<QPropertyAnimation>  m_gainAnimation;
 
 public slots:

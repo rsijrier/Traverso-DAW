@@ -82,7 +82,7 @@ the same day.
   (also the song's and the project's master) call it after their
   post-fader plugins, as audio tracks (T142).
 - `TGainRamp` (`src/dsp/TGainRamp.h`) holds the ramp: 20 ms from 0 to 1
-  (`RampMilliseconds`), across cycles. Its state is a linear position;
+  (`TDeclick`, `src/dsp/TDeclick.h`), across cycles. Its state is a linear position;
   only `apply_ramp()` turns it into the gain, a smoothstep
   (`x * x * (3 - 2 * x)`, 0 and 1 stay exact); a new target while it
   ramps turns the position around from where it is; at its end the gain

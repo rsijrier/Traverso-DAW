@@ -33,8 +33,8 @@ target_link_libraries(traverso_gain_smoother_test PRIVATE traverso_compiler_sett
 add_test(NAME gain_smoother COMMAND traverso_gain_smoother_test)
 
 # Headless test of the pan law (TPanLaw::gains()): equal power for mono (-3 dB in
-# the centre), the balance for stereo bit for bit the pan code before this
-# branch, set_pan()'s refusal of NaN and inf
+# the centre), the balance for stereo bit for bit against the reference copy
+# of the balance in the test, set_pan()'s refusal of NaN and inf
 add_executable(traverso_pan_law_test test_pan_law.cpp)
 target_link_libraries(traverso_pan_law_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
 add_test(NAME pan_law COMMAND traverso_pan_law_test)

@@ -22,7 +22,7 @@ struct TRtStepBatch
 {
     std::vector<std::unique_ptr<TRtStep>> steps;
     std::chrono::nanoseconds              applyDuration{0};
-    quint64                               cycle{0};
+    cycle_t                               cycle{0};
 
     void apply_in_audio_thread() T_REALTIME_SAFE
     {

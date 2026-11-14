@@ -56,7 +56,7 @@ void TAudioProcessingNode::apply_pan(const TProcessContext& context, AudioBus* b
 
     // Not processed in the previous cycle (the first, a stopped transport):
     // the glide starts at the gains at once, as the mute ramp does
-    const uint64_t cycle = context.get_cycle();
+    const cycle_t cycle = context.get_cycle();
     const bool continues = TAudioCycle::processed_in_previous(m_panLastCycle, cycle);
     m_panLastCycle = cycle;
     if (!continues) {

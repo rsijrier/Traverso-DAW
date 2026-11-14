@@ -8,6 +8,9 @@
 // Sample frame count.
 using nframes_t = std::uint32_t;
 
+// The number of an audio cycle: one per TAudioDevice::run_cycle(), from 1.
+using cycle_t = std::uint64_t;
+
 // One audio sample.
 using audio_sample_t = float;
 

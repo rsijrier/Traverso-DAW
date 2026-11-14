@@ -29,7 +29,7 @@ int main()
         watchdog.restart(0, 0);
         bool stalled = false;
         for (qint64 now = 500; now <= 60000; now += 500) {
-            stalled = stalled || watchdog.is_stalled(quint64(now * 94 / 1000), now);
+            stalled = stalled || watchdog.is_stalled(cycle_t(now * 94 / 1000), now);
         }
         check(!stalled, "a running audio thread is never stalled");
     }
@@ -49,7 +49,7 @@ int main()
         bool stalledTooEarly = false;
         bool stalled = false;
         for (qint64 now = 500; now <= 10000; now += 500) {
-            const quint64 cycles = quint64(std::min<qint64>(now, 5000) * 94 / 1000);
+            const cycle_t cycles = cycle_t(std::min<qint64>(now, 5000) * 94 / 1000);
             const bool result = watchdog.is_stalled(cycles, now);
             if (now < 7000 && result) stalledTooEarly = true;
             if (now >= 7000 && result) stalled = true;

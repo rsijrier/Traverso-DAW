@@ -6,7 +6,7 @@ add_executable(traverso_audio_thread_watchdog_test test_audio_thread_watchdog.cp
 
 target_include_directories(traverso_audio_thread_watchdog_test PRIVATE ${CMAKE_SOURCE_DIR}/src/audioruntime)
 
-target_link_libraries(traverso_audio_thread_watchdog_test PRIVATE traverso_compiler_settings Qt6::Core)
+target_link_libraries(traverso_audio_thread_watchdog_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 
 add_test(NAME audio_thread_watchdog COMMAND traverso_audio_thread_watchdog_test)
 

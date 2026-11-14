@@ -4,8 +4,8 @@
 #pragma once
 
 #include "TRealTime.h"
+#include "TTypes.h"
 
-#include <cstdint>
 #include <optional>
 
 // TAudioCycle
@@ -34,7 +34,7 @@
 class TAudioCycle
 {
 public:
-    static bool processed_in_previous(std::optional<uint64_t> lastCycle, uint64_t cycle) T_REALTIME_SAFE
+    static bool processed_in_previous(std::optional<cycle_t> lastCycle, cycle_t cycle) T_REALTIME_SAFE
     {
         return lastCycle && (cycle == *lastCycle || cycle == *lastCycle + 1);
     }

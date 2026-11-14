@@ -8,11 +8,10 @@
 #include "TRealTime.h"
 #include "TTypes.h"
 
-#include <cstdint>
 #include <optional>
 
 // A click-free gain toward a target of 0 or 1, for mute and solo: a
-// smoothstep, RampMilliseconds from 0 to 1, across as many cycles as that
+// smoothstep, the declick time (TDeclick, 20 ms) from 0 to 1, across as many cycles as that
 // takes. The state is a linear position from 0 to 1; only apply_ramp()
 // turns it into the gain, smoothstep(x) = x * x * (3 - 2 * x), which keeps 0
 // and 1 exactly. A new target while it ramps turns the position around from
@@ -26,12 +25,10 @@
 class TGainRamp
 {
 public:
-    static constexpr double RampMilliseconds = 20.0;
-
     // Audio thread, once per cycle: the gain of this cycle's frames, toward
     // newTarget (0 or 1). cycle: the audio cycle's number; sampleRate: the
     // frames per second of the cycle
-    void start_cycle(float newTarget, uint64_t cycle, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE;
+    void start_cycle(float newTarget, cycle_t cycle, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE;
 
     // Audio thread, after start_cycle(): this cycle's gain on channel. At the
     // m_target (no ramp this cycle) inline: 1 leaves the frames as they are,
@@ -54,7 +51,7 @@ public:
     // gain is its smoothstep), what the ramp goes to, its frames still to go
     float current() const { return m_current; }
     float target() const { return m_target; }
-    uint32_t frames_remaining() const { return m_framesRemaining; }
+    nframes_t frames_remaining() const { return m_framesRemaining; }
 
 private:
     void apply_ramp(TChannelBuffer& channel) const T_REALTIME_SAFE;
@@ -64,17 +61,17 @@ private:
     // The position's change per frame of the ramp in progress, signed
     float     m_step{0.0f};
     // Frames of the ramp in progress still to go; 0: at the target
-    uint32_t  m_framesRemaining{0};
+    nframes_t m_framesRemaining{0};
     // What the ramp in progress goes to
     float     m_target{1.0f};
 
     // The cycle of the last start_cycle(); none before the first
-    std::optional<uint64_t> m_lastCycle;
+    std::optional<cycle_t> m_lastCycle;
     // This cycle's position: from m_cycleStart, m_cycleStep per frame for
     // m_cycleRampFrames frames, then the target
     float     m_cycleStart{1.0f};
     float     m_cycleStep{0.0f};
-    uint32_t  m_cycleRampFrames{0};
+    nframes_t m_cycleRampFrames{0};
     bool      m_cycleEndsRamp{false};
     nframes_t m_cycleFrames{0};
 };

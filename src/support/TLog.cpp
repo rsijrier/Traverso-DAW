@@ -40,7 +40,7 @@ struct TLogThreadBuffer
     std::atomic<quint32> dropped{0};
     std::atomic<bool>    named{false};
     char                 name[12]{};
-    quint64              cycle{0};      // the owning thread only
+    cycle_t              cycle{0};      // the owning thread only
     quint32              sequence{0};   // the owning thread only
     quint32              reportedDropped{0};   // the drain only
     TLog::Record         records[Capacity];
@@ -155,14 +155,14 @@ void TLog::name_thread(const char* name)
     buffer->named.store(true, std::memory_order_release);
 }
 
-void TLog::set_audio_cycle(quint64 cycle) T_REALTIME_SAFE
+void TLog::set_audio_cycle(cycle_t cycle) T_REALTIME_SAFE
 {
     if (TLogThreadBuffer* buffer = thread_buffer()) {
         buffer->cycle = cycle;
     }
 }
 
-quint64 TLog::audio_cycle() T_REALTIME_SAFE
+cycle_t TLog::audio_cycle() T_REALTIME_SAFE
 {
     TLogThreadBuffer* buffer = thread_buffer();
     return buffer ? buffer->cycle : 0;

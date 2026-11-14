@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "TTypes.h"
+
 #include <QByteArray>
 #include <QString>
 #include <QtGlobal>
@@ -63,7 +65,7 @@ public:
     struct Record
     {
         uint64_t    timeNs{0};
-        uint64_t    cycle{0};
+        cycle_t     cycle{0};
         quint32     sequence{0};
         TLogLevel   level{TLogLevel::Info};
         quint8      argCount{0};
@@ -89,9 +91,9 @@ public:
     // audio library that runs in the thread before it processes
     static void name_thread(const char* name) T_BLOCKING;
     // The audio thread tells which cycle it is processing; its records carry it
-    static void set_audio_cycle(quint64 cycle) T_REALTIME_SAFE;
+    static void set_audio_cycle(cycle_t cycle) T_REALTIME_SAFE;
     // The cycle the calling thread set last, 0 in threads that never set one
-    static quint64 audio_cycle() T_REALTIME_SAFE;
+    static cycle_t audio_cycle() T_REALTIME_SAFE;
 
     // Formatted at the call, any thread but the audio thread
     template <class... Args>

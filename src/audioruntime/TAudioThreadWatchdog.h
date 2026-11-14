@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "TTypes.h"
+
 #include <QtGlobal>
 
 /**
@@ -26,14 +28,14 @@ public:
         : m_stallMilliseconds(stallMilliseconds) {}
 
     // The audio thread (re)started: it gets stallMilliseconds for its first cycle
-    void restart(quint64 cycleCount, qint64 nowMilliseconds)
+    void restart(cycle_t cycleCount, qint64 nowMilliseconds)
     {
         m_lastCycleCount = cycleCount;
         m_lastProgress = nowMilliseconds;
     }
 
     // True when no cycle completed during the last stallMilliseconds
-    bool is_stalled(quint64 cycleCount, qint64 nowMilliseconds)
+    bool is_stalled(cycle_t cycleCount, qint64 nowMilliseconds)
     {
         if (cycleCount != m_lastCycleCount) {
             restart(cycleCount, nowMilliseconds);
@@ -44,6 +46,6 @@ public:
 
 private:
     qint64  m_stallMilliseconds;
-    quint64 m_lastCycleCount{0};
+    cycle_t m_lastCycleCount{0};
     qint64  m_lastProgress{0};
 };

@@ -12,6 +12,7 @@ add_library(traversodsp STATIC
     TFaderLaw.h TFaderLaw.cpp
     TGain.h
     TAudioCycle.h
+    TDeclick.h TDeclick.cpp
     TGainRamp.h TGainRamp.cpp
     TGainSmoother.h TGainSmoother.cpp
     TPanLaw.h TPanLaw.cpp

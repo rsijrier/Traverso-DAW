@@ -208,7 +208,7 @@ private:
     QTimer			m_xrunResetTimer;
 
     // Watches whether the audio thread keeps completing its cycles
-    std::atomic<quint64>    m_cycleCount{0};
+    std::atomic<cycle_t>    m_cycleCount{0};
     TAudioThreadWatchdog    m_watchdog;
     QTimer                  m_watchdogTimer;
     QElapsedTimer           m_watchdogClock;

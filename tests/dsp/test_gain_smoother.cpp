@@ -17,6 +17,7 @@
 
 #include "TBufferOperations.h"
 #include "TChannelBuffer.h"
+#include "TDeclick.h"
 #include "TGainSmoother.h"
 
 #include <algorithm>
@@ -50,7 +51,7 @@ static void run(TGainSmoother& smoother, int blocks, float target, uint rate, nf
     }
 }
 
-static int blocks_for(uint32_t frames, nframes_t bufferSize)
+static int blocks_for(nframes_t frames, nframes_t bufferSize)
 {
     return int((frames + bufferSize - 1) / bufferSize) + 1;
 }
@@ -87,14 +88,14 @@ int main()
     test_reset_clears_the_block();
 
     const uint rates[] = {44100, 48000, 96000};
-    const uint32_t expected[] = {882, 960, 1920};
+    const nframes_t expected[] = {882, 960, 1920};
     for (int r = 0; r < 3; ++r) {
         const uint rate = rates[r];
-        check(TGainSmoother::glide_frames(rate) == expected[r], "a glide is the frames of 20 ms", rate, 0);
+        check(TDeclick::frames(rate) == expected[r], "a glide is the frames of 20 ms", rate, 0);
 
         for (const nframes_t bufferSize : {nframes_t(32), nframes_t(64), nframes_t(1024), nframes_t(4096)}) {
             // A jump: 20 ms at every buffer size
-            const uint32_t glide = TGainSmoother::glide_frames(rate);
+            const nframes_t glide = TDeclick::frames(rate);
 
             // From 1 to 0.25: down, monotonic, exactly at the target at the
             // last frame of the glide, not before
@@ -138,16 +139,16 @@ int main()
         // (20 ms); from the second on the glide lasts 20 ms or the block,
         // whichever is longer, and ends exactly at the target
         for (const nframes_t bufferSize : {nframes_t(32), nframes_t(64), nframes_t(1024), nframes_t(4096)}) {
-            const uint32_t jump = TGainSmoother::glide_frames(rate);
-            const uint32_t drag = std::max<uint32_t>(jump, bufferSize);
+            const nframes_t jump = TDeclick::frames(rate);
+            const nframes_t drag = std::max(jump, bufferSize);
             TGainSmoother smoother(1.0f);
             std::vector<float> values;
             run(smoother, 1, 0.9f, rate, bufferSize, values);
-            const uint32_t afterJump = jump > bufferSize ? jump - bufferSize : 0;
+            const nframes_t afterJump = jump > bufferSize ? jump - bufferSize : 0;
             check(smoother.frames_remaining() == afterJump, "a first change is a jump: 20 ms", rate, bufferSize);
             values.clear();
             run(smoother, 1, 0.5f, rate, bufferSize, values);
-            const uint32_t afterDrag = drag > bufferSize ? drag - bufferSize : 0;
+            const nframes_t afterDrag = drag > bufferSize ? drag - bufferSize : 0;
             check(smoother.frames_remaining() == afterDrag, "a change in the next block too is a drag: max(20 ms, block)",
                   rate, bufferSize);
             bool overshoot = false;
@@ -170,7 +171,7 @@ int main()
         // no jump (at 64 frames per block, so halfway is a block boundary)
         {
             const nframes_t bufferSize = 64;
-            const uint32_t glide = TGainSmoother::glide_frames(rate);
+            const nframes_t glide = TDeclick::frames(rate);
             TGainSmoother smoother(1.0f);
             std::vector<float> values;
             const int halfway = int(glide / 2 / bufferSize);
