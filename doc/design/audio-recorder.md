@@ -65,9 +65,9 @@ master.
 12. The recorder is a `QObject` with a signal `finished()` (Remon,
     2026-11-09): the take's end is the recorder's, not the clip's. It is
     deleted once the audio thread applied the transactions that let go of
-    it, through the existing round trip of the queue
-    (`post_rt_task(rtTask, guiCallback)` and `deleteLater()`), not kept
-    until the project closes.
+    it, through the transaction that lets go of it last
+    (`TRtTransaction::after_applied()`, T138), not kept until the project
+    closes.
 
 ## 2. What moves
 
@@ -195,14 +195,14 @@ cycle before that is applied. The recorder owns its writer; at
 `fileFinished`, which comes after `transportStopped`, when the audio
 thread no longer calls the recorder, the session takes the writer out of
 the disk io, and the writer goes with the recorder. The recorder goes
-after `finish_take()`: the
-track's detach and the clip's transaction are in the queue before it, and
-the queue is FIFO; an empty task posted after them has a callback that
-the worker thread runs once the audio thread processed it, and that
-callback calls `deleteLater()`, which deletes the recorder in the GUI
-thread (`TAudioThreadMessageQueue.h`). When the worker's queue is full the
-callback is dropped and counted (`queueOverflowDetected`): the recorder
-leaks, nothing reads freed memory.
+after `finish_take()`: the clip's transaction there lets go of it last
+(the track's detach is earlier in the queue, which is FIFO), and it
+carries the recorder's delete (`TRtTransaction::after_applied()`): once
+the audio thread applied the outermost transaction, the delete runs in
+the GUI thread, also when the clip's transaction joins an open one (T138).
+When the audio thread's queue is full the event is dropped and counted:
+the recorder leaks, nothing reads freed memory. When the sheet is gone
+before then, the delete does not run (the sheet is its context).
 
 At project close while takes finish (`TProject::is_save_to_close()`
 refuses only while rolling), `~TSheet` removes each writer from its

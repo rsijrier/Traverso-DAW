@@ -6,10 +6,15 @@
 #pragma once
 
 #include <QList>
+#include <QPointer>
 
 #include "TRealTime.h"
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <vector>
+
+class QObject;
 
 class TRtTransaction;
 
@@ -79,6 +84,11 @@ private:
  * A publishable destroyed before the commit leaves the transaction
  * (~TRtPublishable()): what it changed is not published.
  *
+ * after_applied() adds what must happen once the audio thread applied the
+ * transaction, such as freeing what it let go of. It runs in the GUI thread,
+ * after the outermost transaction's changes were applied, also when the
+ * action was added to a nested one.
+ *
  * The event is always posted, never applied in the GUI thread: the audio
  * thread runs from the start of the application until its end (Traverso
  * starts the dummy driver, TAudioDevice falls back to it), and while the
@@ -102,6 +112,14 @@ public:
     // are published when the outermost one ends, not at once
     static bool is_open();
 
+    // GUI thread: action runs in the GUI thread once the audio thread applied
+    // the outermost transaction (and everything posted before it), not
+    // when context was destroyed before then. A transaction with only
+    // actions still goes through the audio thread. If the audio thread drops
+    // the event (its queue is full), the action does not run; the drop is
+    // counted (TAudioThreadMessageQueue)
+    void after_applied(QObject* context, std::function<void()> action);
+
 private:
     friend class TRtPublishable;
 
@@ -110,6 +128,15 @@ private:
     static void withdraw(TRtPublishable* publishable);
     void commit();
 
-    TRtTransaction*         m_outer{nullptr};
-    QList<TRtPublishable*>  m_toPublish;
+    struct AfterApplied
+    {
+        QPointer<QObject>     context;
+        std::function<void()> action;
+    };
+
+    TRtTransaction* outermost();
+
+    TRtTransaction*            m_outer{nullptr};
+    QList<TRtPublishable*>     m_toPublish;
+    std::vector<AfterApplied>  m_afterApplied;
 };

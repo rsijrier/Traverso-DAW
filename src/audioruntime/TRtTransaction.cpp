@@ -21,6 +21,8 @@ static TRtTransaction* s_current = nullptr;
 struct TRtStepBatch
 {
     std::vector<std::unique_ptr<TRtStep>> steps;
+    // What runs in the GUI thread once the steps were applied
+    std::vector<std::function<void()>>    afterApplied;
     std::chrono::nanoseconds              applyDuration{0};
     cycle_t                               cycle{0};
 
@@ -105,17 +107,31 @@ bool TRtTransaction::is_open()
     return s_current != nullptr;
 }
 
+TRtTransaction* TRtTransaction::outermost()
+{
+    TRtTransaction* transaction = this;
+    while (transaction->m_outer) {
+        transaction = transaction->m_outer;
+    }
+    return transaction;
+}
+
 void TRtTransaction::publish_at_end(TRtPublishable* publishable)
 {
     // Only the outermost transaction publishes
-    TRtTransaction* outermost = this;
-    while (outermost->m_outer) {
-        outermost = outermost->m_outer;
+    TRtTransaction* outer = outermost();
+    if (!outer->m_toPublish.contains(publishable)) {
+        outer->m_toPublish.append(publishable);
     }
+}
 
-    if (!outermost->m_toPublish.contains(publishable)) {
-        outermost->m_toPublish.append(publishable);
-    }
+void TRtTransaction::after_applied(QObject* context, std::function<void()> action)
+{
+    Q_ASSERT(context && action);
+    Q_ASSERT_X(QThread::currentThread() == QCoreApplication::instance()->thread(),
+               "TRtTransaction::after_applied", "Real-time transactions can only be used in the GUI thread");
+    // The outermost transaction posts, so the action follows all its changes
+    outermost()->m_afterApplied.push_back(AfterApplied{QPointer<QObject>(context), std::move(action)});
 }
 
 void TRtTransaction::withdraw(TRtPublishable* publishable)
@@ -132,7 +148,7 @@ void TRtTransaction::withdraw(TRtPublishable* publishable)
 
 void TRtTransaction::commit()
 {
-    if (m_toPublish.isEmpty()) {
+    if (m_toPublish.isEmpty() && m_afterApplied.empty()) {
         return;
     }
 
@@ -143,6 +159,29 @@ void TRtTransaction::commit()
         batch->steps.push_back(publishable->create_publish_step());
     }
 
+    // Each action to the GUI thread, through the application object, which
+    // lives as long as the GUI thread: its context is only looked at there
+    // (a QPointer is not read in another thread)
+    for (AfterApplied& after : m_afterApplied) {
+        batch->afterApplied.push_back(
+            [context = std::move(after.context), action = std::move(after.action)]() mutable {
+                // None once the application is gone: nothing runs any more
+                QCoreApplication* application = QCoreApplication::instance();
+                if (!application) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                    application,
+                    [context = std::move(context), action = std::move(action)]() {
+                        if (context) {
+                            action();
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+    }
+    m_afterApplied.clear();
+
     // Only possible while the audio device switches drivers, the next
     // driver's thread applies the changes then. Steps may outlive the lists
     // they publish (they share the RT side), so that is safe.
@@ -152,5 +191,12 @@ void TRtTransaction::commit()
 
     tsmp().post_rt_task(
         [batch]() T_REALTIME_SAFE { batch->apply_in_audio_thread(); },
-        [batch]() { batch->report(); delete batch; });
+        [batch]() {
+            // Worker thread, after the audio thread applied the steps
+            for (auto& after : batch->afterApplied) {
+                after();
+            }
+            batch->report();
+            delete batch;
+        });
 }

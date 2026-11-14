@@ -1244,6 +1244,10 @@ void TSheet::finish_take(TAudioRecorder* recorder)
     {
         TRtTransaction transaction;
         clip->get_track()->take_file_written(clip, source, transaction);
+        // Deleted in the GUI thread once the audio thread applied this
+        // transaction, which lets go of it, and the track's detach before it
+        // (also when this one joins an open transaction: T138)
+        transaction.after_applied(this, [recorder]() { delete recorder; });
     }
     // Ours from here; deleted at the end
     it->recorder.release();
@@ -1262,14 +1266,9 @@ void TSheet::finish_take(TAudioRecorder* recorder)
         m_project->save(true);
     }
 
-    // After the session's own handling (an empty take is out of its track)
+    // After the session's own handling (an empty take is out of its track);
+    // the recorder is deleted later (the transaction above)
     recorder->file_opened();
-
-    // Deleted once the audio thread applied what came before in its queue:
-    // the clip's transaction above and the track's detach, which let go of it
-    // (the worker thread runs the callback, deleteLater() deletes in the GUI
-    // thread, TAudioThreadMessageQueue.h)
-    tsmp().post_rt_task([]() T_REALTIME_SAFE {}, [recorder]() { recorder->deleteLater(); });
 }
 
 // A project closed while takes still finish their files: each file gets
