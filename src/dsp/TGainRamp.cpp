@@ -3,16 +3,16 @@
 
 #include "TGainRamp.h"
 
+#include "TCycleFollows.h"
+
 #include <algorithm>
 #include <cmath>
 
 void TGainRamp::start_cycle(float newTarget, uint64_t cycle, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
 {
     Q_ASSERT(TFloatCompare::is_nearly_zero(newTarget) || TFloatCompare::is_nearly_one(newTarget));
-    // The same number follows too: after a late driver wakeup
-    // TAudioDevice::run_cycle() processes more than one block under one
-    // cycle number, each a new block of audio
-    const bool follows = m_lastCycle && (cycle == *m_lastCycle || cycle == *m_lastCycle + 1);
+    // A cycle that does not follow the last one: at the target at once
+    const bool follows = cycle_follows(m_lastCycle, cycle);
     m_lastCycle = cycle;
 
     if (!follows) {

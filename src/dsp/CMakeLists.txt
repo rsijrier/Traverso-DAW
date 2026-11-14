@@ -11,6 +11,7 @@ add_library(traversodsp STATIC
     TBufferOperations.h TBufferOperations.cpp TBufferOperationsLoops.h
     TFaderLaw.h TFaderLaw.cpp
     TGain.h
+    TCycleFollows.h
     TGainRamp.h TGainRamp.cpp
     TValueSmoother.h TValueSmoother.cpp
     TPanLaw.h TPanLaw.cpp

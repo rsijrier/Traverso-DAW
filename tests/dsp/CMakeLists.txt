@@ -38,3 +38,9 @@ add_test(NAME value_smoother COMMAND traverso_value_smoother_test)
 add_executable(traverso_pan_law_test test_pan_law.cpp)
 target_link_libraries(traverso_pan_law_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
 add_test(NAME pan_law COMMAND traverso_pan_law_test)
+
+# Headless test of cycle_follows(): whether an audio cycle follows the last
+# one (none before, the same number, the next, a gap)
+add_executable(traverso_cycle_follows_test test_cycle_follows.cpp)
+target_link_libraries(traverso_cycle_follows_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME cycle_follows COMMAND traverso_cycle_follows_test)

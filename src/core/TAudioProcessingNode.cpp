@@ -5,6 +5,7 @@
 
 #include "TGain.h"
 #include "TAudioProcessingNode.h"
+#include "TCycleFollows.h"
 #include <cmath>
 #include "AudioBus.h"
 #include "TAudioPluginChain.h"
@@ -53,11 +54,9 @@ void TAudioProcessingNode::apply_pan(const TProcessContext& context, AudioBus* b
     const float rightGain = gains.right;
 
     // A cycle that does not follow the last one (the first, a stopped
-    // transport) starts at the gains at once, as the mute ramp does. The
-    // same number twice follows too: a late driver wakeup processes more
-    // than one block under one cycle number
+    // transport) starts at the gains at once, as the mute ramp does
     const uint64_t cycle = context.get_cycle();
-    const bool follows = m_panLastCycle && (cycle == *m_panLastCycle || cycle == *m_panLastCycle + 1);
+    const bool follows = cycle_follows(m_panLastCycle, cycle);
     m_panLastCycle = cycle;
     if (!follows) {
         m_panLeft.reset(leftGain);
