@@ -38,3 +38,10 @@ add_test(NAME gain_smoother COMMAND traverso_gain_smoother_test)
 add_executable(traverso_pan_law_test test_pan_law.cpp)
 target_link_libraries(traverso_pan_law_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
 add_test(NAME pan_law COMMAND traverso_pan_law_test)
+
+# Headless test of TClipChannelMix::mix(), a clip's channels into the render
+# bus per mode: Downmix of L = R is the mono clip bit for bit, one channel
+# only at half level; Left, Right; Normal for mono and stereo
+add_executable(traverso_clip_channel_mix_test test_clip_channel_mix.cpp)
+target_link_libraries(traverso_clip_channel_mix_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME clip_channel_mix COMMAND traverso_clip_channel_mix_test)

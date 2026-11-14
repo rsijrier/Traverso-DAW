@@ -54,6 +54,9 @@ public:
     // GUI thread: the channels of the track's sound (1: mono, 2: stereo),
     // which decide how pan sounds (TPanLaw.h)
     void set_pan_channels(int channelCount);
+    // Audio thread: the track's sound is mono (set_pan_channels(1)). Read by
+    // the pan law and by a clip's mix into a mono track (TAudioClip::process())
+    bool is_mono() const T_REALTIME_SAFE { return m_panChannels.rt_value() == 1; }
 
     bool is_muted() const {return m_isMuted;}
 

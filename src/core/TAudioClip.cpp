@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TSnapList.h"
 #include "TAudioTrack.h"
 #include "AudioBus.h"
+#include "TClipChannelMix.h"
 #include "TAudioDevice.h"
 #include "TAudioClipManager.h"
 #include "TResourcesManager.h"
@@ -590,15 +591,14 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
 
     AudioBus* processBus = m_track->get_process_bus();
 
-    // Mixing should be done on the WHOLE buffer, not just part of it
-    // so use an unmodified nframes variable
-    if (channelcount == 1) {
-        TChannelBuffer::mix_buffers_no_gain(processBus->get_buffer(0), bus->get_buffer(0), nframes);
-        TChannelBuffer::mix_buffers_no_gain(processBus->get_buffer(1), bus->get_buffer(0), nframes);
-    } else if (channelcount == 2) {
-        TChannelBuffer::mix_buffers_no_gain(processBus->get_buffer(0), bus->get_buffer(0), nframes);
-        TChannelBuffer::mix_buffers_no_gain(processBus->get_buffer(1), bus->get_buffer(1), nframes);
-    }
+    // Into the track's render bus, the whole cycle (the frames outside the
+    // clip are silent). A stereo clip on a mono track plays as mono
+    // (TClipChannelMix.h)
+    const TClipChannelMode mode = channelcount > 1 && m_track->audio()->is_mono() ? TClipChannelMode::Downmix
+                                                                                  : TClipChannelMode::Normal;
+    Q_ASSERT(channelcount >= 1 && channelcount <= 2);
+    const TChannelBuffer* const clipChannels[2] = {&bus->get_buffer(0), channelcount > 1 ? &bus->get_buffer(1) : nullptr};
+    TClipChannelMix::mix(mode, clipChannels, channelcount, processBus->get_buffer(0), processBus->get_buffer(1), nframes);
 
     return 1;
 }

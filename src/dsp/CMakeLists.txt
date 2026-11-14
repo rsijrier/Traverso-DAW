@@ -11,6 +11,7 @@ add_library(traversodsp STATIC
     TBufferOperations.h TBufferOperations.cpp TBufferOperationsLoops.h
     TFaderLaw.h TFaderLaw.cpp
     TGain.h
+    TClipChannelMix.h TClipChannelMix.cpp
     TDeclick.h TDeclick.cpp
     TGainRamp.h TGainRamp.cpp
     TGainSmoother.h TGainSmoother.cpp

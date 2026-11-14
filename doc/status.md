@@ -635,6 +635,13 @@ Other open tasks:
     report, not reproduced).
   First step: the night run of 2026-11-15 (TSan on the merged stack) tells
   which still fail; then the cause of each, one by one.
+- **T162 Per-clip channel mode as a user setting** (Remon, 2026-11-14;
+  after Foundations; rank: Remon to place). `TClipChannelMode` (`Normal`,
+  `Downmix`, `Left`, `Right`; `src/dsp/TClipChannelMix.h`) as a choice per
+  clip: an attribute per clip in the project file, a choice in the GUI; a
+  missing attribute is the computed mode (`Downmix` for a clip with more
+  channels than a mono track, `Normal` otherwise), which is how every
+  project up to then sounds.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
