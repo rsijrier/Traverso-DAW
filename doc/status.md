@@ -567,6 +567,25 @@ Other open tasks:
 - **T156 Sends rebuild: pre-fader sends tap after the pre-fader plugins**
   (Remon, 2026-11-14; rank: Remon to place). Today they tap before them.
   Sends were never released, so free to change.
+- **T157 One glide core for `TGainRamp` and `TGainSmoother`** (Remon,
+  2026-11-14; after the night run of 2026-11-15, so the cleanup of that day
+  is tested first; rank: Remon to place). Both classes carry the same
+  mechanism: a value in a straight line across blocks (current, target,
+  step, frames to go; per block start, step, frames, whether it ends; the
+  last frame exactly the target, no drift). A small class `TGlide` (dsp,
+  linear; no second kind of glide is planned) holds it; `TGainRamp` and
+  `TGainSmoother` stay as thin classes that have one and keep their own
+  rules:
+  - the ramp: targets 0 or 1, the smoothstep over the position, the length
+    scaled by the distance, silence at 0, the gap through `TAudioCycle`;
+  - the smoother: any target, the jump or drag length, a new target by
+    exact comparison, the settled gain (exactly 1 skipped), `reset()` by
+    the caller.
+  Not one class with a flag for the shape or the length: a second code
+  path in every function. Gain: the hard part once, also for the fader
+  (T43), about 20–30 lines less. Cost: one glide is read in two files;
+  inline accessors in the per-frame loops. First step: the samples of both
+  tests, and of the pan, bit for bit before and after.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
