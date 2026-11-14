@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "TAudioCycle.h"
 #include "TCommand.h"
 #include "TContextItem.h"
 
@@ -16,8 +17,6 @@
 
 #include <QPointer>
 #include <QPropertyAnimation>
-
-#include <optional>
 
 class AudioBus;
 class TAudioPlugin;
@@ -92,10 +91,10 @@ private:
     // Set by the owner when the project or the track changes them
     TRtAtomic<int>                m_panChannels{2};
     // The audio thread's: the left and the right gain, gliding to the gains
-    // of the pan; the cycle of the last apply_pan(), none before the first
+    // of the pan; the cycle of the last apply_pan()
     TGainSmoother                m_panLeft;
     TGainSmoother                m_panRight;
-    std::optional<cycle_t>        m_panLastCycle;
+    TAudioCycle                   m_panCycle;
     QPointer<QPropertyAnimation>  m_gainAnimation;
 
 public slots:

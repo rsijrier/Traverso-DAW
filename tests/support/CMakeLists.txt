@@ -24,3 +24,9 @@ add_test(NAME timeref COMMAND traverso_timeref_test)
 add_executable(traverso_object_id_test test_object_id.cpp)
 target_link_libraries(traverso_object_id_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core)
 add_test(NAME object_id COMMAND traverso_object_id_test)
+
+# Headless test of TAudioCycle::continues(): whether a value was processed in
+# the previous cycle (the first call, the same number, the next, a gap)
+add_executable(traverso_audio_cycle_test test_audio_cycle.cpp)
+target_link_libraries(traverso_audio_cycle_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME audio_cycle COMMAND traverso_audio_cycle_test)

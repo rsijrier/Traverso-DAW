@@ -3,7 +3,6 @@
 
 #include "TGainRamp.h"
 
-#include "TAudioCycle.h"
 #include "TDeclick.h"
 
 #include <algorithm>
@@ -13,8 +12,7 @@ void TGainRamp::start_cycle(float newTarget, cycle_t cycle, uint sampleRate, nfr
 {
     Q_ASSERT(TFloatCompare::is_nearly_zero(newTarget) || TFloatCompare::is_nearly_one(newTarget));
     // Not processed in the previous cycle: at the target at once
-    const bool continues = TAudioCycle::processed_in_previous(m_lastCycle, cycle);
-    m_lastCycle = cycle;
+    const bool continues = m_cycle.continues(cycle);
 
     if (!continues) {
         m_current = m_target = newTarget;

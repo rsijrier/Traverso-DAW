@@ -3,23 +3,22 @@
 
 #pragma once
 
+#include "TAudioCycle.h"
 #include "TChannelBuffer.h"
 #include "TFloatCompare.h"
 #include "TRealTime.h"
 #include "TTypes.h"
 
-#include <optional>
-
 // A click-free gain toward a target of 0 or 1, for mute and solo: a
-// smoothstep, the declick time (TDeclick, 20 ms) from 0 to 1, across as many cycles as that
-// takes. The state is a linear position from 0 to 1; only apply_ramp()
+// smoothstep, the declick time (TDeclick, 20 ms) from 0 to 1, across as
+// many cycles as that takes. The state is a linear position from 0 to 1; only apply_ramp()
 // turns it into the gain, smoothstep(x) = x * x * (3 - 2 * x), which keeps 0
 // and 1 exactly. A new target while it ramps turns the position around from
 // where it is. It is the audio thread's: start_cycle() once per processed
 // block, then apply() to every channel.
 //
 // Keyed on the audio cycle (TProcessContext::get_cycle()): when the ramp was
-// not processed in the previous cycle (TAudioCycle::processed_in_previous(): the
+// not processed in the previous cycle (TAudioCycle::continues(): the
 // first cycle, a stopped transport, a clip out of range, a clip that comes
 // back), there was no audio in between, and the gain is at the target at once.
 class TGainRamp
@@ -65,8 +64,8 @@ private:
     // What the ramp in progress goes to
     float     m_target{1.0f};
 
-    // The cycle of the last start_cycle(); none before the first
-    std::optional<cycle_t> m_lastCycle;
+    // The cycle of the last start_cycle()
+    TAudioCycle m_cycle;
     // This cycle's position: from m_cycleStart, m_cycleStep per frame for
     // m_cycleRampFrames frames, then the target
     float     m_cycleStart{1.0f};

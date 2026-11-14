@@ -38,9 +38,3 @@ add_test(NAME gain_smoother COMMAND traverso_gain_smoother_test)
 add_executable(traverso_pan_law_test test_pan_law.cpp)
 target_link_libraries(traverso_pan_law_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
 add_test(NAME pan_law COMMAND traverso_pan_law_test)
-
-# Headless test of TAudioCycle::processed_in_previous(): whether a value was
-# processed in the previous cycle (none before, the same number, the next, a gap)
-add_executable(traverso_audio_cycle_test test_audio_cycle.cpp)
-target_link_libraries(traverso_audio_cycle_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
-add_test(NAME audio_cycle COMMAND traverso_audio_cycle_test)

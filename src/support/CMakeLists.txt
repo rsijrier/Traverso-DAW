@@ -9,6 +9,7 @@
 add_library(traversosupport STATIC
     Debugger.h Debugger.cpp
     TClock.h
+    TAudioCycle.h
     TFloatCompare.h
     TLog.h TLog.cpp
     TMousePermission.h
