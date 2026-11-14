@@ -8,7 +8,8 @@
 TPanGains pan_gains(TPanLaw law, int channelCount, float pan) T_REALTIME_SAFE
 {
     if (law == TPanLaw::EqualPower && channelCount == 1) {
-        // The ends exactly: cos(pi/2) in floating point is not 0
+        // The ends exactly: cos(pi/2) in floating point is not 0. Bounds,
+        // not equality: set_pan() clamps, so the ends are -1 and 1
         if (pan <= -1.0f) {
             return {1.0f, 0.0f};
         }
@@ -22,6 +23,7 @@ TPanGains pan_gains(TPanLaw law, int channelCount, float pan) T_REALTIME_SAFE
     // The balance: the same arithmetic as the pan code before the pan law,
     // so a Legacy project gives the same samples
     TPanGains gains{1.0f, 1.0f};
+    // Bounds, not equality: the signs the old code tested
     if (pan > 0.0f) {
         gains.left = 1.0f - pan;
     }

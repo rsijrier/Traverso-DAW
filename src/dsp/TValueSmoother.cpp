@@ -4,6 +4,7 @@
 #include "TValueSmoother.h"
 
 #include "TBufferOperations.h"
+#include "TFloatCompare.h"
 #include "TTimeRef.h"
 
 #include <algorithm>
@@ -25,9 +26,10 @@ void TValueSmoother::reset(float value) T_REALTIME_SAFE
 
 void TValueSmoother::start_block(float target, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
 {
-    // Equal floats only: a target that differs by any amount glides, so the
-    // value stays continuous whatever the caller computes
-    if (target != m_target) {
+    // Exact: pan_gains() gives the same float for the same pan, so a
+    // different float means a new target; the glide ends by counting
+    // frames, not by comparing
+    if (!TFloatCompare::exactly_equal(target, m_target)) {
         m_target = target;
         m_framesRemaining = glide_frames(sampleRate);
         m_step = float((double(m_target) - double(m_current)) / double(m_framesRemaining));
@@ -55,7 +57,10 @@ void TValueSmoother::apply(TChannelBuffer& channel) const T_REALTIME_SAFE
     // Settled for the whole block: the plain gain, the same operation as a
     // fixed gain, so a settled value gives the samples a fixed gain gives
     if (m_blockGlideFrames == 0) {
-        if (m_target != 1.0f) {
+        // Exact: a gain of exactly 1 is skipped, as the old pan code did,
+        // so a Legacy project stays bit-identical. is_nearly_one() would also
+        // skip values just below 1 that the old code multiplied by
+        if (!TFloatCompare::exactly_equal(m_target, 1.0f)) {
             TBufferOperations::apply_gain(data, m_blockFrames, m_target);
         }
         return;
@@ -69,7 +74,8 @@ void TValueSmoother::apply(TChannelBuffer& channel) const T_REALTIME_SAFE
     }
     // The glide ended in this block: the rest at the target
     const nframes_t rest = m_blockFrames - m_blockGlideFrames;
-    if (rest > 0 && m_target != 1.0f) {
+    // Exact, as above: only a gain of exactly 1 is skipped
+    if (rest > 0 && !TFloatCompare::exactly_equal(m_target, 1.0f)) {
         TBufferOperations::apply_gain(data + m_blockGlideFrames, rest, m_target);
     }
 }

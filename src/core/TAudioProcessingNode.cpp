@@ -25,11 +25,14 @@ TAudioProcessingNode::TAudioProcessingNode(TSession *session, TContextItem* owne
 void TAudioProcessingNode::set_pan(float pan)
 {
     float value = pan;
+    // Bounds, not equality: the pan range is -1 .. 1
     if (pan < -1.0f) {
         value = -1.0f;
     } else if (pan > 1.0f) {
         value = 1.0f;
     }
+    // Epsilon, not is_nearly_zero(): the threshold of the old pan code, so a
+    // Legacy project stays bit-identical
     if (std::fabs(pan) < std::numeric_limits<float>::epsilon()) {
         value = 0.0f;
     }

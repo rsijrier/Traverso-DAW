@@ -50,6 +50,12 @@ endif()
 # T_REALTIME_SAFE function runs, an allocation, a lock, a sleep or a blocking
 # call anywhere below it is reported with a stack trace. In a build
 # directory of its own; run the headless tests on the null driver.
+# -Wfloat-equal for src/dsp and src/core: every == on floats is reported,
+# so the comparison goes through TFloatCompare and says its question
+# (exactly_equal() or a nearly_ function). OFF until the hits outside the
+# pan-law branch are fixed (their own task); then ON by default
+option(TRAVERSO_WARN_FLOAT_EQUAL "Warn about == and != on floats in src/dsp and src/core" OFF)
+
 option(ENABLE_RTSAN "Build with RealtimeSanitizer (Clang 20 and later)" OFF)
 if(ENABLE_RTSAN)
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 20)

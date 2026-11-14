@@ -49,3 +49,8 @@ target_link_libraries(traversodsp
         PkgConfig::SAMPLERATE
         PkgConfig::SOXR
 )
+
+# Every == on floats reported (cmake/CompilerFlags.cmake, TRAVERSO_WARN_FLOAT_EQUAL)
+if(TRAVERSO_WARN_FLOAT_EQUAL)
+    target_compile_options(traversodsp PRIVATE -Wfloat-equal)
+endif()
