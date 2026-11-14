@@ -1803,6 +1803,18 @@ From the GPU waveform test program, clip edges in variant A (branch
   the source in the clip's `ProcessView` (its channel count, its
   validity, the reader pointer), so `process()` reads the source only
   through the view.
+  Also with it (Remon, 2026-11-14): the fades in the hot path.
+  `TAudioClip::process()` walks `m_fades.rt_items()` every cycle and calls
+  `fade->process()` for each fade, also when the cycle is not in a fade:
+  clip -> fades snapshot -> vector -> fade object -> curve -> nodes, four
+  jumps per playing clip per cycle, only to find nothing to do. Direction:
+  - the ProcessView carries the fade ranges (the end of the fade-in, the
+    start of the fade-out), published with the rest of the view;
+  - `process()` compares the cycle with those ranges and calls a fade only
+    when the cycle overlaps it; no fade object is touched otherwise;
+  - later, with the unified process signatures (clip plan step 5), a fade
+    becomes a step in the clip's chain instead of
+    `process(context, start, end)`.
 - **T147 The stream reader's window as a snapshot for the DiskIO thread**
   (Remon, 2026-11-12; milestone: the DiskIO work after `timeline-index`).
   An existing race, so a silent error: `TBufferedAudioStreamReader`'s
@@ -1824,6 +1836,12 @@ From the GPU waveform test program, clip edges in variant A (branch
   is the node's gain ramp. Also in step 5 (Remon, 2026-11-13): silence
   clips and clips with an invalid or inactive source out of `process()`
   itself; they are not playable, so not in the track's clip schedule.
+  A design note for step 5 (Remon, 2026-11-14): at most one jump from a
+  step to its state. Example: the fades (T146). Today a playing clip goes
+  clip -> fades snapshot -> vector -> fade object -> curve -> nodes every
+  cycle, four jumps to find that the cycle is in no fade; with the fade
+  ranges in the clip's ProcessView the clip decides it from its own view,
+  and a fade's state is reached only when there is something to do.
 - **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
   (Remon, 2026-11-11; milestone *core headless*). From the track
   process-callback PoC (`doc/design/track-process-callbacks.md`): two tests
