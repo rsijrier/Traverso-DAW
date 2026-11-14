@@ -585,6 +585,40 @@ Other open tasks:
   One function that sets the start, the source start and the length
   together and publishes once; `set_left_edge()`, `set_right_edge()` and
   `move_shared_edge()` use it.
+- **T160 The minor findings of the stack review** (Fable, 2026-11-14,
+  merged stack `audio-recorder` against master; Remon: one task; rank:
+  Remon to place). Where an existing task covers a point, the point goes
+  with it.
+  - The decision row "TRtSnapshot got a two-argument constructor with an
+    initial snapshot" is wrong: master had that constructor already; the
+    branch reused it. A text fix in `doc/decisions.md`.
+  - A group drag opens one transaction per clip at the start and at the
+    drop (`TAudioClipGroup::set_as_moving()` calls each clip's, which
+    commits its own): one `TRtTransaction` at its top. Overlap: T92
+    reimplements moving clips; do it there if T92 comes first.
+  - Project files that are damaged or made by hand reach asserts or
+    unbounded values: `length`/`sourcestart`/`trackstart` read unchecked
+    and added (`LLONG_MIN` trips `TTimeRef::operator+`'s assert); a clip id
+    listed twice in a track asserts in `TTimeLineEntityIndex::insert()`
+    and in a release build plays the clip twice; `channelcount` accepted
+    for any value from 1 (7 makes seven Jack ports). No existing task.
+  - `doc/ahead-of-use.md`: no row for `TGainSmoother::current()`,
+    `target()`, `frames_remaining()` (test accessors; `TGainRamp`'s have
+    one); `TTimeRef::from_frames()`/`invalid()` have no row, their planned
+    user is T12 (the constructors private); the sends row has no ticket:
+    the sends rebuild (T156), and it is a to-do, not code without a
+    caller, so it leaves that table.
+  - `tests/audioruntime/test_rt_transaction.cpp`, the nested case: the
+    comment says `dies` is destroyed after the inner transaction closes;
+    it is declared after it, so it is destroyed first. A comment fix.
+  - Lambdas that capture by reference and change what they capture
+    (`TAudioTrack::process_clips()`'s `result |=`,
+    `TTimeLineEntityIndex.h`'s `[&found, &t]`): `window()` could return
+    the OR of the callbacks, or a small named visitor. Readability.
+  - A take's clip connects `locationChanged` to `sync_location_to_stream()`
+    twice (`set_audio_source()` runs at the take's start and when its file
+    is written; master did the same): `Qt::UniqueConnection`. Overlap:
+    T147 reworks `sync_location_to_stream()`; with it.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
