@@ -49,13 +49,22 @@ private:
     std::unique_ptr<TRtStep> create_publish_step() override { return std::make_unique<CountingStep>(); }
 };
 
+// The GUI thread's event loop, as far as the actions need it: the actions
+// arrive as a deleteLater() does, which processEvents() leaves alone (only
+// a running event loop deletes, as the application's does)
+static void run_gui_events(QCoreApplication& app)
+{
+    app.processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
 template <typename Done>
 static bool wait_for(QCoreApplication& app, Done done)
 {
     QElapsedTimer timer;
     timer.start();
     while (!done() && timer.elapsed() < 5000) {
-        app.processEvents();
+        run_gui_events(app);
         QThread::msleep(2);
     }
     return done();
@@ -114,9 +123,9 @@ int main(int argc, char** argv)
                 TRtTransaction inner;
                 inner.after_applied(&context, recording(seen));
             }
-            app.processEvents();
+            run_gui_events(app);
             QThread::msleep(20);
-            app.processEvents();
+            run_gui_events(app);
             check(seen.runs == 0, "nested: not run while the outer one is open");
             publishable.change(outer);
         }
@@ -150,7 +159,7 @@ int main(int argc, char** argv)
         QElapsedTimer timer;
         timer.start();
         while (timer.elapsed() < 200) {
-            app.processEvents();
+            run_gui_events(app);
             QThread::msleep(2);
         }
         check(seen.runs == 0, "context gone: the action does not run");

@@ -115,9 +115,10 @@ public:
     // GUI thread: action runs in the GUI thread once the audio thread applied
     // the outermost transaction (and everything posted before it), not
     // when context was destroyed before then. A transaction with only
-    // actions still goes through the audio thread. If the audio thread drops
-    // the event (its queue is full), the action does not run; the drop is
-    // counted (TAudioThreadMessageQueue)
+    // actions still goes through the audio thread. The actions reach the GUI
+    // thread the way a deleteLater() does; when the event loop no longer
+    // runs, or the audio thread drops the event (its queue is full; counted,
+    // TAudioThreadMessageQueue), they do not run
     void after_applied(QObject* context, std::function<void()> action);
 
 private:
