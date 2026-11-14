@@ -11,6 +11,7 @@
 // - Legacy: the samples of the pan code before the pan law, bit for bit,
 //   for a pan that does not change, on both channels, mono and stereo.
 // - The law's name in the project file: a missing or unknown name is Legacy.
+// - The pan set_pan() stores: NaN and inf refused, clamped, epsilon to 0.
 
 #include "TChannelBuffer.h"
 #include "TPanLaw.h"
@@ -18,6 +19,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 static int failures = 0;
 
@@ -74,8 +76,35 @@ static void fill(TChannelBuffer& buffer, nframes_t nframes, float phase)
     }
 }
 
+// set_pan()'s value (pan_from_request()): a value that is not finite is
+// refused, the old pan stays; the rest as it always was
+static void test_pan_from_request()
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    check(!pan_from_request(nan).has_value(), "request: NaN is refused");
+    check(!pan_from_request(inf).has_value() && !pan_from_request(-inf).has_value(), "request: +inf and -inf are refused");
+    check(pan_from_request(0.25f) == 0.25f && pan_from_request(-0.5f) == -0.5f, "request: an ordinary pan stays as it is");
+    check(pan_from_request(1.5f) == 1.0f && pan_from_request(-7.0f) == -1.0f, "request: clamped to -1 .. 1");
+    check(pan_from_request(1.0e-8f) == 0.0f && pan_from_request(-1.0e-8f) == 0.0f, "request: within epsilon of 0 is 0");
+    check(pan_from_request(1.0e-6f) == 1.0e-6f, "request: 1e-6 is above the old threshold and stays");
+    // The NaN glide it prevents: 100 blocks of 64 frames are far more than
+    // the 960 of a glide; a finite target has settled by then, a NaN one
+    // starts again every block, because it differs from itself
+    TValueSmoother finite(1.0f);
+    TValueSmoother notANumber(1.0f);
+    for (int block = 0; block < 100; ++block) {
+        finite.start_block(0.5f, 48000, 64);
+        notANumber.start_block(nan, 48000, 64);
+    }
+    check(finite.frames_remaining() == 0 && notANumber.frames_remaining() > 0,
+          "why: a finite target settles, a NaN target never does");
+}
+
 int main()
 {
+    test_pan_from_request();
+
     // EqualPower, mono
     {
         const TPanGains centre = pan_gains(TPanLaw::EqualPower, 1, 0.0f);

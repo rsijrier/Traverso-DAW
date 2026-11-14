@@ -7,6 +7,8 @@
 
 #include <QString>
 
+#include <optional>
+
 // What it is for: how loud the left and the right channel are for a pan
 // position, so a track can be placed between the speakers.
 //
@@ -31,6 +33,15 @@ struct TPanGains
     float left;
     float right;
 };
+
+// The value to store for a requested pan, or none for a value that is not
+// finite (NaN, inf): that one is refused, the old value stays. Why: NaN is
+// not equal to itself, so a NaN target would start a new NaN glide every
+// block and the whole track would become NaN.
+// Otherwise the value as it always was: clamped to -1 .. 1, and within
+// epsilon of 0 it is 0 (the old pan code's threshold, so Legacy projects
+// stay bit-identical)
+std::optional<float> pan_from_request(float pan);
 
 // The gains of the two output channels for pan (-1 left .. +1 right) under
 // law, for a track of channelCount channels (1: mono, otherwise stereo)

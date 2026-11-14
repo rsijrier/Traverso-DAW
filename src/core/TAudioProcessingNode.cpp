@@ -11,6 +11,7 @@
 #include "TProcessContext.h"
 #include "GainEnvelope.h"
 #include "Debugger.h"
+#include "TLog.h"
 
 // A member of its owner, so it takes no QObject parent; the plugin chain is a
 // child of the owner
@@ -24,22 +25,16 @@ TAudioProcessingNode::TAudioProcessingNode(TSession *session, TContextItem* owne
 
 void TAudioProcessingNode::set_pan(float pan)
 {
-    float value = pan;
-    // Bounds, not equality: the pan range is -1 .. 1
-    if (pan < -1.0f) {
-        value = -1.0f;
-    } else if (pan > 1.0f) {
-        value = 1.0f;
-    }
-    // Epsilon, not is_nearly_zero(): the threshold of the old pan code, so a
-    // Legacy project stays bit-identical
-    if (std::fabs(pan) < std::numeric_limits<float>::epsilon()) {
-        value = 0.0f;
+    const std::optional<float> value = pan_from_request(pan);
+    if (!value) {
+        // Not finite (a damaged project file): refused, the pan stays
+        TLOG_W("pan", "a pan of {} is not a number; the pan stays {}", pan, m_pan.gui_value());
+        return;
     }
 
     // Joins the transaction of a larger change, if one is open
     TRtTransaction transaction;
-    m_pan.set(value, transaction);
+    m_pan.set(*value, transaction);
 
     emit panChanged();
 }
