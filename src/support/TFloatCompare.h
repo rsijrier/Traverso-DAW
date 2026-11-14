@@ -62,8 +62,8 @@ public:
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wfloat-equal"
 #endif
-    static bool exactly_equal(float a, float b) T_REALTIME_SAFE { return a == b; }
-    static bool exactly_equal(double a, double b) T_REALTIME_SAFE { return a == b; }
+    static constexpr bool exactly_equal(float a, float b) T_REALTIME_SAFE { return a == b; }
+    static constexpr bool exactly_equal(double a, double b) T_REALTIME_SAFE { return a == b; }
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif

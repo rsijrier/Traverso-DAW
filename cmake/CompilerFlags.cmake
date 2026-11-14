@@ -52,9 +52,9 @@ endif()
 # directory of its own; run the headless tests on the null driver.
 # -Wfloat-equal for src/dsp and src/core: every == on floats is reported,
 # so the comparison goes through TFloatCompare and says its question
-# (exactly_equal() or a nearly_ function). OFF until the hits outside the
-# pan-law branch are fixed (their own task); then ON by default
-option(TRAVERSO_WARN_FLOAT_EQUAL "Warn about == and != on floats in src/dsp and src/core" OFF)
+# (exactly_equal() or a nearly_ function). ON: dsp and core have no raw ==
+# on floats left (2026-11-14); the rest of the tree is its own task
+option(TRAVERSO_WARN_FLOAT_EQUAL "Warn about == and != on floats in src/dsp and src/core" ON)
 
 option(ENABLE_RTSAN "Build with RealtimeSanitizer (Clang 20 and later)" OFF)
 if(ENABLE_RTSAN)

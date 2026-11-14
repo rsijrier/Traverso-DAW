@@ -107,9 +107,11 @@ double TCurveSnapshot::evaluate(double x, TCurveLookupCache& cache) const
 
         auto before = [](const Point& point, double when) { return point.when < when; };
 
-        // x is a point of the curve: its value
+        // x is a point of the curve: its value. Exact: is x the stored time of
+        // a node (a copy, not a calculation)? Between nodes the curve
+        // interpolates anyway, so a near miss gives the same value
         auto lower = std::lower_bound(m_points.begin(), m_points.end(), x, before);
-        if (lower != m_points.end() && lower->when == x) {
+        if (lower != m_points.end() && TFloatCompare::exactly_equal(lower->when, x)) {
             cache.segment = -1;
             return lower->value;
         }
