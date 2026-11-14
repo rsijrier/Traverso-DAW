@@ -1842,6 +1842,38 @@ From the GPU waveform test program, clip edges in variant A (branch
   cycle, four jumps to find that the cycle is in no fade; with the fade
   ranges in the clip's ProcessView the clip decides it from its own view,
   and a fade's state is reached only when there is something to do.
+  A design question for step 5 (Remon, 2026-11-14), for its design session:
+  with one process signature for every step, how does a step know the bus
+  it works on? Step 5 comes after TRecordingSession (T136); until then
+  `apply_pan(context, bus)` and `apply_mute_gain(context, bus)` stay as
+  they are.
+  - The facts. A node's chain works on one of three kinds of bus: the
+    sheet's clip render bus (every clip in turn: fade, gain, mute), the
+    sheet's render bus (every audio track in turn: its clips mixed, then
+    pan, fader, mute, sends; also the bounce track), or a bus track's own
+    bus (what its sends brought in). `TAudioProcessingNode` is the same
+    class for all three owners. Other `AudioBus`es (the device's capture and
+    playback buses, the project's software buses, the bounce input bus) are
+    inputs and outputs, not the bus of a chain. Steps write into the context
+    during the chain (`add_ringbuffer_read_wait_time()`, the recorder's
+    write bus), so a copy of the context loses those writes.
+  - a) The bus as an argument at every call:
+    `apply_mute_gain(context, context.clip_bus())`. Readable, nothing
+    hidden; but not one signature.
+  - b) A scope on the one context (`TProcessContext::BusScope`) that sets
+    the bus and puts it back at its end; the node reads
+    `context.process_bus()`. One signature, no copy; but the bus is state
+    some code set before, and a scope at every change of bus.
+  - c) The node knows its owner's role from its creation (`TNodeBus::Clip`,
+    `TrackMix`, `Own`) and picks the bus from the context. Rejected
+    (Remon): the node would know its owners, and the context would carry
+    the sheet's buses only to make that choice.
+  - d) The direction (Remon): the graph chooses the bus. The builder binds
+    each step to its bus: a step is `{TProcessCallBack, AudioBus*}`, and the
+    node gets the bus as an argument (`apply_pan(context, bus)`). The node
+    knows no owners; the context stays time and cycle; a bus track that
+    recreates its bus is a structural change, so a new graph, no
+    `TRtValue` for the bus.
 - **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
   (Remon, 2026-11-11; milestone *core headless*). From the track
   process-callback PoC (`doc/design/track-process-callbacks.md`): two tests
