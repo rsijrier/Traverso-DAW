@@ -36,7 +36,8 @@ public:
     {}
 
     // Audio thread: at value at once, with no glide (the first block, or a
-    // block that does not follow the last one)
+    // block that does not follow the last one). Also clears this block's
+    // glide, so an apply() that follows gives value
     void reset(float value) T_REALTIME_SAFE;
 
     // Audio thread, once per block: this block's values, toward target.

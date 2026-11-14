@@ -22,6 +22,13 @@ void TValueSmoother::reset(float value) T_REALTIME_SAFE
     m_current = m_target = value;
     m_framesRemaining = 0;
     m_step = 0.0f;
+    // The block state too: apply() reads it, so apply() after reset()
+    // without start_block() gives the new value, not the previous block's
+    // glide. m_blockFrames stays: the block's length is the caller's
+    m_blockStart = value;
+    m_blockStep = 0.0f;
+    m_blockGlideFrames = 0;
+    m_blockEndsGlide = false;
 }
 
 void TValueSmoother::start_block(float target, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE

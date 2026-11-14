@@ -8,7 +8,9 @@
 // - it never overshoots, and moves the same way at every frame;
 // - a new target halfway through a glide continues from the current value;
 // - settled, the block gets the plain gain (the same samples as a fixed gain);
-// - one smoother serves several channels with the same values.
+// - one smoother serves several channels with the same values;
+// - reset() in the middle of a glide: an apply() without start_block()
+//   gives the reset value, not the old glide.
 
 #include "TBufferOperations.h"
 #include "TChannelBuffer.h"
@@ -49,8 +51,37 @@ static int blocks_for(uint32_t frames, nframes_t bufferSize)
     return int((frames + bufferSize - 1) / bufferSize) + 1;
 }
 
+// reset() halfway through a glide, then apply() without a new
+// start_block(): every frame is the reset value, not the old glide
+static void test_reset_clears_the_block()
+{
+    const uint rate = 48000;
+    const nframes_t bufferSize = 64;
+    TValueSmoother smoother(1.0f);
+    std::vector<float> values;
+    run(smoother, 3, 0.25f, rate, bufferSize, values);
+    check(smoother.frames_remaining() > 0, "reset: the glide is under way", rate, bufferSize);
+
+    smoother.reset(0.5f);
+    TChannelBuffer buffer(bufferSize);
+    audio_sample_t* data = buffer.get_data(bufferSize);
+    for (nframes_t frame = 0; frame < bufferSize; ++frame) {
+        data[frame] = 1.0f;
+    }
+    smoother.apply(buffer);
+    bool all = true;
+    for (nframes_t frame = 0; frame < bufferSize; ++frame) {
+        all = all && data[frame] == 0.5f;
+    }
+    check(all, "reset: apply() after reset() gives the reset value on every frame", rate, bufferSize);
+    check(smoother.frames_remaining() == 0 && smoother.current() == 0.5f && smoother.target() == 0.5f,
+          "reset: settled at the reset value", rate, bufferSize);
+}
+
 int main()
 {
+    test_reset_clears_the_block();
+
     const uint rates[] = {44100, 48000, 96000};
     const uint32_t expected[] = {882, 960, 1920};
     for (int r = 0; r < 3; ++r) {
