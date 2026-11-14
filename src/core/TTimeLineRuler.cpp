@@ -63,7 +63,7 @@ int TTimeLineRuler::set_state(const QDomNode & node)
 
 	while (!markerNode.isNull()) {
 		TTimeLineMarker* marker = m_sheet->get_project()->objects().load<TTimeLineMarker>(markerNode.toElement(), this, markerNode);
-        connect(marker->get_location(), &TLocation::locationChanged, this, &TTimeLineRuler::marker_position_changed);
+        connect(&marker->location(), &TLocation::locationChanged, this, &TTimeLineRuler::marker_position_changed);
 		m_markers.append(marker);
 		markerNode = markerNode.nextSibling();
 	}
@@ -83,7 +83,7 @@ int TTimeLineRuler::set_state(const QDomNode & node)
  */
 TCommand* TTimeLineRuler::add_marker(TTimeLineMarker* marker, bool historable)
 {
-    connect(marker->get_location(), &TLocation::locationChanged, this, &TTimeLineRuler::marker_position_changed);
+    connect(&marker->location(), &TLocation::locationChanged, this, &TTimeLineRuler::marker_position_changed);
 
     // A marker is no real-time state, the command changes the ruler directly
     return new TAddRemoveCommand(
@@ -127,7 +127,7 @@ bool TTimeLineRuler::get_end_location(TTimeRef& location)
 {
     for(TTimeLineMarker* marker : m_markers) {
 		if (marker->get_type() == TTimeLineMarker::ENDMARKER) {
-            location = marker->get_location()->get_start();
+            location = marker->location().get_start();
 			return true;
 		}
 	}
@@ -141,7 +141,7 @@ bool TTimeLineRuler::get_start_location(TTimeRef & location)
         return false;
     }
 
-    location = m_markers.first()->get_location()->get_start();
+    location = m_markers.first()->location().get_start();
     return true;
 }
 
@@ -254,7 +254,7 @@ QList<TTimeLineMarker*> TTimeLineRuler::get_cdtrack_list(TExportSpecification *s
         }
 
         if (!endmarker) {
-                TTimeRef endlocation = qMax(spec->get_export_end_location(), lst.last()->get_location()->get_start());
+                TTimeRef endlocation = qMax(spec->get_export_end_location(), lst.last()->location().get_start());
                 lst.push_back(new TTimeLineMarker(this, endlocation, TTimeLineMarker::ENDMARKER));
         }
 
@@ -298,20 +298,20 @@ QString TTimeLineRuler::get_cdrdao_tracklist(TExportSpecification* spec, QString
 
                 // add some stuff only required for the first track (e.g. pre-gap)
                 if ((i == 0) && pregap) {
-                        if (startmarker->get_location()->get_start() == TTimeRef(0.0)) {
+                        if (startmarker->location().get_start() == TTimeRef(0.0)) {
                                 // standard pregap, because we have a track marker at the beginning
                                 output += "  PREGAP 00:02:00\n";
                         } else {
                         	// no track marker at the beginning, thus use the part from 0 to the first
                         	// track marker for the pregap
                                 output += "  FILE \"" + file_path + "\" " + TTimeRef::timeref_to_cd(start) + 
-                                        " " + TTimeRef::timeref_to_cd(startmarker->get_location()->get_start()) + "\n";
-                        	output += "  START " + TTimeRef::timeref_to_cd(startmarker->get_location()->get_start()) + "\n";
-                                start = startmarker->get_location()->get_start();
+                                        " " + TTimeRef::timeref_to_cd(startmarker->location().get_start()) + "\n";
+                        	output += "  START " + TTimeRef::timeref_to_cd(startmarker->location().get_start()) + "\n";
+                                start = startmarker->location().get_start();
                         }
                 }
 
-                TTimeRef length = TTimeRef::cd_to_timeref(TTimeRef::timeref_to_cd(endmarker->get_location()->get_start())) - TTimeRef::cd_to_timeref(TTimeRef::timeref_to_cd(startmarker->get_location()->get_start()));
+                TTimeRef length = TTimeRef::cd_to_timeref(TTimeRef::timeref_to_cd(endmarker->location().get_start())) - TTimeRef::cd_to_timeref(TTimeRef::timeref_to_cd(startmarker->location().get_start()));
 
 		QString s_start = TTimeRef::timeref_to_cd(start);
                 QString s_length = TTimeRef::timeref_to_cd(length);

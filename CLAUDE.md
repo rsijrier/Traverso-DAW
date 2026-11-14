@@ -50,6 +50,21 @@ decision log with a one-line reason.
 - Before a merge, Remon reads the decision log of the branch. List the
   new entries in the merge report.
 
+## Design rules
+
+The general design rules are in doc/design/principles.md.
+
+## Writing comments and docs
+Write for a human reading it tomorrow, not for an agent reading it now.
+- Start with what it is for, in one plain sentence: the question it answers.
+- Then where it comes from, and what is in it or what it does.
+- One fact per line. Use short headed blocks ("What it is for:",
+  "Where it comes from:", "What is in it:") instead of dense paragraphs.
+- Say the reason next to the rule ("a muted clip stays in: it must keep
+  reading, for its fade out").
+- Plain words before project terms. Explain a term on first use, or name
+  the file where it is explained.
+
 ## doc/ and reports/
 
 Anything a task, a decision or a design note refers to lives in doc/

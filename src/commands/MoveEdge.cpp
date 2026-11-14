@@ -64,7 +64,7 @@ int MoveEdge::begin_hold()
 	PENTER;
 	if (m_edge == "set_left_edge") {
         m_newPos = m_originalPos = m_clip->get_location_start();
-        m_otherEdgePos = m_clip->get_location()->get_end();
+        m_otherEdgePos = m_clip->location().get_end();
 		m_contextPointer->set_canvas_cursor_text(tr("Left Edge"), 800);
 	}
 	if (m_edge == "set_right_edge") {
@@ -73,7 +73,7 @@ int MoveEdge::begin_hold()
 		m_contextPointer->set_canvas_cursor_text(tr("Right Edge"), 800);
 	}
 
-    m_clip->get_location()->set_snappable(false);
+    m_clip->location().set_snappable(false);
     d->sv->stop_follow_play_head();
 
 	return 1;
@@ -82,7 +82,7 @@ int MoveEdge::begin_hold()
 
 int MoveEdge::finish_hold()
 {
-    m_clip->get_location()->set_snappable(true);
+    m_clip->location().set_snappable(true);
 
 	return 1;
 }

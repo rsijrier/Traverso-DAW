@@ -1526,7 +1526,7 @@ void TMainWindow::import_audio()
 
     if (timeLineRuler->has_end_marker()) {
         TTimeLineMarker* m = timeLineRuler->get_end_marker();
-        TTimeRef origLocation = m->get_location()->get_start();
+        TTimeRef origLocation = m->location().get_start();
         QUndoCommand* moveEndMarker = new TUndoCommand(tr("Move End Marker"),
             [m, importLocation](TRtTransaction&) { m->set_when(importLocation); },
             [m, origLocation](TRtTransaction&) { m->set_when(origLocation); });

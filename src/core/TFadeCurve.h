@@ -93,7 +93,9 @@ public:
 
     // Audio thread
     // context: the cycle (its rate is the rate the device was granted)
-    void process(const TProcessContext& context) T_REALTIME_SAFE;
+    // clipStart, clipEnd: the clip's position from its ProcessView; the fade
+    // reads nothing of the clip itself on the audio thread
+    void process(const TProcessContext& context, const TTimeRef& clipStart, const TTimeRef& clipEnd) T_REALTIME_SAFE;
 
     // GUI thread
 

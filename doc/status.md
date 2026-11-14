@@ -256,6 +256,37 @@ T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
     touches the same raw constructor and factories (Foundations: "TimeRef
     enforcement and timebase"; T27; "Decisions waiting": the upgrade path
     before a release).
+  Added (Remon, 2026-11-13, from `timeline-index`, where the first named
+  factories came: `zero()`, `invalid()`, `is_valid()`, `from_frames()`,
+  aa8d9ccd):
+  - It starts with an inventory of the callers outside TTimeRef:
+    `universal_frame()`, the raw constructors, `INVALID`, the frame
+    functions, and the casts between `qint64`, `long long`, `int64_t` and
+    `nframes_t` around them (e.g. `TAudioClip::process()`). Per caller: a
+    boundary or logic. Code outside TTimeRef is part of the refactor, not
+    left behind.
+  - One internal type, `std::int64_t`, also for `INVALID`, hidden behind
+    `invalid()` and `is_valid()`; `TTimeRef::UniversalFrame` as its alias
+    for the boundaries that need the raw number (project file, peak file,
+    hash).
+  - The frame functions (`frame_nearest()`, `frame_at_or_before()`,
+    `frame_at_or_after()`, `frames_covering()`) return `std::int64_t`:
+    signed (a position relative to a cycle can be negative) and 64-bit
+    (2^32 frames at 48 kHz is about 25 hours).
+  - The constructors with a raw number private; callers use named
+    factories. No casts to hide an ambiguity.
+  - `frames_in_cycle(start, end, cycleStart, cycleFrames, rate)` ->
+    `{offset, count}`: the one place where a signed 64-bit frame position
+    meets a cycle's `nframes_t`, tested on its own.
+  Where it meets what is above: the int64_t point and "the raw constructor
+  private, named factories" are the same goal as the revision goal's first
+  point. `frames_in_cycle()` takes the place of "one call for
+  `to_nframes(frame_*(...))` (8 sites)". Two conflicts:
+  `from_frames()` has two overloads today (`nframes_t` and `uint64_t`),
+  against "no overloads on several integer types"; and the
+  `Q_ASSERT_X` count is outdated, since `timeline-index` added one to every
+  arithmetic operator (now 18 more), and they move to support's own assert
+  macro with the rest.
 - **T13 (medium): clocks.** One function per domain: monotonic for intervals
   (driver cycles, scheduler, rings, autorepeat, profiling), wall time only
   where stored; stored times in UTC (backup file name, session log header).
@@ -427,6 +458,115 @@ Other open tasks:
 - **T39 Zoom state into a controller** (branch 3); **PlayHeadMove as preview →
   commit**; **feedback for targeted items**; **waveform presentation logic to
   the model** (with the Qt Quick canvas); **waveform display modes**.
+- **T148 An action scope in the edit domain; no `TRt` type outside core
+  and audioruntime** (Remon, 2026-11-12; milestone: the controller
+  migration, `TCommand` to controllers, branch 3). `principles.md`: a
+  user action that changes something the audio thread reads is one
+  transaction, which a controller opens through an action scope named in
+  the edit domain, a thin wrapper around `TRtTransaction`. Not before:
+  - the action scope comes with the first controller that changes
+    something the audio thread reads;
+  - the places that use `TRtTransaction` directly move onto it as their
+    commands become controllers, not as a separate pass: in
+    `src/commands` `CommandGroup.cpp`, `Fade.cpp`, `MoveCurveNode.cpp`,
+    `TAddRemoveCommand.h/.cpp`, `TFadeRangeCommand.cpp`;
+  - `src/sheetcanvas/dialogs/AudioClipEditDialog.cpp` (six edits, each
+    in its own transaction) and `src/traverso/TMainWindow.cpp` (the
+    marker move of an import, through `TAddRemoveCommand`'s
+    `TRtTransaction&`): they move when their actions go through
+    controllers.
+  Done when no file outside core and audioruntime includes a `TRt` type.
+- **T149 `TAudioTrack::get_end_location()`: the end of the clip that ends
+  last** (Fable 2026-11-12, finding 14; low). **Done on `timeline-index`
+  (2026-11-13, Remon's work order step 2): `TTimeLineEntityIndex::latest_end()`,
+  tested.** It returns the end of the last-starting clip
+  (`sorted_clips().back()->get_location_end()`), wrong when an earlier,
+  longer clip ends later. Pre-existing, ported as is in step 5. Rank set by
+  the agent: Remon to place it. Done when it returns the latest end of
+  the track's clips.
+- **T150 One audio thread watchdog, as a thread, not a GUI timer**
+  (Remon, 2026-11-13; rank: Remon to place). Today there are two:
+  `WatchDogThread` in `TAudioDeviceThread.cpp` (SCHED_FIFO 90, every 5 s,
+  `SIGABRT`; only for the drivers that run in `TAudioDeviceThread`: ALSA,
+  Dummy, PortAudio) and the `QTimer` of `TAudioDevice` (2c23ef7a,
+  2026-10-15: no cycle for 2 s, switch to Dummy). The timer runs on the GUI
+  thread: a busy GUI checks late and then judges the whole blocked time.
+  In the perf runs of 2026-11-13 a 4.7 s project load at 64 frames tripped
+  it every time (PipeWire's stream could not start meanwhile, T151); its
+  commit message's "a busy GUI no longer counts" is wrong. One watchdog
+  thread for every driver, started by `TAudioDevice`, reading
+  `m_cycleCount`:
+  - it judges only while the driver should deliver cycles: after the
+    first cycle, and not while the stream is paused by the server (a rate
+    or device switch, Bluetooth, suspend; a state the driver sets);
+  - a start-up time-out of its own for a stream that never runs;
+  - the reaction (Remon, 2026-11-13): a driver that stalls is replaced
+    by the Dummy driver, through the GUI thread (`set_parameters()`);
+    when the Dummy driver stalls too, the application exits at once,
+    without saving the project: at that point it is most likely a memory
+    bug, and the application must let go of everything;
+  - a priority it cannot get is reported (today `pthread_setschedparam()`
+    fails silently).
+  Done when the GUI timer and `WatchDogThread` are gone, one thread
+  watches every driver, and a GUI blocked for seconds trips nothing.
+- **T151 PipeWire: the main loop in a thread of its own
+  (`pw_thread_loop`)** (Remon, 2026-11-13; rank: Remon to place). Today
+  `pw_loop_new()` with its fd on a `QSocketNotifier` iterates the main
+  loop on the GUI thread (`TPipeWireDriver.cpp` 94, 222–226), so a busy
+  GUI keeps a stream from connecting or starting and delays every state
+  change. With `pw_thread_loop` the GUI takes the loop's lock only around
+  its calls (`setup()`, `start()`/`stop()`, the destructor); the loop's
+  events go to the GUI thread as queued signals (the state callback's
+  `driverSetupMessage` already is one). In the same task: a core listener
+  (error, disconnect), so a PipeWire server that goes away is noticed
+  (`pipewireShutDown` is connected in `TAudioDevice.cpp` but never
+  emitted). Not in it: `param_changed` (a rate change by the server is
+  not handled; a task of its own when needed). Done when a project load
+  of seconds does not delay the stream's start.
+- **T152 A memory pool for locked audio memory, in the ioscheduler**
+  (Remon, 2026-11-13; rank: Remon to place). Today every slot of every
+  stream allocates and `mlock()`s its own `TRealTimeChannelBuffer` per
+  channel (`TBufferedAudioStream::prepare_ring_buffers()`,
+  `TQueueBufferSlot`): 1 s per stream, `rate / bufferSize` slots. With
+  2000 clips at 48 kHz / 64 frames that is about 3 million `new` +
+  `mlock()` calls on about 750 MB, 4.7 s of GUI thread at project load
+  (Release; profile 2026-11-13: half of the GUI thread's samples under
+  the slot constructor, most of them in the kernel), and again at a
+  buffer size change and at the close. Remon's design: a pool in the
+  ioscheduler that allocates and locks memory in chunks of huge pages;
+  every locked buffer of the stream readers and writers asks the pool
+  instead of allocating itself. An interim solution for the number of
+  allocations, so for the load time; not for the amount of memory in
+  use, which stays as it is. Done when a stream's buffers come from the
+  pool and the load at 64 frames no longer scales with the slot count.
+- **T153 `-ffp-contract=off` project-wide** (Remon, 2026-11-14; rank: Remon
+  to place). Same bits on every platform; needed once reference renders are
+  compared across platforms. Costs a little speed on ARM, nothing on x86-64
+  today (GCC builds `-std=gnu++23`, default `-ffp-contract=fast`; there is no
+  FMA to contract into without `-mfma`; on ARM64 FMA is always there).
+- **T154 The `audio_recorder` test fails rarely under parallel ctest**
+  (Remon, 2026-11-14; rank: Remon to place). Assert "TSMP: event from other
+  than GUI thread" (`TAudioThreadMessageQueue::post_gui_event()`), seen once
+  on `pan-law` (GCC Debug, full `ctest -j6`), 20 runs alone green. Treat it
+  as a possible real bug:
+  1. reproduce in a loop and count;
+  2. log the sending thread and a stack in the assert (test build only);
+  3. only if the test never created the queue on its main thread, add
+     `tsmp()` at the start of its `main()` and show the loop no longer
+     fails over the same number of runs. If the event comes from recorder
+     code on another thread, it is a recorder bug.
+  Related: the TSan data race in the same test
+  (`TBufferedAudioStreamWriter::set_recording()` written on the GUI thread,
+  read by the I/O thread; `reports/night-2026-11-14.md`).
+- **T155 `TAudioTrack::process()`: a stale comment and the pre-fader
+  plugins' result** (Remon, 2026-11-14; rank: Remon to place). The comment
+  "Get the render bus from sheet, a bit hackish" describes code that is
+  gone; and the pre-fader plugins don't count in `processResult`, so a
+  plugin tail without clips skips the meters and the post sends. Is that
+  intended?
+- **T156 Sends rebuild: pre-fader sends tap after the pre-fader plugins**
+  (Remon, 2026-11-14; rank: Remon to place). Today they tap before them.
+  Sends were never released, so free to change.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
@@ -444,15 +584,43 @@ Other open tasks:
   and the bounce shift (Fable 2026-11-11, finding 3).
 - **T42 Project file converter**: upgrade when the version is bumped; removes the
   default fades of older versions.
-- **T43 Gain ramp of the fader**: a click-free fader change. Mute and
-  solo ramp through `TGainRamp` (T142, `night/mute-ramp`); start, stop and
-  seek are T143. Not checked yet whether a fader change clicks today.
-  The clip still cuts hard at gain 0 (`TAudioClip::process()`, the check
-  `TFloatCompare::is_zero(m_audio.get_gain())` returns 0): a plain read
-  of the GUI-written gain, a click when the fader crosses 0; T142 removed
-  the same cut from the bus track (Fable 2026-11-11, finding 11). The
-  ramp state per transport (multi-transport §9.3) is dropped (Remon
-  2026-11-11: no second pass per cycle).
+- **T43 Gain ramp: click-free mute, solo and fader.**
+  - Mute and solo: done (`TGainRamp` in `TAudioProcessingNode`, 20 ms;
+    T142, `night/mute-ramp`). Start, stop and seek are T143.
+  - Fader, still to do (Remon, 2026-11-14):
+    1. `GainEnvelope::m_gain` becomes a `TRtAtomic<float>`, read once per
+       cycle. Today it is a plain float written by the GUI (`set_gain()`)
+       and read in the audio thread (`process_gain()`, and the gain-zero
+       check in `TAudioClip::process()`): the same race pan had (T145).
+    2. The fader is the second user of `TValueSmoother`, with the same
+       glide rule as pan. In `process_gain()`:
+
+           Situation                    Fader
+           settled, with curve          curve->process(..., gain), as now
+           settled, without curve       apply_gain_to_buffers(gain), as now
+           gliding, with curve          curve->process(..., 1.0f), then
+                                        smoother.apply() on the buffer
+           gliding, without curve       smoother.apply() only
+
+       While gliding the curve gets gain 1.0f, otherwise the gain is
+       applied twice. The smoother smooths only the manual gain, never the
+       curve: automation must play exactly as drawn. Settled paths are the
+       code of today, so old projects stay bit-identical.
+    3. Remove `set_gain_animated()` and its `QPropertyAnimation` (and the
+       `gain` `Q_PROPERTY`, which has no other user) from
+       `TAudioProcessingNode`; its callers (`TFaderCommand::do_action()`,
+       `undo_action()`) use `set_gain()`. The smoother makes a gain jump
+       click-free; a view that wants a visible slide animates itself.
+       Investigation: `reports/pan-2026-11-13/gain-animation-report.md`
+       (main repo).
+  - Tests: a gain jump with automation (the level after the glide equals
+    the settled path's); a jump without automation; old project render
+    byte-identical; a glide towards 1 still multiplies until it ends.
+  - Still open, seen before: the clip cuts hard at gain 0
+    (`TAudioClip::process()`, the gain-zero check, `is_nearly_zero()` on a
+    plain read of the GUI-written gain), a click when the fader crosses 0;
+    T142 removed the same cut from the bus track (Fable 2026-11-11,
+    finding 11).
 - **T45 Encode settings come with sane defaults** (proposed low; Remon
   2026-10-28): whoever makes a `TAudioEncodeSettings` is forced to start from
   sane defaults, never undefined; what the user then chooses is the user's.
@@ -1609,6 +1777,53 @@ From the GPU waveform test program, clip edges in variant A (branch
   callers of `set_transport_location()` while recording (`TSheetView.cpp:839`,
   `TTransport`, `TTimeLineRulerView.cpp:234`). Overlap: T134 (the
   transport's requested state).
+- **T145 The gain as a `TRtAtomic<float>` in `TAudioProcessingNode`**
+  (Remon, 2026-11-12; the first of T145–T147; milestone: the clip's
+  audio-thread fields, after `timeline-index`). An existing race, so a
+  silent error: `TAudioClip::process()` and the tracks read the gain
+  through `TAudioProcessingNode::get_gain()` (the fader), a plain field
+  the GUI writes. The same pattern as the mute target
+  (`m_muteGainTarget`): the GUI sets it in the transaction of the user
+  action, the audio thread reads `rt_value()`. Found in the inventory of
+  `timeline-index` step 1. Also on this list (Remon, 2026-11-13): the
+  track's `m_isArmed`, a plain `bool` the GUI writes and the audio thread
+  reads (`TAudioTrack::process()`, `armed()`). Confirmed 2026-11-14: the
+  gain is `GainEnvelope::m_gain`, a plain `float`
+  (`src/plugins/native/GainEnvelope.h:56`), read on the audio thread through
+  `TAudioProcessingNode::get_gain()`. Together with T43: the animated gain
+  (`set_gain_animated()`) goes once the gain is atomic and glides.
+- **T146 The clip's read source on the audio thread** (Remon, 2026-11-12;
+  milestone: `TRecordingSession`, T136). An existing race, so a silent
+  error: `TAudioClip::process()` reads `m_readSource` and
+  `m_isReadSourceValid`, plain fields that `set_audio_source()` changes on
+  the GUI thread, also when a recording finishes and the clip gets its
+  source. Wanted: the source swap published to the audio thread, the old
+  source freed after a grace period (on a non-real-time thread). Found in
+  the inventory of `timeline-index` step 1. With it (Remon, 2026-11-13):
+  the source in the clip's `ProcessView` (its channel count, its
+  validity, the reader pointer), so `process()` reads the source only
+  through the view.
+- **T147 The stream reader's window as a snapshot for the DiskIO thread**
+  (Remon, 2026-11-12; milestone: the DiskIO work after `timeline-index`).
+  An existing race, so a silent error: `TBufferedAudioStreamReader`'s
+  `m_streamStart`, `m_streamEnd` (`set_stream_location_window()`, from
+  `TAudioClip::sync_location_to_stream()` on every `locationChanged`) and
+  `m_sourceStartLocation` (`set_source_start_location()`) are written by
+  the GUI and read by the DiskIO thread (`rb_seek_to_transport_location()`,
+  `transport_in_window()`, `disk_state()`, `process_realtime_buffers()`).
+  Not the audio thread's `ProcessView`: another reader, another owner.
+  Found in the inventory of `timeline-index` step 1.
+  The clip's `m_track` on the audio thread (`TAudioClip::process()` reads
+  `m_track->get_process_bus()`, the pointer set by `set_track()` on the
+  GUI thread) is no task of its own: it is step 5 of the clip plan
+  (2026-11-06, updated 2026-11-12): `TAudioClip::process()` gets what it
+  needs passed in (the buses, through the `TProcessContext`) instead of
+  reaching them through `m_track`. Goal: `m_track` out of the audio path,
+  which removes the `m_track` race and the track dependency in the hot
+  path. The "audible flag" of the original plan is no longer needed: mute
+  is the node's gain ramp. Also in step 5 (Remon, 2026-11-13): silence
+  clips and clips with an invalid or inactive source out of `process()`
+  itself; they are not playable, so not in the track's clip schedule.
 - **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
   (Remon, 2026-11-11; milestone *core headless*). From the track
   process-callback PoC (`doc/design/track-process-callbacks.md`): two tests
@@ -1711,6 +1926,14 @@ From the GPU waveform test program, clip edges in variant A (branch
     disarming a track during a take means (punch-out, or ignored until the
     stop). Today the recorder runs while it is attached, armed or not; mute
     does not affect it (`doc/decisions.md`, the fix of 2026-11-11).
+    Edge case (Fable 2026-11-12, finding 1): a take that cannot start.
+    Check first, then create: whether the folder is writable and the
+    input has channels is checked before a clip exists, and a failure is
+    reported (CLAUDE.md), so nothing has to be cleaned up. Today
+    `TSheet::start_recording()` makes the clip first and destroys it
+    inside the open transaction when `start_take()` fails; since
+    2026-11-13 the clip's publishables withdraw themselves from it
+    (`~TRtPublishable()`), so that is safe, but not the design.
 - **Note for `TClip`** (Remon, 2026-11-06; `TClip` is planned in his
   brainstorm "Traverso begrippen voor tools, edits en de virtuele cursor",
   § Klassen en ids: `TTimeLineEntity` → `TSplitableTimeLineEntity` → a thin
@@ -1800,6 +2023,13 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     directories: 20 runs alone and a full `ctest -j6` green, on both.
   - **Not reproduced:** passed 25 times on its own, 3 full `ctest -j8`
     runs, and 150 runs under full CPU load (12 busy loops on 12 cores).
+  - **Seen a third time** (2026-11-13 about 22:09, branch `timeline-index`
+    at the rename to `TTimeLineEntityIndex`, Clang Debug, full `ctest -j6`
+    right after the GCC build): the same check, `the reader is not starved
+    by the writer: FAILED`, the rest ok. Output kept in
+    `reports/night-2026-11-13/tS4-clang-failed.log` and
+    `tS4-clang-LastTest.log` (on that branch's worktree, not committed).
+    Then 10 runs alone and a full `ctest -j6` green.
   - **First suspect, timing under load:** the estimator checks
     (`TTransportPositionEstimator`) take fixed times as arguments and use
     no clock. The clock is in the seqlock test

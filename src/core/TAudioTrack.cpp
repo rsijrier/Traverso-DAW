@@ -83,11 +83,6 @@ void TAudioTrack::init()
     m_processBus = m_sheet->get_render_bus();
 }
 
-void TAudioTrack::sort_clips()
-{
-    std::stable_sort(m_clips.begin(), m_clips.end(), TSplitableTimeLineEntity::starts_before);
-}
-
 QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
 {
     QDomElement node = doc.createElement("Track");
@@ -96,12 +91,15 @@ QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
     node.setAttribute("numtakes", m_numtakes);
     node.setAttribute("showclipvolumeautomation", m_showClipVolumeAutomation);
     node.setAttribute("InputBus", m_busInName);
+    // Mono or stereo, as made (the new-track dialog): the pan law pans a
+    // mono track with equal power
+    node.setAttribute("channelcount", m_channelCount);
 
 
     if (! istemplate ) {
         QDomNode clips = doc.createElement("Clips");
 
-        for(TAudioClip* clip: m_clips) {
+        for(TAudioClip* clip: sorted_clips()) {
             if (clip->get_length() == qint64(0)) {
                 PERROR("Clip length is 0! This shouldn't happen!!!!");
                 continue;
@@ -120,11 +118,7 @@ QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
 
 TTimeRef TAudioTrack::get_end_location() const
 {
-    TTimeRef endLocation{};
-    if (!m_clips.isEmpty()) {
-        endLocation = m_clips.last()->get_location_end();
-    }
-    return endLocation;
+    return m_clips.latest_end();
 }
 
 
@@ -136,6 +130,11 @@ int TAudioTrack::set_state( const QDomNode & node )
 
     m_numtakes = e.attribute( "numtakes", "").toInt();
     m_showClipVolumeAutomation = e.attribute("showclipvolumeautomation", nullptr).toInt();
+    // A project file from before had no channel count for an audio track:
+    // stereo, as it loaded then, so it keeps its balance and its two Jack ports
+    bool ok = false;
+    const int channelCount = e.attribute("channelcount", "2").toInt(&ok);
+    set_channel_count(ok && channelCount >= 1 ? channelCount : 2);
 
     QDomElement ClipsNode = node.firstChildElement("Clips");
     QList<TAudioClip*> clipsToAdd;
@@ -246,8 +245,10 @@ void TAudioTrack::detach_recorder(TRtTransaction& transaction)
 void TAudioTrack::take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction)
 {
     Q_ASSERT(clip->get_track() == this);
+    // The finished take plays: into the clip schedule, in the transaction that
+    // also detaches the recorder
     clip->take_file_written(source);
-    build_process_callbacks(transaction);
+    clip_playability_changed(transaction);
 }
 
 void TAudioTrack::set_armed( bool armed )
@@ -302,11 +303,9 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     // or buffers located on the heap...
     m_processBus->silence_buffers();
 
-    float panFactor;
 
-
-    // The recorder of a take, and the clips that play
-    // into the process bus (build_process_callbacks())
+    // The call graph (build_process_callbacks()): the take's recorder while it
+    // records, then process_clips(), all into the process bus
     for (const TProcessCallBack& callback : m_processCallbacks.rt_value()) {
         processResult |= callback(context);
     }
@@ -319,16 +318,8 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     m_audio.get_plugin_chain()->process_pre_fader(m_processBus, nframes);
 
 
-    // Apply PAN
-    if ( (m_processBus->get_channel_count() >= 1) && (m_audio.get_pan() > 0) )  {
-        panFactor = 1 - m_audio.get_pan();
-        m_processBus->get_buffer(0).apply_gain_to_buffer(nframes, panFactor);
-    }
-
-    if ( (m_processBus->get_channel_count() >= 2) && (m_audio.get_pan() < 0) )  {
-        panFactor = 1 + m_audio.get_pan();
-        m_processBus->get_buffer(1).apply_gain_to_buffer(nframes, panFactor);
-    }
+    // The pan point: after the pre-fader plugins, before the fader
+    m_audio.apply_pan(context, m_processBus, nframes);
 
     // Apply fader Gain/envelope
     m_audio.get_fader()->process_gain(m_processBus, startLocation, endLocation, nframes, m_processBus->get_channel_count());
@@ -376,14 +367,14 @@ TCommand* TAudioTrack::toggle_arm()
 
 bool TAudioTrack::get_export_range(TTimeRef& trackExportStartLocation, TTimeRef& trackExportEndLocation )
 {
-    if(m_clips.isEmpty()) {
+    if(sorted_clips().empty()) {
         return false;
     }
 
     trackExportStartLocation = TTimeRef::max_length();
     trackExportEndLocation = TTimeRef();
 
-    for(TAudioClip* clip : m_clips) {
+    for(TAudioClip* clip : sorted_clips()) {
         if (! clip->audio()->is_muted() ) {
             if (clip->get_location_end() > trackExportEndLocation) {
                 trackExportEndLocation = clip->get_location_end();
@@ -400,19 +391,14 @@ bool TAudioTrack::get_export_range(TTimeRef& trackExportStartLocation, TTimeRef&
 
 TAudioClip* TAudioTrack::get_clip_after(const TTimeRef& pos) const
 {
-    for(TAudioClip* clip : m_clips) {
-        if (clip->get_location_start() > pos) {
-            return clip;
-        }
-    }
-    return nullptr;
+    return m_clips.first_starting_after(pos);
 }
 
 TAudioClip *TAudioTrack::get_audio_clip_after(TAudioClip *audioClip) const
 {
-    auto index = m_clips.indexOf(audioClip);
-    if (index >= 0 && (index + 1) < m_clips.size()) {
-        return m_clips.at(index + 1);
+    const auto at = std::find(sorted_clips().begin(), sorted_clips().end(), audioClip);
+    if (at != sorted_clips().end() && at + 1 != sorted_clips().end()) {
+        return *(at + 1);
     }
 
     return nullptr;
@@ -420,9 +406,9 @@ TAudioClip *TAudioTrack::get_audio_clip_after(TAudioClip *audioClip) const
 
 TAudioClip *TAudioTrack::get_audio_clip_before(TAudioClip *audioClip) const
 {
-    auto index = m_clips.indexOf(audioClip);
-    if ((index - 1) >= 0) {
-        return m_clips.at(index - 1);
+    const auto at = std::find(sorted_clips().begin(), sorted_clips().end(), audioClip);
+    if (at != sorted_clips().end() && at != sorted_clips().begin()) {
+        return *(at - 1);
     }
 
     return nullptr;
@@ -431,79 +417,110 @@ TAudioClip *TAudioTrack::get_audio_clip_before(TAudioClip *audioClip) const
 
 TAudioClip* TAudioTrack::get_clip_before(const TTimeRef& pos) const
 {
-    TTimeRef shortestDistance = TTimeRef::max_length();
-    TAudioClip* nearest = nullptr;
-
-    for(TAudioClip* clip : m_clips) {
-        if (clip->get_location_start() < pos) {
-            TTimeRef diff = pos - clip->get_location_start();
-            if (diff < shortestDistance) {
-                shortestDistance = diff;
-                nearest = clip;
-            }
-        }
-    }
-
-    return nearest;
+    return m_clips.last_starting_before(pos);
 }
 
 
 TAudioClip *TAudioTrack::get_clip_at_location(const TTimeRef &location) const
 {
-    for(TAudioClip* clip : m_clips) {
-        if (clip->get_location_start() < location && clip->get_location_end() > location) {
-            return clip;
-        }
-    }
-    return nullptr;
+    return m_clips.first_covering(location);
 }
 
-void TAudioTrack::clip_position_changed(TAudioClip* clip)
+void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transaction)
 {
-    // Clips that are not (yet) on this track, e.g. while a split prepares its
-    // new clips, don't affect the order of this track's clips.
-    // A changed position is a complete change on its own; called during a
-    // larger change, this transaction joins that one.
+    // The one gate for a clip whose track is set but which is not on it
     if (m_clips.contains(clip)) {
-        sort_clips();
-        TRtTransaction transaction;
-        build_process_callbacks(transaction);
+        if (!clip->is_moving()) {
+            m_clips.resort();
+        }
+        m_rtClipSchedule.mark_changed(transaction);
     }
+}
+
+void TAudioTrack::clip_playability_changed(TRtTransaction& transaction)
+{
+    clips_changed(transaction);
+}
+
+void TAudioTrack::clips_changed(TRtTransaction& transaction)
+{
+    set_sources_active();
+    m_rtClipSchedule.mark_changed(transaction);
+}
+
+std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clip_schedule() const
+{
+    // What it is for: the list the audio thread walks, made from m_clips.
+    //
+    // What is in it:
+    //   - every clip that can play (is_playable()), with its start and end now;
+    //   - as the callback: the clip's process().
+    //
+    // Why build() sorts again: during a drag with SyncDuringDrag, m_clips is
+    // not resorted until the drop, so its order can be wrong here.
+    std::vector<TScheduledClip> entries;
+    entries.reserve(m_clips.size());
+    for (TAudioClip* clip : m_clips.entities()) {
+        if (clip->is_playable()) {
+            entries.push_back(TScheduledClip{clip->location().get_start(), clip->location().get_end(),
+                                                       TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip)});
+        }
+    }
+    return TClipSchedule::build(std::move(entries));
+}
+
+void TAudioTrack::set_sources_active()
+{
+    for (TAudioClip* clip : m_clips.entities()) {
+        clip->set_source_active(clip->is_playable());
+    }
+}
+
+int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
+{
+    const TClipSchedule* schedule = m_rtClipSchedule.rt_snapshot();
+    // The cycle's range as low and high: the same in both play directions
+    const TTimeRef start = context.get_start_location();
+    const TTimeRef end = context.get_end_location();
+    const TTimeRef low = std::min(start, end);
+    const TTimeRef high = std::max(start, end);
+
+    int result = 0;
+    // The search is generous at the edges; the clip's own rounding decides
+    schedule->window(low, high, [&](const TScheduledClip& entry) T_REALTIME_SAFE { result |= entry.process(context); });
+    return result;
 }
 
 void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                                       TRtTransaction& transaction)
 {
     for (auto* clip : clipsToRemove) {
-        m_clips.removeAll(clip);
+        m_clips.remove(clip);
         clip->removed_from_track();
         emit audioClipRemoved(clip);
     }
 
     for (auto* clip : clipsToAdd) {
-        m_clips.append(clip);
-        sort_clips();
         clip->set_track(this);
+        m_clips.insert(clip);
         emit audioClipAdded(clip);
     }
-    build_process_callbacks(transaction);
+
+    // Once for the whole mutation: set_sources_active() walks every clip,
+    // so once per clip is quadratic when a track loads
+    if (!clipsToRemove.isEmpty() || !clipsToAdd.isEmpty()) {
+        clips_changed(transaction);
+    }
 }
 
 void TAudioTrack::build_process_callbacks(TRtTransaction& transaction)
 {
     std::vector<TProcessCallBack> callbacks;
-    callbacks.reserve(size_t(m_clips.size()) + 1);
+    callbacks.reserve(2);
     if (m_recorder) {
         callbacks.push_back(TProcessCallBack::from_method<TAudioRecorder, &TAudioRecorder::process>(m_recorder));
     }
-    for (TAudioClip* clip : std::as_const(m_clips)) {
-        const bool plays = clip->is_playable();
-        // A clip's source reads from disk exactly while the clip is in them
-        clip->set_source_active(plays);
-        if (plays) {
-            callbacks.push_back(TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip));
-        }
-    }
+    callbacks.push_back(TProcessCallBack::from_method<TAudioTrack, &TAudioTrack::process_clips>(this));
     m_processCallbacks.set(std::move(callbacks), transaction);
 }
 

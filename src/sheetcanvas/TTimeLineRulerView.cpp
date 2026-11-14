@@ -230,7 +230,7 @@ TCommand* TTimeLineRulerView::playhead_to_marker()
     update_softselected_marker(cpointer().on_first_input_event_scene_pos());
 
     if (m_blinkingMarker) {
-        m_sv->get_sheet()->set_transport_location(m_blinkingMarker->get_marker()->get_location()->get_start());
+        m_sv->get_sheet()->set_transport_location(m_blinkingMarker->get_marker()->location().get_start());
         return nullptr;
     }
 
@@ -354,11 +354,11 @@ TTimeLineMarkerView* TTimeLineRulerView::get_marker_view_after(const TTimeRef &l
 {
     // FIXME: only keep this list sorted if markers are added/moved??
     std::sort(m_markerViews.begin(), m_markerViews.end(), [&](TTimeLineMarkerView* left, TTimeLineMarkerView* right) {
-        return left->get_marker()->get_location()->get_start() < right->get_marker()->get_location()->get_start();
+        return left->get_marker()->location().get_start() < right->get_marker()->location().get_start();
     });
 
     foreach(TTimeLineMarkerView* markerView, m_markerViews) {
-        if (markerView->get_marker()->get_location()->get_start() > location) {
+        if (markerView->get_marker()->location().get_start() > location) {
             return markerView;
         }
     }
@@ -369,12 +369,12 @@ TTimeLineMarkerView* TTimeLineRulerView::get_marker_view_before(const TTimeRef &
 {
     // FIXME: only keep this list sorted if markers are added/moved??
     std::sort(m_markerViews.begin(), m_markerViews.end(), [&](TTimeLineMarkerView* left, TTimeLineMarkerView* right) {
-        return left->get_marker()->get_location()->get_start() < right->get_marker()->get_location()->get_start();
+        return left->get_marker()->location().get_start() < right->get_marker()->location().get_start();
     });
 
     for (int i=m_markerViews.size() - 1; i>= 0; --i) {
         TTimeLineMarkerView* markerView = m_markerViews.at(i);
-        if (markerView->get_marker()->get_location()->get_start() < location) {
+        if (markerView->get_marker()->location().get_start() < location) {
             return markerView;
         }
     }

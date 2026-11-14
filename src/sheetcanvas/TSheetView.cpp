@@ -183,7 +183,7 @@ TSheetView::~TSheetView()
 void TSheetView::scale_factor_changed( )
 {
 	qreal zoom = m_session->get_hzoom();
-    if (TFloatCompare::is_zero(zoom)) {
+    if (TFloatCompare::is_nearly_zero(zoom)) {
 //		PERROR("Session %s return 0 hzoom factor!", m_session->get_name().toLatin1().data());
 		// Woopsy, zoom can't be zero, if we allow that, timeref_scalefactor
 		// will be zero too, and we use timeref_scalefactor as a divider so...:
@@ -1039,7 +1039,7 @@ void TSheetView::browse_to_marker_view(TTimeLineMarkerView *markerView)
 		}
 	}
 
-    set_canvas_cursor_location(TTimeRef(markerView->get_marker()->get_location()->get_start()), m_contextPointer->scene_y());
+    set_canvas_cursor_location(TTimeRef(markerView->get_marker()->location().get_start()), m_contextPointer->scene_y());
 
 	contexts.prepend(markerView);
     m_contextPointer->set_active_context_items_by_keyboard_input(contexts);

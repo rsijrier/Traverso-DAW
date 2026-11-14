@@ -109,17 +109,8 @@ int TBusTrack::process(TProcessContext &context) T_REALTIME_SAFE
 
     m_audio.get_plugin_chain()->process_pre_fader(m_processBus, nframes);
 
-    float panFactor;
-
-    if ( (m_processBus->get_channel_count() >= 1) && (m_audio.get_pan() > 0) )  {
-        panFactor = 1 - m_audio.get_pan();
-        m_processBus->get_buffer(0).apply_gain_to_buffer(nframes, panFactor);
-    }
-
-    if ( (m_processBus->get_channel_count() >= 2) && (m_audio.get_pan() < 0) )  {
-        panFactor = 1 + m_audio.get_pan();
-        m_processBus->get_buffer(1).apply_gain_to_buffer(nframes, panFactor);
-    }
+    // The pan point: after the pre-fader plugins, before the fader
+    m_audio.apply_pan(context, m_processBus, nframes);
 
     m_audio.get_fader()->process_gain(m_processBus, startLocation, endLocation, nframes, m_processBus->get_channel_count());
 

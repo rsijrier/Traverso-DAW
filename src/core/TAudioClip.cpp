@@ -279,12 +279,12 @@ void TAudioClip::toggle_lock()
     emit lockChanged();
 }
 
-void TAudioClip::process_callbacks_changed()
+void TAudioClip::playability_changed()
 {
     if (m_track) {
         // Joins the transaction of a larger change, if one is open
         TRtTransaction transaction;
-        m_track->build_process_callbacks(transaction);
+        m_track->clip_playability_changed(transaction);
     }
 }
 
@@ -308,6 +308,9 @@ void TAudioClip::removed_from_track()
 
 void TAudioClip::set_left_edge(const TTimeRef &location)
 {
+    // The source start and the position change together: one transaction,
+    // so the audio thread never sees the new source start at the old start
+    TRtTransaction transaction;
     TTimeRef newLeftLocation = location;
 
     if (newLeftLocation < TTimeRef()) {
@@ -342,8 +345,16 @@ void TAudioClip::set_left_edge(const TTimeRef &location)
     emit edgeMoved(true);
 }
 
+void TAudioClip::move_cut(TAudioClip& left, TAudioClip& right, const TTimeRef& location)
+{
+    TRtTransaction transaction;
+    left.set_right_edge(location);
+    right.set_left_edge(location);
+}
+
 void TAudioClip::set_right_edge(const TTimeRef &location)
 {
+    TRtTransaction transaction;
     TTimeRef newRightLocation = location;
 
     if (newRightLocation < TTimeRef()) {
@@ -363,7 +374,7 @@ void TAudioClip::set_right_edge(const TTimeRef &location)
         set_source_end_location( m_sourceEndLocation + movingToRight );
         set_track_end_location( get_location_end() + movingToRight );
 
-    } else if (newRightLocation < m_location->get_end()) {
+    } else if (newRightLocation < m_location.get_end()) {
 
         TTimeRef availableTimeLeft = source_range_length();
 
@@ -409,22 +420,44 @@ void TAudioClip::move_to_location(const TTimeRef& location)
     // Start and end at once: a reader of the length between the two would
     // see the old end with the new start
     m_audio.get_fader()->get_curve()->set_start_offset(location);
-    m_location->set_range(location, location + source_range_length());
+    m_location.set_range(location, location + source_range_length());
 
     location_set();
 }
 
 void TAudioClip::set_track_end_location(const TTimeRef& location)
 {
-    m_location->set_end(location);
+    m_location.set_end(location);
     location_set();
 }
 
 void TAudioClip::location_set()
 {
+    // Every position change ends here. The new position goes to the audio
+    // thread (publish_process_view()), during a drag only when the clip is
+    // heard while dragged (SyncDuringDrag). Otherwise the drop publishes it
+    // once (set_as_moving(false)).
+    if (!m_isMoving || m_syncDuringDrag) {
+        publish_process_view();
+    }
+
+    // The snap list is updated after the drop only (the track's order too, in
+    // clip_position_changed())
     if ( (!is_moving()) && m_track) {
         get_sheet()->get_snap_list()->mark_dirty();
-        m_track->clip_position_changed(this);
+    }
+}
+
+void TAudioClip::publish_process_view()
+{
+    // Joins the transaction of the user action when one is open
+    TRtTransaction transaction;
+    m_processView.set(ProcessView{m_location.get_start(), m_location.get_end(), m_sourceStartLocation}, transaction);
+    // The track's clip schedule in the same transaction: one user action,
+    // one cycle. And the track's index (m_clips) back in order, unless the
+    // clip is being dragged
+    if (m_track) {
+        m_track->clip_position_changed(this, transaction);
     }
 }
 
@@ -463,7 +496,6 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
 
     nframes_t nframes = context.get_nframes_to_process();
     const TTimeRef startLocation = context.get_start_location();
-    const TTimeRef endLocation = context.get_end_location();
     AudioBus* bus = context.get_ringbuffer_read_bus();
 
     if (!m_isReadSourceValid) {
@@ -474,13 +506,12 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
         return 0;
     }
 
-    if (TFloatCompare::is_zero(m_audio.get_gain())) {
+    if (TFloatCompare::is_nearly_zero(m_audio.get_gain())) {
         return 0;
     }
 
-    if ((startLocation >= m_location->get_end()) || (endLocation <= m_location->get_start())) {
-        return 0;
-    }
+    // The position, once: nothing else of it is read on this thread
+    const ProcessView& view = m_processView.rt_value();
 
     Q_ASSERT(m_track);
     Q_ASSERT(m_readSource);
@@ -491,15 +522,20 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     // the rest is not played until the routing knows where they go
     const uint channelcount = std::min(get_channel_count(), bus->get_channel_count());
 
-    // The clip's frames in this cycle, from offset to end: its start and its
-    // end rounded onto the cycle's frames, with the one rounding the stream
-    // reader fills its slots with (TTimeRef::frame_nearest()). A clip whose
-    // first frame rounds into the next cycle has none in this one, nor one
-    // whose end rounds to the start of this one: the stream reader decides
-    // the same of the same times, so offset < nframes and framesToProcess > 0
-    // hold by construction.
-    const qint64 first = TTimeRef::frame_nearest(m_location->get_start() - startLocation, outputRate);
-    const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(m_location->get_end() - startLocation, outputRate), nframes);
+    // Which frames of this cycle belong to the clip: from offset, framesToProcess
+    // of them.
+    //
+    // How: the clip's start and end, as positions in this cycle, rounded to a
+    // frame with frame_nearest(). That is the same rounding the stream reader
+    // uses when it fills its slots, so the clip and its reader always agree on
+    // which frame is the first.
+    //
+    // No frames in this cycle when:
+    //   - the first frame rounds into the next cycle, or
+    //   - the end rounds to the start of this cycle (or before).
+    // Otherwise offset < nframes and framesToProcess > 0, as the assert checks.
+    const qint64 first = TTimeRef::frame_nearest(view.start - startLocation, outputRate);
+    const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(view.end - startLocation, outputRate), nframes);
     if (first >= qint64(nframes) || end <= std::max<qint64>(first, 0)) {
         return 0;
     }
@@ -507,7 +543,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     const nframes_t framesToProcess = TTimeRef::to_nframes(end) - offset;
     Q_ASSERT(offset < nframes && framesToProcess > 0 && offset + framesToProcess <= nframes);
 
-    fileLocation = (startLocation - m_location->get_start() + m_sourceStartLocation);
+    fileLocation = (startLocation - view.start + view.sourceStart);
     if (offset != 0) {
         TLOG_RT_D("clip", "file location with offset {}", offset);
     }
@@ -538,7 +574,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     Q_ASSERT(readFrames == nframes - offset);
 
     for (TFadeCurve* fade : m_fades.rt_items()) {
-        fade->process(context);
+        fade->process(context, view.start, view.end);
     }
 
     TTimeRef faderEndLocation = fileLocation + TTimeRef(readFrames, outputRate);
@@ -622,7 +658,7 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     m_readSourceId = rs->object_id();
     m_sourceLength = rs->get_length();
     sync_location_to_stream();
-    connect(m_location.get(), &TLocation::locationChanged, this, &TAudioClip::sync_location_to_stream);
+    connect(&m_location, &TLocation::locationChanged, this, &TAudioClip::sync_location_to_stream);
 
     // An empty source range means we are importing stuff instead of reloading from project file.
     // it's a bit weak this way, hopefull I'll get up something better in the future.
@@ -632,7 +668,7 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
         m_sourceEndLocation = rs->get_length();
     }
 
-    process_callbacks_changed();
+    playability_changed();
 
     // A take that is recorded keeps the recording's waveform: its peak file is
     // the recording's part file until post-processing renames it, and a
@@ -653,7 +689,7 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     }
 
     // This will also emit locationChanged() which is more or less what we want.
-    set_track_end_location(m_location->get_start() + source_range_length());
+    set_track_end_location(m_location.get_start() + source_range_length());
 }
 
 void TAudioClip::sync_location_to_stream()
@@ -677,7 +713,7 @@ TTimeRef TAudioClip::get_length() const
     if (m_recorder) {
         return m_recorder->captured_length();
     }
-    return m_location->get_length();
+    return m_location.get_length();
 }
 
 void TAudioClip::start_take(const TAudioRecorder* recorder)
@@ -739,9 +775,9 @@ void TAudioClip::attach_to_sheet()
 //      thread, but we use m_track in ::process(). Could this result in an invalid pointer?
 void TAudioClip::set_track( TAudioTrack * track )
 {
-    // The clip is in the track's process callbacks once it is in the
-    // track's clips (TAudioTrack::build_process_callbacks()); mute and solo
-    // change no callback, they set the node's gain target
+    // Only the pointer. The clip plays once the track has it in m_clips
+    // (TAudioTrack::apply_clip_mutation()). Mute and solo change no list:
+    // they set the node's gain target.
     m_track = track;
 }
 
@@ -789,7 +825,7 @@ float TAudioClip::calculate_normalization_factor(float targetdB)
 {
     float target = TGain::from_dB(targetdB);
 
-    if (TFloatCompare::is_one(target)) {
+    if (TFloatCompare::is_nearly_one(target)) {
         /* do not normalize to precisely 1.0 (0 dBFS), to avoid making it appear
            that we may have clipped.
         */
@@ -805,7 +841,7 @@ float TAudioClip::calculate_normalization_factor(float targetdB)
         return m_audio.get_gain();
     }
 
-    if (TFloatCompare::is_zero(maxamp)) {
+    if (TFloatCompare::is_nearly_zero(maxamp)) {
         PWARN("AudioClip::normalization: max amplitude == 0");
         /* don't even try */
         return m_audio.get_gain();
@@ -886,17 +922,23 @@ bool TAudioClip::has_track() const
 
 void TAudioClip::set_as_moving(bool moving)
 {
+    // First, so the change of whether it plays and, on the drop, its new
+    // position reach the audio thread together, also without an outer
+    // transaction.
+    TRtTransaction transaction;
     m_isMoving = moving;
-    m_location->set_snappable(!m_isMoving);
-    process_callbacks_changed();
+    m_location.set_snappable(!m_isMoving);
+    playability_changed();
 
     // if moving is false, then the user stopped moving this audioclip
     // this is the point where we have to emit locationChanged() to notify
     // AudioTrack and GUI of the changed clip position
     if (!moving) {
+        // The drop: the position to the audio thread once, with the track's
+        // order, in the same transaction
+        publish_process_view();
         if (m_track) {
-            m_location->set_moving(false);
-            m_track->clip_position_changed(this);
+            m_location.set_moving(false);
         }
     }
 }

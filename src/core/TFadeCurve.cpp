@@ -113,18 +113,15 @@ int TFadeCurve::set_state( const QDomNode & node )
 }
 
 
-void TFadeCurve::process(const TProcessContext& context) T_REALTIME_SAFE
+void TFadeCurve::process(const TProcessContext& context, const TTimeRef& clipStart, const TTimeRef& clipEnd) T_REALTIME_SAFE
 {
     Q_ASSERT(context.get_ringbuffer_read_bus()->get_channel_count() == 2);
-    Q_ASSERT(m_parentTimeLineEntity != nullptr);
-    Q_ASSERT(m_parentTimeLineEntity->get_location() != nullptr);
 
     const TFadeState* state = m_state.rt_snapshot();
     if (!state || state->bypassed || state->length <= TTimeRef()) {
         return;
     }
 
-    TLocation* parentLocation = m_parentTimeLineEntity->get_location();
     uint outputRate = context.get_sample_rate();
     uint framesToProcess = context.get_nframes_to_process();
     uint channelCount = context.get_ringbuffer_read_bus()->get_channel_count();
@@ -134,9 +131,9 @@ void TFadeCurve::process(const TProcessContext& context) T_REALTIME_SAFE
     TTimeRef upperRange = context.get_start_location() + TTimeRef(context.get_nframes_to_process(), outputRate);
 
     if (m_type == FadeIn) {
-        fadeStartLocation = parentLocation->get_start();
+        fadeStartLocation = clipStart;
     } else {
-        fadeStartLocation = parentLocation->get_end() - fadeRange;
+        fadeStartLocation = clipEnd - fadeRange;
     }
 
     fadeEndLocation = fadeStartLocation + fadeRange;

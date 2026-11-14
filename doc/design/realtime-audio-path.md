@@ -71,6 +71,81 @@ which is the clock and then the path.
 `TRealTimeCallBack` is where the path is wired together, so it is also where the
 requirement can be made part of the type (§3.3).
 
+### 2.1 One question per structure (Remon, 2026-11-12)
+
+The rule of `principles.md` ("one question per structure") on the audio
+path: every structure the audio thread reads answers one question.
+
+| Structure | Question | Owner | Changes when |
+|---|---|---|---|
+| Call graph | Whom do I call? | The track | The recorder comes or goes |
+| Clip schedule | Whose turn is it now? | The track (`m_rtClipSchedule`, from `m_clips`) | A clip comes, goes, or moves, or starts or stops playing (a finished take, a drag without SyncDuringDrag) |
+| ProcessView | Where am I in time, and which part of my source plays? | The clip | Its position or source range changes |
+| `TRtAtomic` | What is this value now (gain, pan, mute target)? | The node | The user turns a knob or toggles |
+
+Consequences:
+- Each change is a new snapshot; what the audio thread sees is never
+  changed after publish.
+- The call graph stays dumb (call every callback, no conditions); the clip
+  schedule is smart (a time search); a clip still decides its own overlap.
+- A move changes two structures (the clip schedule and the clip's
+  ProcessView). Both are published through
+  `TAudioClip::publish_process_view()`, in the same transaction: one user action, one cycle.
+- Lifetime (Remon calls it rule 6; written out here 2026-11-13): whatever a
+  published pointer points to stays alive until the audio thread no longer
+  sees that snapshot; and whatever is still in an open transaction may die
+  before the commit: it deregisters itself (`~TRtPublishable()` withdraws
+  it from the outermost open `TRtTransaction`, GUI thread), and what it
+  changed is not published.
+- The call graph answered two questions until step 5 of `timeline-index`
+  (`TAudioTrack::build_process_callbacks()` held every clip and was
+  rebuilt on every move); now it holds the recorder and the clips' callback
+  (`TAudioTrack::process_clips()`), and the track's clip schedule
+  (`TClipSchedule`, built from the track's `TTimeLineEntityIndex`) answers
+  the second.
+
+### 2.2 The ProcessView convention (2026-11-12)
+
+What the audio thread reads of an object's own state is a nested plain
+struct of that object, its `ProcessView`, held in a `TRtValue` and
+published in the transaction of the user action. The audio thread reads it
+once per cycle and nothing else of that state; the GUI keeps its own
+fields (a `TLocation`, signals) as before.
+
+The example, `TAudioClip`:
+
+```cpp
+struct ProcessView
+{
+    TTimeRef start;        // on the timeline
+    TTimeRef end;
+    TTimeRef sourceStart;  // where start lies in the source
+};
+TRtValue<ProcessView> m_processView;
+```
+
+- One publish path: `TAudioClip::publish_process_view()`, called by
+  `location_set()` (which every position setter ends in) and by the drop
+  (`set_as_moving(false)`). It opens a `TRtTransaction`, which joins the
+  one of the user action, so an edit of several values (both edges of a cut,
+  `TAudioClip::move_cut()`; the source start and the start at a left edge)
+  lands in one cycle.
+- During a drag it publishes on every move only when the clip sounds while
+  dragged (`SyncDuringDrag`); otherwise once on the drop
+  (`set_as_moving(false)`, which opens its transaction first, so that
+  whether the clip plays and where it is arrive in one event). That is a
+  different question from the snap
+  list and the track's order, which wait for the drop.
+- Code the clip calls on the audio thread gets the view's values as
+  arguments: `TFadeCurve::process(context, clipStart, clipEnd)` reads
+  nothing of the clip.
+- Not in it: what has another owner or another question. The gain, pan and
+  mute target are `TRtAtomic`s of the node (T145 for the gain); the read
+  source (T146); the stream reader's window, read by the DiskIO thread
+  (T147).
+- Copying the view inline into the clip instead of a snapshot: only after
+  a measurement (Remon, work order of 2026-11-12).
+
 ## 3. Markers
 
 One header, `src/support/TRealTime.h` (next to TLog, which the path uses

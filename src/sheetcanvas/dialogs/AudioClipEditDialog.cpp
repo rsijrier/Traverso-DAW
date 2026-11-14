@@ -77,7 +77,7 @@ AudioClipEditDialog::AudioClipEditDialog(TAudioClip* clip, QWidget* parent)
 	fade_curve_added();
 	
 	connect(clip, &TAudioClip::stateChanged, this, &AudioClipEditDialog::clip_state_changed);
-    connect(clip->get_location(), &TLocation::locationChanged, this, &AudioClipEditDialog::audioclip_location_changed);
+    connect(&clip->location(), &TLocation::locationChanged, this, &AudioClipEditDialog::audioclip_location_changed);
     connect(clip, &TAudioClip::fadeAdded, this, &AudioClipEditDialog::fade_curve_added);
 	
 	connect(clipGainSpinBox, &QDoubleSpinBox::valueChanged, this, &AudioClipEditDialog::gain_spinbox_value_changed);

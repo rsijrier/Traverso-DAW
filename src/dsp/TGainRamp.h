@@ -39,7 +39,7 @@ public:
     void apply(TChannelBuffer& channel) const T_REALTIME_SAFE
     {
         if (m_cycleRampFrames == 0) {
-            if (TFloatCompare::is_zero(m_target)) {
+            if (TFloatCompare::is_nearly_zero(m_target)) {
                 channel.silence(0, m_cycleFrames);
             }
             return;
@@ -48,7 +48,7 @@ public:
     }
 
     // After start_cycle(): the whole cycle is silent
-    bool is_silent() const T_REALTIME_SAFE { return m_cycleRampFrames == 0 && TFloatCompare::is_zero(m_target); }
+    bool is_silent() const T_REALTIME_SAFE { return m_cycleRampFrames == 0 && TFloatCompare::is_nearly_zero(m_target); }
 
     // For the tests: the linear position at the end of the last cycle (the
     // gain is its smoothstep), what the ramp goes to, its frames still to go

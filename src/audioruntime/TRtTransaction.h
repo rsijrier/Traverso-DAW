@@ -37,7 +37,10 @@ public:
 class TRtPublishable
 {
 public:
-    virtual ~TRtPublishable() = default;
+    // Takes itself out of the open transaction, if it is in one. So an object
+    // that dies before the commit is not asked for its step (that would be a
+    // use after free). GUI thread, like every transaction.
+    virtual ~TRtPublishable();
 
     // Used by debug assertions to check that each side is only used from its
     // own thread. Real-time safe: the audio thread's side asserts it too
@@ -72,6 +75,9 @@ private:
  * takes no arguments, so a command opens its own transaction, which joins
  * the one of a command or hold it runs in.
  *
+ * A publishable destroyed before the commit leaves the transaction
+ * (~TRtPublishable()): what it changed is not published.
+ *
  * The event is always posted, never applied in the GUI thread: the audio
  * thread runs from the start of the application until its end (Traverso
  * starts the dummy driver, TAudioDevice falls back to it), and while the
@@ -99,6 +105,8 @@ private:
     friend class TRtPublishable;
 
     void publish_at_end(TRtPublishable* publishable);
+    // A publishable that dies while a transaction is open leaves it
+    static void withdraw(TRtPublishable* publishable);
     void commit();
 
     TRtTransaction*         m_outer{nullptr};

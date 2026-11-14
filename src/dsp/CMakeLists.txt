@@ -11,7 +11,10 @@ add_library(traversodsp STATIC
     TBufferOperations.h TBufferOperations.cpp TBufferOperationsLoops.h
     TFaderLaw.h TFaderLaw.cpp
     TGain.h
+    TCycleFollows.h
     TGainRamp.h TGainRamp.cpp
+    TValueSmoother.h TValueSmoother.cpp
+    TPanLaw.h TPanLaw.cpp
     TCpuFeatures.h TCpuFeatures.cpp
     TDenormals.h TDenormals.cpp
     gdither.h gdither_types.h gdither.cpp
@@ -47,3 +50,8 @@ target_link_libraries(traversodsp
         PkgConfig::SAMPLERATE
         PkgConfig::SOXR
 )
+
+# Every == on floats reported (cmake/CompilerFlags.cmake, TRAVERSO_WARN_FLOAT_EQUAL)
+if(TRAVERSO_WARN_FLOAT_EQUAL)
+    target_compile_options(traversodsp PRIVATE -Wfloat-equal)
+endif()

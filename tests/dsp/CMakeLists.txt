@@ -24,3 +24,23 @@ add_test(NAME buffer_operations COMMAND traverso_buffer_operations_test)
 add_executable(traverso_gain_ramp_test test_gain_ramp.cpp)
 target_link_libraries(traverso_gain_ramp_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
 add_test(NAME gain_ramp COMMAND traverso_gain_ramp_test)
+
+# Headless test of TValueSmoother, the 20 ms glide of a gain set once per
+# block (pan): exactly 20 ms at 44.1, 48 and 96 kHz, no overshoot, a new target
+# continues from where it is, settled is the plain gain
+add_executable(traverso_value_smoother_test test_value_smoother.cpp)
+target_link_libraries(traverso_value_smoother_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME value_smoother COMMAND traverso_value_smoother_test)
+
+# Headless test of the pan law (pan_gains()): equal power for mono (-3 dB in
+# the centre), the balance for stereo bit for bit the pan code before this
+# branch, set_pan()'s refusal of NaN and inf
+add_executable(traverso_pan_law_test test_pan_law.cpp)
+target_link_libraries(traverso_pan_law_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME pan_law COMMAND traverso_pan_law_test)
+
+# Headless test of cycle_follows(): whether an audio cycle follows the last
+# one (none before, the same number, the next, a gap)
+add_executable(traverso_cycle_follows_test test_cycle_follows.cpp)
+target_link_libraries(traverso_cycle_follows_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME cycle_follows COMMAND traverso_cycle_follows_test)

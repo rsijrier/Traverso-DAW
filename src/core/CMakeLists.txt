@@ -5,6 +5,7 @@ add_library(traversocore STATIC
     TAudioClip.cpp
     TClip.h
     TAudioClipGroup.cpp
+    TClipSchedule.h
     TAudioClipManager.cpp
     TAudioClipFactory.h TAudioClipFactory.cpp
     TAudioFileCopyConvert.cpp
@@ -66,6 +67,7 @@ add_library(traversocore STATIC
     TUndoCommand.h
     TViewPortScroller.h TViewPortScroller.cpp
     TTimeLineEntity.h TTimeLineEntity.cpp
+    TTimeLineEntityIndex.h
     TSelectionService.h TSelectionService.cpp
 )
 
@@ -98,3 +100,8 @@ target_link_libraries(traversocore
 )
 # Its stream readers use byteio's types through audiofileio's headers
 target_link_libraries(traversocore PRIVATE traversobyteio)
+
+# Every == on floats reported (cmake/CompilerFlags.cmake, TRAVERSO_WARN_FLOAT_EQUAL)
+if(TRAVERSO_WARN_FLOAT_EQUAL)
+    target_compile_options(traversocore PRIVATE -Wfloat-equal)
+endif()
