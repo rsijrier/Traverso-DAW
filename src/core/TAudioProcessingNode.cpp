@@ -26,7 +26,7 @@ TAudioProcessingNode::TAudioProcessingNode(TSession *session, TContextItem* owne
 
 void TAudioProcessingNode::set_pan(float pan)
 {
-    const std::optional<float> value = pan_from_request(pan);
+    const std::optional<float> value = TPanLaw::from_request(pan);
     if (!value) {
         // Not finite (a damaged project file): refused, the pan stays
         TLOG_W("pan", "a pan of {} is not a number; the pan stays {}", pan, m_pan.gui_value());
@@ -49,7 +49,7 @@ void TAudioProcessingNode::set_pan_channels(int channelCount)
 
 void TAudioProcessingNode::apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE
 {
-    const TPanGains gains = pan_gains(m_panChannels.rt_value(), m_pan.rt_value());
+    const TPanGains gains = TPanLaw::gains(m_panChannels.rt_value(), m_pan.rt_value());
     const float leftGain = gains.left;
     const float rightGain = gains.right;
 

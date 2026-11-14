@@ -34,7 +34,7 @@ void TValueSmoother::reset(float value) T_REALTIME_SAFE
 
 void TValueSmoother::start_block(float target, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
 {
-    // Exact: pan_gains() gives the same float for the same pan, so a
+    // Exact: TPanLaw::gains() gives the same float for the same pan, so a
     // different float means a new target; the glide ends by counting
     // frames, not by comparing
     const bool changed = !TFloatCompare::exactly_equal(target, m_target);

@@ -67,7 +67,7 @@ public:
     bool mute_silences_cycle() const T_REALTIME_SAFE { return m_muteRamp.is_silent(); }
 
     // Audio thread: the pan on the first two channels of bus, the left gain
-    // on channel 0, the right one on channel 1, by the pan law (pan_gains()).
+    // on channel 0, the right one on channel 1, by the pan law (TPanLaw::gains()).
     // The pan is read once per cycle; its gains glide (TValueSmoother), so a
     // pan dragged in the GUI gives no zipper noise. The owner calls it at its
     // pan point, once per cycle in which it plays

@@ -21,7 +21,7 @@
 // - On ARM64 the compiler may contract a*b+c into one FMA, so the same
 //   formula in two places can give different bits there. exactly_equal()
 //   is safe on every platform only for a real copy (m_target is a copy of
-//   what pan_gains() gave), not for a value computed twice.
+//   what TPanLaw::gains() gave), not for a value computed twice.
 //
 // Which one to use:
 // - "Does the difference matter for the sound?": nearly_equal(),

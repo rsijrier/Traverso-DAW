@@ -32,16 +32,20 @@ struct TPanGains
     float right;
 };
 
-// The value to store for a requested pan, or none for a value that is not
-// finite (NaN, inf): that one is refused, the old value stays. Why: NaN is
-// not equal to itself, so a NaN target would start a new NaN glide every
-// block and the whole track would become NaN.
-// Otherwise the value as it always was: clamped to -1 .. 1, and within
-// epsilon of 0 it is 0 (the old pan code's threshold, so the stereo balance
-// stays bit-identical with the pan code before this branch)
-std::optional<float> pan_from_request(float pan);
+class TPanLaw
+{
+public:
+    // The gains of the two output channels for pan (-1 left .. +1 right), for
+    // a track of channelCount channels (1: mono, otherwise stereo)
+    static TPanGains gains(int channelCount, float pan) T_REALTIME_SAFE;
 
-// The gains of the two output channels for pan (-1 left .. +1 right), for a
-// track of channelCount channels (1: mono, otherwise stereo)
-TPanGains pan_gains(int channelCount, float pan) T_REALTIME_SAFE;
+    // The value to store for a requested pan, or none for a value that is not
+    // finite (NaN, inf): that one is refused, the old value stays. Why: NaN
+    // is not equal to itself, so a NaN target would start a new NaN glide
+    // every block and the whole track would become NaN.
+    // Otherwise the value as it always was: clamped to -1 .. 1, and within
+    // epsilon of 0 it is 0 (the old pan code's threshold, so the stereo
+    // balance stays bit-identical with the pan code before this branch)
+    static std::optional<float> from_request(float pan);
+};
 

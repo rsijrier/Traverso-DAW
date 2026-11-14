@@ -6,7 +6,7 @@
 #include <cmath>
 #include <limits>
 
-std::optional<float> pan_from_request(float pan)
+std::optional<float> TPanLaw::from_request(float pan)
 {
     if (!std::isfinite(pan)) {
         return std::nullopt;
@@ -26,7 +26,7 @@ std::optional<float> pan_from_request(float pan)
     return value;
 }
 
-TPanGains pan_gains(int channelCount, float pan) T_REALTIME_SAFE
+TPanGains TPanLaw::gains(int channelCount, float pan) T_REALTIME_SAFE
 {
     if (channelCount == 1) {
         // The ends exactly: cos(pi/2) in floating point is not 0. Bounds,
