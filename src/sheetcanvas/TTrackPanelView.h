@@ -106,7 +106,6 @@ protected:
 	TrackPanelLed*          m_muteLed;
 	TrackPanelLed*          m_soloLed;
 	TrackPanelLed*          m_portLed{};
-	TrackPanelLed*          m_preLedButton;
 	TPanKnobView*	        m_panKnob;
     TGainKnobView*          m_gainKnob;
     TTextView*              m_trackNameView;
@@ -119,6 +118,9 @@ protected:
     int INDENT;
     int PANEL_ITEM_SPACING;
     int LED_SPACING;
+    // Kept free between the buttons and the pan knob: an audio track shows
+    // its channels there
+    int m_spaceBeforePan{0};
 
 
         TVUMeterView*            m_vuMeterView;
@@ -150,8 +152,16 @@ protected:
 
 
 private:
+        // The text colour of the pan and gain knobs (TKnobView::paint())
+        static inline const QColor KnobTextColour{170, 170, 170, 200};
+
         TAudioTrackView*	m_tv;
         TrackPanelLed*  m_recLed;
+        // The channels sign: its circle, its letter (M, S) and where the
+        // letter is drawn, set by layout_panel_items()
+        QRectF          m_channelsCircle;
+        QString         m_channelsLetter;
+        QPointF         m_channelsTextPos;
 };
 
 

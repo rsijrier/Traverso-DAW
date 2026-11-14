@@ -84,7 +84,6 @@ public:
     int get_type() const {return m_type;}
 
     bool is_solo();
-    bool presend_on() const {return m_preSendOn;}
     bool show_track_volume_automation() const {return m_showTrackVolumeAutomation;}
 
     bool operator()(TTrack* left, TTrack* right) {
@@ -138,7 +137,6 @@ protected:
     int             m_channelCount;
     bool            m_isSolo;
     bool		m_showTrackVolumeAutomation;
-    bool		m_preSendOn;
 
     TRtList<TSend>   m_postSends;
     TRtList<TSend>   m_preSends;
@@ -163,7 +161,6 @@ private:
 
 public slots:
     TCommand* solo();
-    TCommand* toggle_presend();
 
 signals:
     // The track's state: its name, or its gain (the node's gainChanged)
@@ -171,7 +168,6 @@ signals:
     // Whether it is heard: its mute (the node's muteChanged) or its solo state
     void audibleStateChanged();
     void soloChanged(bool isSolo);
-    void preSendChanged(bool preSendOn);
     void automationVisibilityChanged();
     void routingConfigurationChanged();
 };

@@ -642,6 +642,30 @@ Other open tasks:
   missing attribute is the computed mode (`Downmix` for a clip with more
   channels than a mono track, `Normal` otherwise), which is how every
   project up to then sounds.
+- **T163 A track removed while it records** (high, a likely crash that
+  exists now; found 2026-11-14 during the review of `audio-recorder`;
+  plausible, not run). Nothing stops removing a track while it records:
+  neither the remove command (`TraversoCommands`, remove track) nor
+  `TSession::remove_track()` checks it. With the Jack driver,
+  `private_remove_track()` calls `disconnect_from_jack()`, which removes
+  the track's input bus from the driver; after the audio thread let go of
+  the port, `TJackDriver::cleanup_removed_port_channel_pair()` deletes its
+  `AudioChannel`s on the GUI thread. The take's `TAudioRecorder` holds that
+  `AudioBus*` (`m_inputBus`) and reads its channels in the audio thread.
+  Not checked: whether the track's removal from the session (same
+  transaction) always reaches the audio thread before the channels are
+  deleted, and what happens to the take without Jack (no channel deleted,
+  the recorder no longer called). Proposal: removing an armed track, or
+  any track while recording, is refused with a message; the controllers
+  branch keeps that rule.
+- **T164 Change a track's channel count after it is made** (Remon,
+  2026-11-14; after the controllers branch, as a controller action).
+  Includes recreating the Jack ports (mono `_in`/`_out`, stereo
+  `_in_1`/`_in_2`, `_out_1`/`_out_2`; external connections are lost: warn),
+  and not allowed while the track is armed or recording
+  (`disconnect_from_jack()` removes the input bus the recorder holds, see
+  T163). Today the Track Manager dialog and the track panel (a circle with
+  M or S) show the count, read only.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).

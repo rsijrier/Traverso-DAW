@@ -69,9 +69,13 @@ TTrackManagerDialog::TTrackManagerDialog(TTrack *track, QWidget *parent)
 
     nameLineEdit->setText(m_track->get_name());
 
+    // Audio tracks: their channels (mono, stereo), chosen when the track is
+    // made and shown here only
+    channelsLabel->setVisible(m_track->get_type() == TTrack::AUDIO);
     if (m_track->get_type() == TTrack::AUDIO) {
         trackLabel->setText(tr("Audio Track:"));
         routingInputButton->setText("Set Input");
+        channelsLabel->setText(m_track->get_channel_count() == 1 ? tr("Mono") : tr("Stereo"));
     }
     if (m_track->get_type() == TTrack::BUS) {
         trackLabel->setText(tr("Bus Track:"));

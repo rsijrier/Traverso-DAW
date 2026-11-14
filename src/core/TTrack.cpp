@@ -56,7 +56,6 @@ TTrack::TTrack(TrackId id, TSession* session)
     m_sortIndex = -1;
     m_isSolo = false;
     m_showTrackVolumeAutomation = false;
-    m_preSendOn = false;
     m_channelCount = 2;
 
     for (int i=0; i<2; ++i) {
@@ -194,14 +193,6 @@ TCommand* TTrack::solo(  )
     return nullptr;
 }
 
-TCommand* TTrack::toggle_presend()
-{
-    m_preSendOn = !m_preSendOn;
-
-    emit preSendChanged(m_preSendOn);
-
-    return  nullptr;
-}
 
 void TTrack::toggle_show_gain_automation_curve()
 {

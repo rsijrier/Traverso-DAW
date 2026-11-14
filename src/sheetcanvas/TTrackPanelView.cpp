@@ -29,6 +29,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TCurveView.h"
 #include "TConfig.h"
 #include "TTrackPanelView.h"
+
+#include <QFontMetricsF>
 #include "TTrackLaneView.h"
 #include "TAudioTrackView.h"
 #include "TBusTrackView.h"
@@ -71,7 +73,6 @@ TTrackPanelView::TTrackPanelView(TTrackView* view)
     m_infoLed = new TrackPanelLed(this, "E", [view]() { return view->edit_properties(); });
     m_soloLed = new TrackPanelLed(this, "S", [track]() { return track->solo(); });
     m_muteLed = new TrackPanelLed(this, "M", [track]() { return track->audio()->mute(); });
-    m_preLedButton = new TrackPanelLed(this, "P", [track]() { return track->toggle_presend(); });
 	m_panKnob = new TPanKnobView(this, m_track);
     m_gainKnob = new TGainKnobView(this, m_track);
     m_trackNameView = new TTextView(this);
@@ -84,14 +85,12 @@ TTrackPanelView::TTrackPanelView(TTrackView* view)
     m_infoLed->set_bounding_rect(QRectF(0, 0, LED_WIDTH, LED_HEIGHT));
 	m_muteLed->set_bounding_rect(QRectF(0, 0, LED_WIDTH, LED_HEIGHT));
 	m_soloLed->set_bounding_rect(QRectF(0, 0, LED_WIDTH, LED_HEIGHT));
-	m_preLedButton->set_bounding_rect(QRectF(0, 0, LED_WIDTH, LED_HEIGHT));
     m_panKnob->set_width(LED_WIDTH);
     m_gainKnob->set_width(LED_WIDTH);
 
 	m_ledViews.insert(1, m_infoLed);
     m_ledViews.insert(2, m_muteLed);
     m_ledViews.insert(3, m_soloLed);
-    m_ledViews.insert(5, m_preLedButton);
 
     if (m_track->is_solo()) {
         m_soloLed->ison_changed(true);
@@ -99,9 +98,6 @@ TTrackPanelView::TTrackPanelView(TTrackView* view)
     if (m_track->audio()->is_muted()) {
         m_muteLed->ison_changed(true);
     }
-    if (m_track->presend_on()) {
-		m_preLedButton->ison_changed(true);
-	}
 
     m_vuMeterView = new TVUMeterView(this, m_track);
 
@@ -115,7 +111,6 @@ TTrackPanelView::TTrackPanelView(TTrackView* view)
 
     connect(m_track, &TTrack::soloChanged, m_soloLed, &TrackPanelLed::ison_changed);
     connect(m_track->audio(), &TAudioProcessingNode::muteChanged, m_muteLed, &TrackPanelLed::ison_changed);
-    connect(m_track, &TTrack::preSendChanged, m_preLedButton, &TrackPanelLed::ison_changed);
 
     connect(m_track, &TTrack::stateChanged, this, &TTrackPanelView::update_name);
     connect(m_track, &TTrack::activeContextChanged, this, &TTrackPanelView::active_context_changed);
@@ -205,7 +200,7 @@ void TTrackPanelView::layout_panel_items()
         ledViewXPos += ledView->boundingRect().width() + LED_SPACING;
     }
 
-    m_panKnob->setPos(ledViewXPos + PANEL_ITEM_SPACING - LED_SPACING, LED_Y_POS);
+    m_panKnob->setPos(ledViewXPos + m_spaceBeforePan + PANEL_ITEM_SPACING - LED_SPACING, LED_Y_POS);
     m_gainKnob->setPos(m_panKnob->pos().x() + m_panKnob->boundingRect().width() + LED_SPACING, LED_Y_POS);
 }
 
@@ -235,6 +230,9 @@ TAudioTrackPanelView::TAudioTrackPanelView(TAudioTrackView* trackView)
     }
 
     connect(m_tv->get_track(), &TAudioTrack::armedChanged, m_recLed, &TrackPanelLed::ison_changed);
+
+    // Room for the channels sign between the last button and the pan knob
+    m_spaceBeforePan = LED_WIDTH + LED_SPACING;
 }
 
 TAudioTrackPanelView::~TAudioTrackPanelView( )
@@ -246,11 +244,31 @@ TAudioTrackPanelView::~TAudioTrackPanelView( )
 void TAudioTrackPanelView::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
     TTrackPanelView::paint(painter, option, widget);
+
+    // The track's channels: M or S in a circle (layout_panel_items())
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(KnobTextColour);
+    painter->setBrush(themer()->get_color("TrackPanel:led:inactive"));
+    painter->drawEllipse(m_channelsCircle);
+    painter->setFont(themer()->get_font("TrackPanel:fontscale:led"));
+    painter->drawText(m_channelsTextPos, m_channelsLetter);
+    painter->restore();
 }
 
 void TAudioTrackPanelView::layout_panel_items()
 {
-        TTrackPanelView::layout_panel_items();
+    TTrackPanelView::layout_panel_items();
+
+    // The channels circle, centred between the record button and the pan
+    // knob; its letter centred on the letter's own outline (the font's line
+    // height has room for descenders and sits a capital too high)
+    const qreal lastButtonEnd = m_recLed->pos().x() + m_recLed->boundingRect().width();
+    const qreal centreX = (lastButtonEnd + m_panKnob->pos().x()) / 2;
+    m_channelsCircle = QRectF(centreX - LED_HEIGHT / 2.0, LED_Y_POS, LED_HEIGHT, LED_HEIGHT);
+    m_channelsLetter = m_track->get_channel_count() == 1 ? QStringLiteral("M") : QStringLiteral("S");
+    const QRectF outline = QFontMetricsF(themer()->get_font("TrackPanel:fontscale:led")).tightBoundingRect(m_channelsLetter);
+    m_channelsTextPos = m_channelsCircle.center() - outline.center();
 }
 
 
