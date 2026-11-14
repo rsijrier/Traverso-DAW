@@ -26,9 +26,9 @@ std::optional<float> pan_from_request(float pan)
     return value;
 }
 
-TPanGains pan_gains(TPanLaw law, int channelCount, float pan) T_REALTIME_SAFE
+TPanGains pan_gains(int channelCount, float pan) T_REALTIME_SAFE
 {
-    if (law == TPanLaw::EqualPower && channelCount == 1) {
+    if (channelCount == 1) {
         // The ends exactly: cos(pi/2) in floating point is not 0. Bounds,
         // not equality: set_pan() clamps, so the ends are -1 and 1
         if (pan <= -1.0f) {

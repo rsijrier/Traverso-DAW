@@ -32,7 +32,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioTrack.h"
 #include "TAudioDeviceClient.h"
 #include "TProject.h"
-#include "TPanLawName.h"
 #include "TFadeCurve.h"
 #include "TSheet.h"
 #include "TWorkspace.h"
@@ -188,10 +187,6 @@ int TProject::create(int sheetcount, int numtracks)
     if (create_audiosources_dir() < 0) {
         return -1;
     }
-
-    // A new project pans mono tracks with equal power, before its songs
-    // make their tracks
-    set_pan_law(TPanLaw::EqualPower);
 
     if (pm().create_projectfilebackup_dir(m_rootDir) < 0) {
         return -1;
@@ -400,9 +395,6 @@ int TProject::load(const QString& projectfile)
     m_objects.restore_sequence(docElem, e);
     m_sheetsAreTrackFolder = e.attribute("sheeTSMPetrackfolder", "0").toInt();
     m_importDir = e.attribute("importdir", QDir::homePath());
-    // A project file from before the pan law has none: Legacy, so it sounds
-    // as it did
-    set_pan_law(pan_law_from_name(e.attribute("panlaw")));
 
 
 
@@ -620,8 +612,6 @@ int TProject::save_from_template_to_project_file(const QString& templateFile, co
     e.setAttribute("title", projectName);
     e.setAttribute("uuid", QUuid::createUuid().toString(QUuid::WithoutBraces));
     e.setAttribute("createdon", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    // A project made from a template is a new project
-    e.setAttribute("panlaw", pan_law_name(TPanLaw::EqualPower));
 
     QString errorstring;
     if (!TFileHelper::save_document(doc, saveFileName, &errorstring)) {
@@ -698,7 +688,6 @@ QDomNode TProject::get_state(QDomDocument doc, bool istemplate)
         TObjectFactory::write_reference(properties, "activeworkspace", workspace->object_id());
     }
     properties.setAttribute("importdir", m_importDir);
-    properties.setAttribute("panlaw", pan_law_name(m_panLaw));
     m_objects.write_sequence(properties);
 
     projectNode.appendChild(properties);
@@ -1393,26 +1382,6 @@ void TProject::discard_undone_recordings()
 {
     for (TSheet* sheet : get_sheets()) {
         sheet->discard_undone_recordings();
-    }
-}
-
-void TProject::set_pan_law(TPanLaw law)
-{
-    m_panLaw = law;
-    // Every track of the project and of its songs, the masters included
-    QList<TTrack*> tracks = get_tracks();
-    if (m_masterOutBusTrack) {
-        tracks.append(m_masterOutBusTrack);
-    }
-    for (TSheet* sheet : m_sheets.gui_items()) {
-        tracks.append(sheet->get_tracks());
-        tracks.append(sheet->get_master_out_bus_track());
-        if (sheet->get_bounce_track()) {
-            tracks.append(sheet->get_bounce_track());
-        }
-    }
-    for (TTrack* track : tracks) {
-        track->audio()->set_pan_law(law);
     }
 }
 

@@ -52,9 +52,8 @@ public:
     // GUI thread: its track's solo mutes it (TTrack); a clip has no solo
     void set_muted_by_solo(bool muted);
     void set_pan(float pan);
-    // GUI thread: how pan sounds: the project's law (TPanLaw) and the
-    // channels of the track's sound (1: mono, 2: stereo)
-    void set_pan_law(TPanLaw law);
+    // GUI thread: the channels of the track's sound (1: mono, 2: stereo),
+    // which decide how pan sounds (TPanLaw.h)
     void set_pan_channels(int channelCount);
 
     bool is_muted() const {return m_isMuted;}
@@ -91,7 +90,6 @@ private:
     // (apply_pan())
     TRtAtomic<float>              m_pan{0.0f};
     // Set by the owner when the project or the track changes them
-    TRtAtomic<TPanLaw>            m_panLaw{TPanLaw::Legacy};
     TRtAtomic<int>                m_panChannels{2};
     // The audio thread's: the left and the right gain, gliding to the gains
     // of the pan; the cycle of the last apply_pan(), none before the first

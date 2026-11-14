@@ -39,12 +39,6 @@ void TAudioProcessingNode::set_pan(float pan)
     emit panChanged();
 }
 
-void TAudioProcessingNode::set_pan_law(TPanLaw law)
-{
-    TRtTransaction transaction;
-    m_panLaw.set(law, transaction);
-}
-
 void TAudioProcessingNode::set_pan_channels(int channelCount)
 {
     Q_ASSERT(channelCount >= 1);
@@ -54,7 +48,7 @@ void TAudioProcessingNode::set_pan_channels(int channelCount)
 
 void TAudioProcessingNode::apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE
 {
-    const TPanGains gains = pan_gains(m_panLaw.rt_value(), m_panChannels.rt_value(), m_pan.rt_value());
+    const TPanGains gains = pan_gains(m_panChannels.rt_value(), m_pan.rt_value());
     const float leftGain = gains.left;
     const float rightGain = gains.right;
 

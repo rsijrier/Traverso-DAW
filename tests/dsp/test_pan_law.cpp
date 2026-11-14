@@ -5,19 +5,22 @@
 // it. The node itself needs core, which a test cannot link yet (T108), so
 // its arithmetic is rebuilt here from the same parts: pan_gains() and two
 // TValueSmoothers.
-// - EqualPower, mono: the centre is -3.01 dB on both sides; hard left gives
-//   left 0 dB and right nothing; the power stays the same everywhere.
-// - EqualPower, stereo: the balance, the same gains as Legacy.
-// - Legacy: the samples of the pan code before the pan law, bit for bit,
-//   for a pan that does not change, on both channels, mono and stereo.
+// - Mono, equal power: the centre is -3.01 dB on both sides; hard left gives
+//   left 0 dB and right nothing; left^2 + right^2 = 1 everywhere.
+// - Stereo, the balance: the gains and the samples of the pan code before
+//   this branch, bit for bit, for a pan that does not change.
 // - The pan set_pan() stores: NaN and inf refused, clamped, epsilon to 0.
 
 #include "TChannelBuffer.h"
+#include "TFloatCompare.h"
 #include "TPanLaw.h"
 #include "TValueSmoother.h"
 
 #include <cmath>
 #include <cstdio>
+#include <vector>
+#include <random>
+#include <cstring>
 #include <limits>
 
 static int failures = 0;
@@ -35,7 +38,7 @@ static double dB(float gain)
     return 20.0 * std::log10(double(gain));
 }
 
-// The pan code before the pan law (TAudioTrack::process(), TBusTrack::process())
+// The pan code before this branch (TAudioTrack::process(), TBusTrack::process())
 static void old_pan(TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes, float pan)
 {
     float panFactor;
@@ -51,12 +54,12 @@ static void old_pan(TChannelBuffer& left, TChannelBuffer& right, nframes_t nfram
 
 // What TAudioProcessingNode::apply_pan() does in its first cycle and in every
 // cycle after it in which the pan did not change
-static void new_pan(TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes, TPanLaw law, int channels,
-                    float pan, int cycles)
+static void new_pan(TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes, int channels, float pan,
+                    int cycles)
 {
     TValueSmoother leftGain;
     TValueSmoother rightGain;
-    const TPanGains gains = pan_gains(law, channels, pan);
+    const TPanGains gains = pan_gains(channels, pan);
     leftGain.reset(gains.left);
     rightGain.reset(gains.right);
     for (int cycle = 0; cycle < cycles; ++cycle) {
@@ -104,79 +107,82 @@ int main()
 {
     test_pan_from_request();
 
-    // EqualPower, mono
+    // Mono: equal power
     {
-        const TPanGains centre = pan_gains(TPanLaw::EqualPower, 1, 0.0f);
+        const TPanGains centre = pan_gains(1, 0.0f);
         check(std::fabs(dB(centre.left) + 3.0103) < 0.001 && std::fabs(dB(centre.right) + 3.0103) < 0.001,
-              "equal power, mono: the centre is -3.01 dB on both sides");
-        const TPanGains left = pan_gains(TPanLaw::EqualPower, 1, -1.0f);
-        check(left.left == 1.0f && left.right == 0.0f, "equal power, mono: hard left is left 0 dB, right nothing");
-        const TPanGains right = pan_gains(TPanLaw::EqualPower, 1, 1.0f);
-        check(right.left == 0.0f && right.right == 1.0f, "equal power, mono: hard right is right 0 dB, left nothing");
+              "mono: the centre is -3.01 dB on both sides");
+        const TPanGains left = pan_gains(1, -1.0f);
+        check(left.left == 1.0f && left.right == 0.0f, "mono: hard left is left 0 dB, right nothing");
+        const TPanGains right = pan_gains(1, 1.0f);
+        check(right.left == 0.0f && right.right == 1.0f, "mono: hard right is right 0 dB, left nothing");
         bool power = true;
         bool rising = true;
         float lastRight = -1.0f;
         for (int i = -100; i <= 100; ++i) {
-            const TPanGains g = pan_gains(TPanLaw::EqualPower, 1, float(i) / 100.0f);
-            if (std::fabs(double(g.left) * g.left + double(g.right) * g.right - 1.0) > 1e-6) power = false;
+            const TPanGains g = pan_gains(1, float(i) / 100.0f);
+            if (!TFloatCompare::nearly_equal(g.left * g.left + g.right * g.right, 1.0f)) power = false;
             if (g.right < lastRight) rising = false;
             lastRight = g.right;
         }
-        check(power, "equal power, mono: left^2 + right^2 is 1 at every position");
-        check(rising, "equal power, mono: the right gain rises from left to right");
+        check(power, "mono: left^2 + right^2 is 1 within the margin at every position");
+        check(rising, "mono: the right gain rises from left to right");
     }
 
-    // EqualPower, stereo: the balance, as Legacy
+    // Stereo: the balance, the gains of the pan code before this branch bit
+    // for bit (a grid and 1000 seeded random pans)
     {
+        auto old_gains = [](float pan) {
+            TPanGains g{1.0f, 1.0f};
+            if (pan > 0) g.left = 1 - pan;
+            if (pan < 0) g.right = 1 + pan;
+            return g;
+        };
+        std::vector<float> pans;
+        for (int i = -100; i <= 100; ++i) pans.push_back(float(i) / 100.0f);
+        std::mt19937 random(20261114u);
+        std::uniform_real_distribution<float> any(-1.0f, 1.0f);
+        for (int i = 0; i < 1000; ++i) pans.push_back(any(random));
         bool same = true;
-        for (int i = -100; i <= 100; ++i) {
-            const float pan = float(i) / 100.0f;
-            const TPanGains a = pan_gains(TPanLaw::EqualPower, 2, pan);
-            const TPanGains b = pan_gains(TPanLaw::Legacy, 2, pan);
-            if (a.left != b.left || a.right != b.right) same = false;
+        for (const float pan : pans) {
+            const TPanGains a = pan_gains(2, pan);
+            const TPanGains b = old_gains(pan);
+            if (std::memcmp(&a.left, &b.left, sizeof(float)) != 0 || std::memcmp(&a.right, &b.right, sizeof(float)) != 0) {
+                same = false;
+            }
         }
-        check(same, "equal power, stereo: the balance, the gains of Legacy");
-        const TPanGains centre = pan_gains(TPanLaw::EqualPower, 2, 0.0f);
+        check(same, "stereo: the balance, the old pan code's gains bit for bit");
+        const TPanGains centre = pan_gains(2, 0.0f);
         check(centre.left == 1.0f && centre.right == 1.0f, "stereo centre: both channels at 0 dB");
-        const TPanGains halfRight = pan_gains(TPanLaw::EqualPower, 2, 0.5f);
+        const TPanGains halfRight = pan_gains(2, 0.5f);
         check(halfRight.left == 0.5f && halfRight.right == 1.0f, "stereo half right: left at half, right untouched");
     }
 
-    // Legacy: mono too is the balance (the law before the pan law)
-    {
-        const TPanGains centre = pan_gains(TPanLaw::Legacy, 1, 0.0f);
-        const TPanGains left = pan_gains(TPanLaw::Legacy, 1, -0.25f);
-        check(centre.left == 1.0f && centre.right == 1.0f && left.left == 1.0f && left.right == 0.75f,
-              "legacy, mono: the linear balance, as before");
-    }
-
-    // Legacy, bit for bit the old code: a pan that does not change, every
-    // pan of a fine grid, mono and stereo tracks, the first cycle and later
+    // Stereo, the samples of the old pan code bit for bit: a pan that does
+    // not change, every pan of a fine grid, the first cycle and later
     {
         const nframes_t nframes = 512;
         bool identical = true;
-        for (int channels : {1, 2}) {
-            for (int cycles : {1, 3}) {
-                for (int i = -100; i <= 100; ++i) {
-                    const float pan = float(i) / 100.0f;
-                    TChannelBuffer oldLeft(nframes), oldRight(nframes), newLeft(nframes), newRight(nframes);
-                    fill(oldLeft, nframes, 0.1f);
-                    fill(oldRight, nframes, 1.7f);
-                    fill(newLeft, nframes, 0.1f);
-                    fill(newRight, nframes, 1.7f);
-                    old_pan(oldLeft, oldRight, nframes, pan);
-                    new_pan(newLeft, newRight, nframes, TPanLaw::Legacy, channels, pan, cycles);
-                    const audio_sample_t* ol = oldLeft.get_data(nframes);
-                    const audio_sample_t* orr = oldRight.get_data(nframes);
-                    const audio_sample_t* nl = newLeft.get_data(nframes);
-                    const audio_sample_t* nr = newRight.get_data(nframes);
-                    for (nframes_t frame = 0; frame < nframes; ++frame) {
-                        if (ol[frame] != nl[frame] || orr[frame] != nr[frame]) identical = false;
-                    }
+        for (int cycles : {1, 3}) {
+            for (int i = -100; i <= 100; ++i) {
+                const float pan = float(i) / 100.0f;
+                TChannelBuffer oldLeft(nframes), oldRight(nframes), newLeft(nframes), newRight(nframes);
+                fill(oldLeft, nframes, 0.1f);
+                fill(oldRight, nframes, 1.7f);
+                fill(newLeft, nframes, 0.1f);
+                fill(newRight, nframes, 1.7f);
+                old_pan(oldLeft, oldRight, nframes, pan);
+                new_pan(newLeft, newRight, nframes, 2, pan, cycles);
+                const audio_sample_t* ol = oldLeft.get_data(nframes);
+                const audio_sample_t* orr = oldRight.get_data(nframes);
+                const audio_sample_t* nl = newLeft.get_data(nframes);
+                const audio_sample_t* nr = newRight.get_data(nframes);
+                for (nframes_t frame = 0; frame < nframes; ++frame) {
+                    if (ol[frame] != nl[frame] || orr[frame] != nr[frame]) identical = false;
                 }
             }
         }
-        check(identical, "legacy: the samples of the old pan code, bit for bit");
+        check(identical, "stereo: the samples of the pan code before this branch, bit for bit");
     }
 
     if (failures) {

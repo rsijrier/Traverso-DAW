@@ -21,7 +21,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #pragma once
 
-#include "TPanLaw.h"
 #include <QString>
 #include <memory>
 #include <QList>
@@ -128,10 +127,6 @@ public :
     // UTC; invalid when the project file did not say (a template)
     QDateTime get_created_on() const {return m_createdOn;}
     QList<TSheet* > get_sheets() const;
-    // How pan sounds in this project (TPanLaw): new projects EqualPower, a
-    // project file without it Legacy. Setting it sets it on every track
-    TPanLaw get_pan_law() const { return m_panLaw; }
-    void set_pan_law(TPanLaw law);
     // Every sheet's undone recording sessions, before the project closes
     void discard_undone_recordings();
     // A workspace of the project or of a song
@@ -229,7 +224,6 @@ private:
 
     QString 	m_rootDir;
     QUuid       m_uuid;
-    TPanLaw     m_panLaw{TPanLaw::Legacy};
     QDateTime   m_createdOn;
     QString 	m_sourcesDir;
     QString 	engineer;

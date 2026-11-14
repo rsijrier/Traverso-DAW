@@ -46,13 +46,6 @@ TTrack::TTrack(TrackId id, TSession* session)
     , m_audio(session, this)
     , m_objectId(id)
 {
-    // How its pan sounds: the project's pan law (a project that is loading
-    // sets it again on every track once its properties are read)
-    if (m_session) {
-        if (TProject* project = m_session->get_project()) {
-            m_audio.set_pan_law(project->get_pan_law());
-        }
-    }
     if (m_session) {
         set_history_stack(m_session->get_history_stack());
     }
