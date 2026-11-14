@@ -11,8 +11,8 @@
 void TGainRamp::start_cycle(float newTarget, cycle_t cycle, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
 {
     Q_ASSERT(TFloatCompare::is_nearly_zero(newTarget) || TFloatCompare::is_nearly_one(newTarget));
-    // Not processed in the previous cycle: at the target at once
-    const bool continues = m_cycle.continues(cycle);
+    // After a gap (TAudioCycle): at the target at once, without a ramp
+    const bool continues = m_cycle.start_cycle(cycle);
 
     if (!continues) {
         m_current = m_target = newTarget;

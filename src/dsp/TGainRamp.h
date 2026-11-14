@@ -18,7 +18,7 @@
 // block, then apply() to every channel.
 //
 // Keyed on the audio cycle (TProcessContext::get_cycle()): when the ramp was
-// not processed in the previous cycle (TAudioCycle::continues(): the
+// not processed in the previous cycle (TAudioCycle::start_cycle(): the
 // first cycle, a stopped transport, a clip out of range, a clip that comes
 // back), there was no audio in between, and the gain is at the target at once.
 class TGainRamp

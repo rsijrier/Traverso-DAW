@@ -53,9 +53,10 @@ void TAudioProcessingNode::apply_pan(const TProcessContext& context, AudioBus* b
     const float leftGain = gains.left;
     const float rightGain = gains.right;
 
-    // Not processed in the previous cycle (the first, a stopped transport):
-    // the glide starts at the gains at once, as the mute ramp does
-    if (!m_panCycle.continues(context.get_cycle())) {
+    // After a gap (the first cycle, a stopped transport) the gains are set at
+    // once, without a glide, as the mute ramp does
+    const bool continues = m_panCycle.start_cycle(context.get_cycle());
+    if (!continues) {
         m_panLeft.reset(leftGain);
         m_panRight.reset(rightGain);
     }

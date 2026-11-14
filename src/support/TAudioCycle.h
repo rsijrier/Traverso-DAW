@@ -10,41 +10,41 @@
 
 // TAudioCycle
 //
-// The audio cycle a value was last processed in, for a value that glides or
-// ramps (the mute ramp, the pan glide). The cycle is
-// TProcessContext::get_cycle(), one number per TAudioDevice::run_cycle().
+// What it is for: a gain that glides or ramps (the mute ramp, the pan glide)
+// must know whether it can go on from where it stopped. That is only so when
+// it was also processed in the previous audio cycle. When it was not, there
+// was a gap: the first cycle, a stopped transport, a seek, a clip that was
+// not playing. Gliding across a gap would be heard as a slow fade that does
+// not belong there, so after a gap the gain goes to its target at once.
 //
-// continues()
+// What is in it: the number of the last cycle the gain was processed in.
+// The cycle number is TProcessContext::get_cycle(); it goes up by one every
+// time the audio thread runs a cycle.
 //
-// What it is for: may a glide or ramp go on from where it stopped last time?
-//   Only when its value was processed in the previous cycle. Otherwise there
-//   was a gap in its own processing (the first cycle, a stopped transport or
-//   a seek, a clip outside the clip schedule's window), and the glide jumps
-//   to its target at once: gliding across a gap would sound wrong.
+// A gap here is a gap in this gain's own processing, not a dropout: after a
+// dropout the cycle number still goes up by one, so the gain goes on.
 //
-// Not about dropouts: a gap in this value's own processing, not an xrun. The
-// cycle counter goes up by one per TAudioDevice::run_cycle(), so after an xrun
-// the next cycle still counts as the previous one + 1.
+// The same cycle number twice also goes on: after a late wakeup the audio
+// thread can process two blocks under one number, and the second block
+// follows the first.
 //
-// The same number counts too: after a late driver wakeup run_cycle()
-// processes more than one block under one cycle number, each a new block
-// that follows the one before.
-//
-// Who calls it: the audio thread, once per processed block of the value.
+// Who calls it: the audio thread, once per block the gain processes.
 // Users: TGainRamp (mute, solo) and TAudioProcessingNode::apply_pan().
 class TAudioCycle
 {
 public:
-    // The value is processed in cycle: true when it was also processed in
-    // the previous cycle (or in this one). Remembers cycle for the next call
-    bool continues(cycle_t cycle) T_REALTIME_SAFE
+    // The gain starts a block in this cycle. Returns true when the gain goes
+    // on from where it stopped (it was processed in the previous cycle or in
+    // this one), false after a gap. Remembers the cycle for the next call, so
+    // call it once per block, and act on the answer
+    [[nodiscard]] bool start_cycle(cycle_t cycle) T_REALTIME_SAFE
     {
-        const bool result = m_last && (cycle == *m_last || cycle == *m_last + 1);
+        const bool continues = m_last && (cycle == *m_last || cycle == *m_last + 1);
         m_last = cycle;
-        return result;
+        return continues;
     }
 
 private:
-    // The cycle of the last continues(); none before the first
+    // The cycle of the last start_cycle(); none before the first
     std::optional<cycle_t> m_last;
 };
