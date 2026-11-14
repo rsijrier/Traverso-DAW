@@ -246,7 +246,7 @@ public:
 
     friend qreal operator/(const TTimeRef& left, double right) {
         Q_ASSERT_X(left.is_valid(), "TTimeRef::operator/", "arithmetic on an invalid TTimeRef");
-        Q_ASSERT(!TFloatCompare::is_zero(right));
+        Q_ASSERT(!TFloatCompare::is_nearly_zero(right));
         return qreal(left.m_universalFrame) / qint64(right);
     }
 

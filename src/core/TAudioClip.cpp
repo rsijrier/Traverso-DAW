@@ -506,7 +506,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
         return 0;
     }
 
-    if (TFloatCompare::is_zero(m_audio.get_gain())) {
+    if (TFloatCompare::is_nearly_zero(m_audio.get_gain())) {
         return 0;
     }
 
@@ -825,7 +825,7 @@ float TAudioClip::calculate_normalization_factor(float targetdB)
 {
     float target = TGain::from_dB(targetdB);
 
-    if (TFloatCompare::is_one(target)) {
+    if (TFloatCompare::is_nearly_one(target)) {
         /* do not normalize to precisely 1.0 (0 dBFS), to avoid making it appear
            that we may have clipped.
         */
@@ -841,7 +841,7 @@ float TAudioClip::calculate_normalization_factor(float targetdB)
         return m_audio.get_gain();
     }
 
-    if (TFloatCompare::is_zero(maxamp)) {
+    if (TFloatCompare::is_nearly_zero(maxamp)) {
         PWARN("AudioClip::normalization: max amplitude == 0");
         /* don't even try */
         return m_audio.get_gain();
