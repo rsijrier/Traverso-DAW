@@ -45,6 +45,25 @@ class TAudioPluginChain;
 class TFadeCurve;
 class TRtTransaction;
 
+// TAudioClip
+//
+// What it is for:
+//   A piece of an audio file placed on a track's timeline: where it plays,
+//   which part of the file, and how loud (gain, mute, pan, fades, plugins).
+//
+// Where it comes from:
+//   - Made by an import, a split, a copy, a recording (a take) or a project
+//     load; kept by the TResourcesManager, which retires it on undo instead
+//     of deleting it.
+//   - A GUI-thread object. The audio thread reaches it only through the
+//     track's clip schedule (TClipSchedule), which calls process().
+//
+// What the audio thread reads of it:
+//   - its position through m_processView (ProcessView, published per user
+//     action), never m_location;
+//   - its fades (m_fades), its node (m_audio) and its read source.
+//     The last two are still plain GUI fields: T145 (the gain), T146 (the
+//     source), clip plan step 5 (m_track); doc/status.md.
 class TAudioClip : public TClip
 {
     Q_OBJECT
@@ -56,18 +75,17 @@ public:
     TAudioClip(const QDomNode& node);
     ~TAudioClip() override;
 
-    // Its audio: gain, mute, pan and the plugin chain. A clip has a
-    // processing node, it is none (T95)
+    // Its audio: gain, mute, pan and the plugin chain. The clip owns a node;
+    // it is not one itself (composition, T95)
     TAudioProcessingNode* audio() { return &m_audio; }
 
     QString get_name() const { return m_name; }
     void set_name(const QString& name);
 
-    // Its id is TClip's; a copy is a new clip with its own
+    // Its id is TClip's; a copy is a new clip with an id of its own
     using IdTag = AudioClipTag;
-    // Its owner: the track it is on while it is in use, nullptr when on none. A
-    // removed clip is on none, also while it keeps its track for undo
 
+    // The file it reads, through a stream reader (the disk side of playback)
     void set_audio_source(TBufferedAudioStreamReader* source);
     // Makes this the clip of a take that is being recorded
     // (doc/design/audio-recorder.md).
@@ -78,11 +96,12 @@ public:
     // Called before its source is set: the source has no file until
     // take_file_written(), so there is no file waveform meanwhile.
     void start_take(const TAudioRecorder* recorder);
-    // The take's file is written: the clip lets go of its recorder and reads
-    // the file through source, whole (TAudioTrack::take_file_written() puts
-    // it in the track's clip schedule)
+    // The take's file is written.
+    //   - The clip lets go of its recorder and reads the whole file through
+    //     source.
+    //   - TAudioTrack::take_file_written() then puts it in the clip schedule.
     void take_file_written(TBufferedAudioStreamReader* source);
-    // GUI thread: the recorder while the take records or finishes, else nullptr
+    // GUI thread. The recorder while the take records or finishes, else nullptr
     const TAudioRecorder* recorder() const { return m_recorder; }
     // GUI thread. Whether the clip belongs in the clip schedule: yes, unless
     // it is being recorded or dragged without SyncDuringDrag. Mute does not
@@ -91,6 +110,9 @@ public:
     // GUI thread. Set by the track: the clip's source reads from disk exactly
     // while the clip can play.
     void set_source_active(bool active);
+    // Audio thread, called by the track's clip schedule when the cycle meets
+    // the clip: reads its frames, applies its fades, gain and mute ramp, and
+    // mixes them into the track's process bus. Returns 0 when it gave no sound
     int process(TProcessContext &context) T_REALTIME_SAFE;
 
     void move_to_location(const TTimeRef& location) final;
@@ -102,10 +124,13 @@ public:
     // Creates the fade if the clip has none yet
     void set_fade_in_length(const TTimeRef& length);
     void set_fade_out_length(const TTimeRef& length);
+    // The track it is on, nullptr when on none. A removed clip is on none, also
+    // while the undo history still names its track
     void set_track(TAudioTrack* track);
-    // After set_track() where the clip is placed: its read source into its
-    // track's sheet's disk io, its waveform's peak file, the sheet's undo stack
-    // for it and its plugin chain
+    // After set_track(), once the clip is placed, it joins its sheet:
+    //   - its read source joins the sheet's disk I/O;
+    //   - its waveform prepares its peak file (needed before it is seen);
+    //   - it gets the sheet's undo stack and its plugin chain the sheet.
     void attach_to_sheet();
     void reset_fade_in();
     void reset_fade_out();
@@ -119,8 +144,8 @@ public:
     TSheet* get_sheet() const;
     TWaveform* get_waveform() const {return m_waveform;}
     QDomNode get_state(QDomDocument doc);
-    // Create the fade if the clip has none yet, for user actions that give the
-    // clip a fade
+    // For user actions that give the clip a fade: creates it if the clip has
+    // none yet
     TFadeCurve* get_fade_in();
     TFadeCurve* get_fade_out();
     // nullptr if the clip has no fade
@@ -130,8 +155,9 @@ public:
     bool has_fade_out() const {return m_fadeOut != nullptr;}
 
     TTimeRef get_source_length() const;
-    // The location's length; while growing, what was captured so far past
-    // the latency compensation
+    // How long the clip is on the timeline. While its take is being recorded:
+    // what the recorder has captured so far, minus the frames the latency
+    // compensation drops at its start
     TTimeRef get_length() const;
     TTimeRef get_source_start_location() const {return m_sourceStartLocation;}
     TTimeRef get_source_end_location() const {return m_sourceEndLocation;}
@@ -188,21 +214,30 @@ public:
 private:
     TAudioProcessingNode            m_audio;
     QString                         m_name;
+    // Its fades, as the audio thread walks them (TRtList: the GUI changes the
+    // list in a transaction, process() reads the published one)
     TRtList<TFadeCurve>             m_fades;
+    // GUI thread. Also read by process() for the track's process bus: a race,
+    // clip plan step 5 (the bus comes through the TProcessContext)
     TAudioTrack*                    m_track;
+    // The stream reader of its file. Also read by process(), with
+    // m_isReadSourceValid: a race, T146
     TBufferedAudioStreamReader*     m_readSource;
     TWaveform*                      m_waveform{nullptr};
     TFadeCurve*                     m_fadeIn;
     TFadeCurve*                     m_fadeOut;
-    // The clip's state as it was loaded, set or saved when the clip is first
-    // used; in a document of its own, as the project file's document is gone
-    // after the load. The document is declared first, so it goes last
+    // The clip's state as XML: as it was loaded, or as set or saved when the
+    // clip was first used.
+    //   - In a document of its own: the project file's document is gone after
+    //     the load.
+    //   - Declared before m_domNode, so it is destroyed after it.
     QDomDocument                    m_domDocument;
     QDomNode                        m_domNode;
 
     TTimeRef m_sourceEndLocation;
     TTimeRef m_sourceStartLocation;
-    // The audio thread's side of the position (publish_process_view())
+    // Audio thread. Its position as process() reads it (published by
+    // publish_process_view())
     TRtValue<ProcessView> m_processView;
     // While its take is recorded: the recorder (owned by the session). It
     // gives the length, in the device's rate, which need not be the source's
@@ -225,11 +260,14 @@ private:
     void set_source_start_location(const TTimeRef& location);
     void set_track_end_location(const TTimeRef& location);
     void location_set();
-    // The position as it is now, to the audio thread (location_set())
+    // Publishes the position as it is now to the audio thread, in the
+    // transaction of the user action. Called by location_set() and by the
+    // drop (set_as_moving(false))
     void publish_process_view();
     TTimeRef source_range_length() const {return m_sourceEndLocation - m_sourceStartLocation;}
-    // Whether it plays changed: its track publishes a new clip
-    // schedule (TAudioTrack::clip_playability_changed())
+    // Whether it can play changed (a take finished, a drag began or ended):
+    // its track publishes a new clip schedule
+    // (TAudioTrack::clip_playability_changed())
     void playability_changed();
 
     friend class TResourcesManager;
