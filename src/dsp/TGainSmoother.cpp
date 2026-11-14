@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "TValueSmoother.h"
+#include "TGainSmoother.h"
 
 #include "TBufferOperations.h"
 #include "TFloatCompare.h"
@@ -9,7 +9,7 @@
 
 #include <algorithm>
 
-uint32_t TValueSmoother::glide_frames(uint sampleRate) T_REALTIME_SAFE
+uint32_t TGainSmoother::glide_frames(uint sampleRate) T_REALTIME_SAFE
 {
     // 20 ms as a time, exact in universal frames; its frames at the rate
     static_assert(TTimeRef::UNIVERSAL_SAMPLE_RATE % 50 == 0, "20 ms is a whole number of universal frames");
@@ -17,7 +17,7 @@ uint32_t TValueSmoother::glide_frames(uint sampleRate) T_REALTIME_SAFE
     return uint32_t(std::max<qint64>(1, TTimeRef::frame_nearest(glide, sampleRate)));
 }
 
-void TValueSmoother::reset(float value) T_REALTIME_SAFE
+void TGainSmoother::reset(float value) T_REALTIME_SAFE
 {
     m_current = m_target = value;
     m_framesRemaining = 0;
@@ -32,7 +32,7 @@ void TValueSmoother::reset(float value) T_REALTIME_SAFE
     m_targetChangedLastBlock = false;
 }
 
-void TValueSmoother::start_block(float target, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
+void TGainSmoother::start_block(float target, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
 {
     // Exact: TPanLaw::gains() gives the same float for the same pan, so a
     // different float means a new target; the glide ends by counting
@@ -63,7 +63,7 @@ void TValueSmoother::start_block(float target, uint sampleRate, nframes_t nframe
     }
 }
 
-void TValueSmoother::apply(TChannelBuffer& channel) const T_REALTIME_SAFE
+void TGainSmoother::apply(TChannelBuffer& channel) const T_REALTIME_SAFE
 {
     audio_sample_t* data = channel.get_data(m_blockFrames);
     // Settled for the whole block: the plain gain, the same operation as a

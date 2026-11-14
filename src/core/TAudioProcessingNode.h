@@ -12,7 +12,7 @@
 #include "TPanLaw.h"
 #include "TRealTime.h"
 #include "TRtValue.h"
-#include "TValueSmoother.h"
+#include "TGainSmoother.h"
 
 #include <QPointer>
 #include <QPropertyAnimation>
@@ -68,7 +68,7 @@ public:
 
     // Audio thread: the pan on the first two channels of bus, the left gain
     // on channel 0, the right one on channel 1, by the pan law (TPanLaw::gains()).
-    // The pan is read once per cycle; its gains glide (TValueSmoother), so a
+    // The pan is read once per cycle; its gains glide (TGainSmoother), so a
     // pan dragged in the GUI gives no zipper noise. The owner calls it at its
     // pan point, once per cycle in which it plays
     void apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE;
@@ -93,8 +93,8 @@ private:
     TRtAtomic<int>                m_panChannels{2};
     // The audio thread's: the left and the right gain, gliding to the gains
     // of the pan; the cycle of the last apply_pan(), none before the first
-    TValueSmoother                m_panLeft;
-    TValueSmoother                m_panRight;
+    TGainSmoother                m_panLeft;
+    TGainSmoother                m_panRight;
     std::optional<uint64_t>       m_panLastCycle;
     QPointer<QPropertyAnimation>  m_gainAnimation;
 

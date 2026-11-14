@@ -13,7 +13,7 @@ add_library(traversodsp STATIC
     TGain.h
     TAudioCycle.h
     TGainRamp.h TGainRamp.cpp
-    TValueSmoother.h TValueSmoother.cpp
+    TGainSmoother.h TGainSmoother.cpp
     TPanLaw.h TPanLaw.cpp
     TCpuFeatures.h TCpuFeatures.cpp
     TDenormals.h TDenormals.cpp

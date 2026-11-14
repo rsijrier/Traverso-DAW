@@ -592,7 +592,7 @@ Other open tasks:
        cycle. Today it is a plain float written by the GUI (`set_gain()`)
        and read in the audio thread (`process_gain()`, and the gain-zero
        check in `TAudioClip::process()`): the same race pan had (T145).
-    2. The fader is the second user of `TValueSmoother`, with the same
+    2. The fader is the second user of `TGainSmoother`, with the same
        glide rule as pan. In `process_gain()`:
 
            Situation                    Fader

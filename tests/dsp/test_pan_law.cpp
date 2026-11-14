@@ -4,7 +4,7 @@
 // Headless test of the pan law (TPanLaw::gains()) and of what the node does with
 // it. The node itself needs core, which a test cannot link yet (T108), so
 // its arithmetic is rebuilt here from the same parts: TPanLaw::gains() and two
-// TValueSmoothers.
+// TGainSmoothers.
 // - Mono, equal power: the centre is -3.01 dB on both sides; hard left gives
 //   left 0 dB and right nothing; left^2 + right^2 = 1 everywhere.
 // - Stereo, the balance: the gains and the samples of the pan code before
@@ -14,7 +14,7 @@
 #include "TChannelBuffer.h"
 #include "TFloatCompare.h"
 #include "TPanLaw.h"
-#include "TValueSmoother.h"
+#include "TGainSmoother.h"
 
 #include <cmath>
 #include <cstdio>
@@ -57,8 +57,8 @@ static void old_pan(TChannelBuffer& left, TChannelBuffer& right, nframes_t nfram
 static void new_pan(TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes, int channels, float pan,
                     int cycles)
 {
-    TValueSmoother leftGain;
-    TValueSmoother rightGain;
+    TGainSmoother leftGain;
+    TGainSmoother rightGain;
     const TPanGains gains = TPanLaw::gains(channels, pan);
     leftGain.reset(gains.left);
     rightGain.reset(gains.right);
@@ -93,8 +93,8 @@ static void test_from_request()
     // The NaN glide it prevents: 100 blocks of 64 frames are far more than
     // the 960 of a glide; a finite target has settled by then, a NaN one
     // starts again every block, because it differs from itself
-    TValueSmoother finite(1.0f);
-    TValueSmoother notANumber(1.0f);
+    TGainSmoother finite(1.0f);
+    TGainSmoother notANumber(1.0f);
     for (int block = 0; block < 100; ++block) {
         finite.start_block(0.5f, 48000, 64);
         notANumber.start_block(nan, 48000, 64);

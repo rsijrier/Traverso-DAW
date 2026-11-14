@@ -36,7 +36,7 @@
 // large values (positions) nearly_equal() is the same as ==.
 //
 // Not a reason for a margin: a glide or ramp that ends by counting
-// frames (TValueSmoother, TGainRamp) lands exactly on its target.
+// frames (TGainSmoother, TGainRamp) lands exactly on its target.
 // A margin is needed where a value approaches its target and never
 // reaches it (an exponential smoother).
 class TFloatCompare

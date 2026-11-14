@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of TValueSmoother, the glide of a gain set once per block.
+// Headless test of TGainSmoother, the glide of a gain set once per block.
 // Run on a signal of ones, so every sample is the value of its frame.
 // Checked at 44.1, 48 and 96 kHz and buffer sizes 32 to 4096:
 // - a jump (one new target) reaches it in exactly the frames of 20 ms at
@@ -17,7 +17,7 @@
 
 #include "TBufferOperations.h"
 #include "TChannelBuffer.h"
-#include "TValueSmoother.h"
+#include "TGainSmoother.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +35,7 @@ static void check(bool ok, const char* what, uint rate, nframes_t bufferSize)
 }
 
 // Runs blocks toward target and appends the value of every frame to values
-static void run(TValueSmoother& smoother, int blocks, float target, uint rate, nframes_t bufferSize,
+static void run(TGainSmoother& smoother, int blocks, float target, uint rate, nframes_t bufferSize,
                 std::vector<float>& values)
 {
     TChannelBuffer buffer(bufferSize);
@@ -61,7 +61,7 @@ static void test_reset_clears_the_block()
 {
     const uint rate = 48000;
     const nframes_t bufferSize = 64;
-    TValueSmoother smoother(1.0f);
+    TGainSmoother smoother(1.0f);
     std::vector<float> values;
     run(smoother, 3, 0.25f, rate, bufferSize, values);
     check(smoother.frames_remaining() > 0, "reset: the glide is under way", rate, bufferSize);
@@ -90,16 +90,16 @@ int main()
     const uint32_t expected[] = {882, 960, 1920};
     for (int r = 0; r < 3; ++r) {
         const uint rate = rates[r];
-        check(TValueSmoother::glide_frames(rate) == expected[r], "a glide is the frames of 20 ms", rate, 0);
+        check(TGainSmoother::glide_frames(rate) == expected[r], "a glide is the frames of 20 ms", rate, 0);
 
         for (const nframes_t bufferSize : {nframes_t(32), nframes_t(64), nframes_t(1024), nframes_t(4096)}) {
             // A jump: 20 ms at every buffer size
-            const uint32_t glide = TValueSmoother::glide_frames(rate);
+            const uint32_t glide = TGainSmoother::glide_frames(rate);
 
             // From 1 to 0.25: down, monotonic, exactly at the target at the
             // last frame of the glide, not before
             {
-                TValueSmoother smoother(1.0f);
+                TGainSmoother smoother(1.0f);
                 std::vector<float> values;
                 run(smoother, blocks_for(glide, bufferSize), 0.25f, rate, bufferSize, values);
                 bool monotonic = true;
@@ -119,7 +119,7 @@ int main()
 
             // Up from 0 to 1, the same checks the other way
             {
-                TValueSmoother smoother(0.0f);
+                TGainSmoother smoother(0.0f);
                 std::vector<float> values;
                 run(smoother, blocks_for(glide, bufferSize), 1.0f, rate, bufferSize, values);
                 bool monotonic = true;
@@ -138,9 +138,9 @@ int main()
         // (20 ms); from the second on the glide lasts 20 ms or the block,
         // whichever is longer, and ends exactly at the target
         for (const nframes_t bufferSize : {nframes_t(32), nframes_t(64), nframes_t(1024), nframes_t(4096)}) {
-            const uint32_t jump = TValueSmoother::glide_frames(rate);
+            const uint32_t jump = TGainSmoother::glide_frames(rate);
             const uint32_t drag = std::max<uint32_t>(jump, bufferSize);
-            TValueSmoother smoother(1.0f);
+            TGainSmoother smoother(1.0f);
             std::vector<float> values;
             run(smoother, 1, 0.9f, rate, bufferSize, values);
             const uint32_t afterJump = jump > bufferSize ? jump - bufferSize : 0;
@@ -170,8 +170,8 @@ int main()
         // no jump (at 64 frames per block, so halfway is a block boundary)
         {
             const nframes_t bufferSize = 64;
-            const uint32_t glide = TValueSmoother::glide_frames(rate);
-            TValueSmoother smoother(1.0f);
+            const uint32_t glide = TGainSmoother::glide_frames(rate);
+            TGainSmoother smoother(1.0f);
             std::vector<float> values;
             const int halfway = int(glide / 2 / bufferSize);
             run(smoother, halfway, 0.0f, rate, bufferSize, values);
@@ -199,7 +199,7 @@ int main()
         for (nframes_t frame = 0; frame < bufferSize; ++frame) {
             a[frame] = b[frame] = std::sin(0.01f * float(frame)) * 0.9f;
         }
-        TValueSmoother smoother;
+        TGainSmoother smoother;
         smoother.reset(0.6f);
         smoother.start_block(0.6f, 48000, bufferSize);
         smoother.apply(viaSmoother);
@@ -216,7 +216,7 @@ int main()
         for (nframes_t frame = 0; frame < bufferSize; ++frame) {
             u[frame] = 0.3f;
         }
-        TValueSmoother unity;
+        TGainSmoother unity;
         unity.start_block(1.0f, 48000, bufferSize);
         unity.apply(untouched);
         bool kept = true;
@@ -236,7 +236,7 @@ int main()
         for (nframes_t frame = 0; frame < bufferSize; ++frame) {
             l[frame] = r[frame] = 1.0f;
         }
-        TValueSmoother smoother(1.0f);
+        TGainSmoother smoother(1.0f);
         smoother.start_block(0.5f, 48000, bufferSize);
         smoother.apply(left);
         smoother.apply(right);
@@ -251,6 +251,6 @@ int main()
         std::printf("%d check(s) failed\n", failures);
         return 1;
     }
-    std::printf("all value smoother tests passed\n");
+    std::printf("all gain smoother tests passed\n");
     return 0;
 }

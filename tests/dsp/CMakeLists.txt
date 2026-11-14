@@ -25,12 +25,12 @@ add_executable(traverso_gain_ramp_test test_gain_ramp.cpp)
 target_link_libraries(traverso_gain_ramp_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
 add_test(NAME gain_ramp COMMAND traverso_gain_ramp_test)
 
-# Headless test of TValueSmoother, the 20 ms glide of a gain set once per
+# Headless test of TGainSmoother, the 20 ms glide of a gain set once per
 # block (pan): exactly 20 ms at 44.1, 48 and 96 kHz, no overshoot, a new target
 # continues from where it is, settled is the plain gain
-add_executable(traverso_value_smoother_test test_value_smoother.cpp)
-target_link_libraries(traverso_value_smoother_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
-add_test(NAME value_smoother COMMAND traverso_value_smoother_test)
+add_executable(traverso_gain_smoother_test test_gain_smoother.cpp)
+target_link_libraries(traverso_gain_smoother_test PRIVATE traverso_compiler_settings traversodsp traversosupport Qt6::Core)
+add_test(NAME gain_smoother COMMAND traverso_gain_smoother_test)
 
 # Headless test of the pan law (TPanLaw::gains()): equal power for mono (-3 dB in
 # the centre), the balance for stereo bit for bit the pan code before this

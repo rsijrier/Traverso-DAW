@@ -38,12 +38,12 @@
 // smoother can serve several channels: the fader's gain is the same on all of
 // them). At the target, apply() is one multiply per frame, or nothing for a
 // gain of 1.
-class TValueSmoother
+class TGainSmoother
 {
 public:
     static constexpr double GlideMilliseconds = 20.0;
 
-    explicit TValueSmoother(float initial = 1.0f)
+    explicit TGainSmoother(float initial = 1.0f)
         : m_current(initial)
         , m_target(initial)
         , m_blockStart(initial)
