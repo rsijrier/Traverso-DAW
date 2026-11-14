@@ -19,12 +19,12 @@
 // (left = 1 - pan); panned left, the right one (right = 1 + pan); the other
 // stays at 1.
 //   Why balance: the two channels already carry the placement, pan only
-//   shifts it. It is also exactly the pan code before this branch, so every
-//   older project (whose tracks all load as stereo) sounds as before.
+//   shifts it. A project without a channel count loads all its tracks as
+//   stereo, so it keeps the sound it was made with.
 //
-// One law now. If more laws come, a project without a pan-law attribute
-// must get this one (equal power for mono, balance for stereo): that is
-// how every project up to then sounds.
+// There is one law. A second law needs a pan-law attribute in the project;
+// a project without one gets this law (equal power for mono, balance for
+// stereo).
 
 struct TPanGains
 {
@@ -43,9 +43,8 @@ public:
     // finite (NaN, inf): that one is refused, the old value stays. Why: NaN
     // is not equal to itself, so a NaN target would start a new NaN glide
     // every block and the whole track would become NaN.
-    // Otherwise the value as it always was: clamped to -1 .. 1, and within
-    // epsilon of 0 it is 0 (the old pan code's threshold, so the stereo
-    // balance stays bit-identical with the pan code before this branch)
+    // Otherwise clamped to -1 .. 1, and within epsilon of 0 it is 0, so a pan
+    // near the centre is the centre exactly: both stereo gains are 1
     static std::optional<float> from_request(float pan);
 };
 
