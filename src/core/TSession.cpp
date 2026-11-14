@@ -58,7 +58,6 @@ TSession::TSession(TAudioDevice& device, TSession *parentSession)
 {
 	m_parentSession = nullptr;
     m_masterOutBusTrack = nullptr;
-    m_bounceTrack = nullptr;
     m_snaplist = nullptr;
     m_timeLineRuler = nullptr;
     m_workSnap = nullptr;
@@ -138,11 +137,6 @@ QList<TTrack*> TSession::get_tracks() const
     for(TBusTrack* track : m_busTracks.gui_items()) {
 		list.append(track);
 	}
-
-    // if (m_bounceTrack) {
-    //     m_bounceTrack->set_sort_index(0);
-    //     list.append(m_bounceTrack);
-    // }
 
 	return list;
 }
@@ -502,11 +496,6 @@ TCommand* TSession::remove_track(TTrack* track, bool historable)
     if (m_parentSession) {
         TRtTransaction transaction;
         private_remove_track(track, transaction);
-        return nullptr;
-    }
-
-    // Bounce Tracks for now are hard coded, do not remove if the user asks
-    if (track->get_type() == TTrack::BOUNCE) {
         return nullptr;
     }
 

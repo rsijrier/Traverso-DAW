@@ -343,13 +343,6 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
         process_post_sends(nframes);
     }
 
-    if (m_type == BOUNCE) {
-        if (AudioBus* inputBus = m_inputBus.rt_value()) {
-            inputBus->process_monitoring(m_vumonitors);
-            inputBus->silence_buffers();
-        }
-    }
-
     return processResult;
 }
 
@@ -528,30 +521,4 @@ void TAudioTrack::toggle_show_clip_volume_automation()
 {
     m_showClipVolumeAutomation = !m_showClipVolumeAutomation;
     emit automationVisibilityChanged();
-}
-
-TBounceTrack::TBounceTrack(TrackId id, TSheet *sheet, const QString &name, int height)
-    : TAudioTrack(id, sheet, name, height)
-{
-    m_type = TTrack::TRACKTYPE::BOUNCE;
-    TAudioBusConfiguration busConfig;
-    busConfig.name = "Bounce Input Bus";
-    busConfig.channelcount = 2;
-    busConfig.type = "input";
-    busConfig.isInternalBus = true;
-
-    // Joins the transaction that creates the sheet, if one is open
-    m_bounceInputBus = new AudioBus(m_session->audio_device(), busConfig);
-    TRtTransaction transaction;
-    set_input_bus(m_bounceInputBus, transaction);
-}
-
-TBounceTrack::~TBounceTrack()
-{
-    delete m_bounceInputBus;
-}
-
-void TBounceTrack::silence_input() T_REALTIME_SAFE
-{
-    m_bounceInputBus->silence_buffers();
 }

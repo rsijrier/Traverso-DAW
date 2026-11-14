@@ -136,8 +136,7 @@ public :
     //   2. the pre-fader sends and plugins;
     //   3. pan, fader, the post-fader plugins;
     //   4. mute and solo (the mute ramp);
-    //   5. when it gave sound: the meters (unless armed) and the post sends;
-    //   6. a bounce track: its input bus to the meters, then silenced.
+    //   5. when it gave sound: the meters (unless armed) and the post sends.
     // Returns whether it gave sound
     int process(TProcessContext &context) T_REALTIME_SAFE;
 
@@ -234,30 +233,6 @@ signals:
     void audioClipRemoved(TAudioClip* clip);
 
     void armedChanged(bool isArmed);
-};
-
-// TBounceTrack
-//
-// What it is for: recording the sheet's master output as a take (a bounce).
-// The master out sends to its input bus. It goes with T41: the bounce
-// becomes a recording of its own (TAudioRecorder).
-class TBounceTrack : public TAudioTrack
-{
-    Q_OBJECT
-
-public:
-    using IdTag = BounceTrackTag;
-
-    TBounceTrack(TrackId id, TSheet* sheet, const QString& name, int height);
-    ~TBounceTrack();
-
-    // Audio thread: its input bus silenced, while it is not armed
-    // (TSheet::process())
-    void silence_input() T_REALTIME_SAFE;
-
-private:
-    // The bounce track owns its input bus: the master out sends to it
-    AudioBus* m_bounceInputBus{nullptr};
 };
 
 

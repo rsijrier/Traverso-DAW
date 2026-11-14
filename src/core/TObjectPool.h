@@ -8,7 +8,7 @@
 // sources, workspaces). Parts (curves, the ruler) are not here: they are found
 // through their owner. Two indexes: byId for every peer, byNumber for the
 // peers with a number from the sequence. A peer derived from an owner (a
-// master, the bounce track) is in byId only: its number is its owner's.
+// master) is in byId only: its number is its owner's.
 // TObjectFactory enrolls a peer when it makes or loads it, the maker of a
 // derived peer enrolls it; it leaves when it is destroyed.
 // Whether an object is in the project's tree now is not the index's question:
@@ -45,7 +45,7 @@ public:
         return true;
     }
 
-    // A peer derived from its owner (a master, the bounce track), with the id
+    // A peer derived from its owner (a master), with the id
     // it was made with: its number is its owner's, so it is not in byNumber.
     // False when the id is there already: two owners with one number in the
     // same role, the derivation rule does not hold for one of them

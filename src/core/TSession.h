@@ -36,7 +36,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TTimeRef.h"
 
 class TAudioTrack;
-class TBounceTrack;
 class TSnapList;
 class TWorkCursorLocation;
 class TBusTrack;
@@ -136,7 +135,6 @@ protected:
     TRtList<TAudioTrack>    m_audioTracks;
     TRtList<TBusTrack>      m_busTracks;
     TBusTrack*              m_masterOutBusTrack;
-    TBounceTrack*           m_bounceTrack;
     QHash<TrackId, TTrack*> m_tracks;
     QHash<TrackId, int>     m_trackHeights;
 

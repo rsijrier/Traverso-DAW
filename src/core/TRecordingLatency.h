@@ -24,8 +24,8 @@ struct TRecordingLatency
 {
     // In frames of rate. extraMilliseconds is the user's part for what the
     // driver does not know (converters, external gear), and may be negative;
-    // the result is never below 0. A software input (the bounce track, an
-    // internal bus) is aligned in its own cycle: 0.
+    // the result is never below 0. A software input (an internal bus) is
+    // aligned in its own cycle: 0.
     static qint64 compensation_frames(qint64 captureFrames, qint64 playbackFrames, double extraMilliseconds, uint rate,
                                       bool hardwareInput, bool enabled)
     {

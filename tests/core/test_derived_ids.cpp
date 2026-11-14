@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of the derived ids: every kind of derived object (song master,
-// project master, bounce track, ruler, fade in, fade out) with the real kind
+// project master, ruler, fade in, fade out) with the real kind
 // and subtype numbers of TObjectIdTags.h, derived from its owner as core does
 // it, next to owners with counter numbers: no id twice. The derived peers
-// (masters, bounce track) go into the pool as their makers do it; the parts
+// (masters) go into the pool as their makers do it; the parts
 // (ruler, fades) are not in the pool. A future derived owner that shares a
 // number in the same role shows here.
 
@@ -105,11 +105,10 @@ using BusTrack = Counter<TrackKind, TObjectIds::subtype(BusTrackSubtype), Owner<
 struct BusTrackTag_ : BusTrack {};
 struct ProjectTag_ : Counter<ProjectKind, TObjectIds::subtype(ProjectSubtype), QObject> {};
 
-// The peers (masters, bounce track) and the parts (ruler, fades) of the real
+// The peers (masters) and the parts (ruler, fades) of the real
 // kind and subtype numbers
 using SongMaster = DerivedTag<TrackKind, TObjectIds::subtype(SongMasterSubtype), true, TrackSet>;
 using ProjectMaster = DerivedTag<TrackKind, TObjectIds::subtype(ProjectMasterSubtype), true, TrackSet>;
-using BounceTrack = DerivedTag<TrackKind, TObjectIds::subtype(BounceTrackSubtype), true, TrackSet>;
 using Ruler = DerivedTag<RulerKind, TObjectIds::subtype(RulerSubtype), false, RulerSet>;
 using FadeIn = DerivedTag<CurveKind, TObjectIds::subtype(FadeInCurveSubtype), false, CurveSet>;
 using FadeOut = DerivedTag<CurveKind, TObjectIds::subtype(FadeOutCurveSubtype), false, CurveSet>;
@@ -145,12 +144,11 @@ int main(int argc, char** argv)
         return object;
     };
 
-    // Two songs, each with its master, bounce track and ruler on the song's
+    // Two songs, each with its master and ruler on the song's
     // number, tracks and clips with counter numbers and each clip's fades
     for (int song = 0; song < 2; ++song) {
         auto* s = note(objects.make<Owner<SongTag_>, SongTag_>());
         note(enroll(SongMaster{}, TObjectFactory::make_derived<SongMaster>(s)));
-        note(enroll(BounceTrack{}, TObjectFactory::make_derived<BounceTrack>(s)));
         note(TObjectFactory::make_derived<Ruler>(s));
         for (int i = 0; i < 2; ++i) {
             note(objects.make<Owner<TrackTag_>, TrackTag_>());

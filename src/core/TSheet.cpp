@@ -188,12 +188,6 @@ void TSheet::init()
     m_masterOutBusTrack = master;
     m_masterOutBusTrack->audio()->set_gain(0.5);
 
-    m_bounceTrack = TObjectFactory::make_derived<BounceTrackTag>(this, tr("Bounce"), TTrack::INITIAL_HEIGHT);
-    added = m_project->object_pool().add<BounceTrackTag>(m_bounceTrack);
-    Q_ASSERT(added);
-    // TODO: only on export add and after export remove this post send
-    // m_masterOutBusTrack->add_post_send(m_bounceTrack->get_input_bus());
-
     resize_buffers(audio_device().get_buffer_size());
 
     m_resumeTransport = m_readyToRecord = false;
@@ -344,7 +338,7 @@ QDomNode TSheet::get_state(QDomDocument doc, bool istemplate)
 
 bool TSheet::any_audio_track_armed()
 {
-    return get_armed_tracks().size() > 0 || m_bounceTrack->armed();
+    return get_armed_tracks().size() > 0;
 }
 
 // Get the CD export range based on the TimeLineRuler Marker positions
@@ -598,13 +592,6 @@ int TSheet::process(TProcessContext &context) T_REALTIME_SAFE
     // Mix the result into the AudioDevice "physical" buffers
     m_masterOutBusTrack->process(context);
 
-    if (m_bounceTrack->armed()) {
-        m_bounceTrack->process(context);
-    } else {
-        // FIXME: should only be done when arm state changes for BouncTrack
-        m_bounceTrack->silence_input();
-    }
-
     return 1;
 }
 
@@ -614,7 +601,6 @@ void TSheet::resize_buffers(nframes_t size)
 
     QList<AudioChannel*> audioChannels;
     audioChannels.append(m_masterOutBusTrack->get_process_bus()->get_channels());
-    audioChannels.append(m_bounceTrack->get_process_bus()->get_channels());
     audioChannels.append(m_renderBus->get_channels());
     audioChannels.append(m_clipRenderBus->get_channels());
 
@@ -983,12 +969,11 @@ void TSheet::prepare_recording()
         return;
     }
 
-    m_sessionBounce = m_bounceTrack->armed();
     m_sessionSettings = TRecordingSettings::from_config();
     start_takes();
 
     if (m_runningTakes.empty()) {
-        tInformUser().warning(tr("Failed to create Bounce recording source"));
+        tInformUser().warning(tr("Recording did not start: no track could create its file"));
         return;
     }
 
@@ -1006,12 +991,7 @@ void TSheet::start_takes()
 {
     // Takes make their sources, and ids are made on the GUI thread only
     Q_ASSERT(QThread::currentThread() == this->thread());
-    QList<TAudioTrack*> armedTracks;
-    if (m_bounceTrack->armed()) {
-        armedTracks.append(m_bounceTrack);
-    } else {
-        armedTracks = get_armed_tracks();
-    }
+    const QList<TAudioTrack*> armedTracks = get_armed_tracks();
 
     // The device's now: after a rate change the takes start at the new rate
     TAudioDevice& device = audio_device();
@@ -1156,7 +1136,7 @@ void TSheet::push_recording_session()
         m_sessionSteps.clear();
         return;
     }
-    const QString description = m_sessionBounce ? tr("Bouncing") : tr("Recording to %n Clip(s)", "", int(m_sessionTakes.size()));
+    const QString description = tr("Recording to %n Clip(s)", "", int(m_sessionTakes.size()));
     // Queued on the resources manager: the stack is in the middle of a push
     // or an undo when it drops the session, and the call is dropped if the
     // project goes first

@@ -62,7 +62,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 // find() casts to the Object of the tag asked for: each exact tag's Object must
 // derive from the Object of every wider tag that accepts it. AudioMixerTrackTag
 // joins when TAudioMixerTrack exists
-static_assert(objects_fit<TrackTag, AudioTrackTag, BusTrackTag, SongMasterTag, ProjectMasterTag, BounceTrackTag>());
+static_assert(objects_fit<TrackTag, AudioTrackTag, BusTrackTag, SongMasterTag, ProjectMasterTag>());
 static_assert(objects_fit<ClipTag, AudioClipTag>());
 static_assert(objects_fit<CurveTag, FadeInCurveTag, FadeOutCurveTag>());
 
@@ -257,7 +257,6 @@ void TProject::log_object_ids(int warnings) const
         const std::string song = sheet->object_id().to_string();
         TLOG_D("ids", "{} '{}'", song, sheet->get_name().toStdString());
         log_track(sheet->get_master_out_bus_track(), song);
-        log_track(sheet->get_bounce_track(), song);
         for (TTrack* track : sheet->get_tracks()) {
             log_track(track, song);
         }

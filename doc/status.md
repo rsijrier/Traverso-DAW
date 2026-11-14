@@ -34,7 +34,7 @@ Release scope (must have)
 2. Controllers: an unambiguous cursor, zoom, scroll and selection on the
    canvas (branch 3, `input-controllers`; T39). The other commands may move to
    the new model later, as long as the old route works.
-3. Audio runtime: only what freewheeling and bounce/export need (T34, T41;
+3. Audio runtime: only what freewheeling and the export need (T34, T41;
    T58 is in progress on `device-ownership`). The room for more outputs
    (live playhead, `multi-transport.md`; "Decisions taken": a second
    output device) stays open, but is not built.
@@ -437,7 +437,7 @@ code):
   with an index at the old rate.
 
 Other open tasks:
-- **T34 Freewheel as its own task**: export and the bounce track run on it;
+- **T34 Freewheel as its own task**: the export runs on it;
   bounded waits; close while freewheeling hangs (reader waits up to 1 s per
   stream per cycle, then a modal dialog in `TProject::disconnect_from_audio_device()`).
   With it (Remon, 2026-10-28, a mixdown in freewheel on PipeWire): the
@@ -579,18 +579,12 @@ Other open tasks:
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
-- **T41 Export through the bounce track** (own branch). From the id branch
-  (Fable, 2026-11-09): the bounce track inherits `m_numtakes` and
-  `init_recording()`, but is made anew at every load and never saved, so after
-  a reload its take numbers start again and a bounce gets the file name of an
-  earlier one, which overwrites it (or, once the writer never overwrites, is
-  refused). Options: save the bounce track's take count with the song, or
-  another name scheme for bounce files. Latent until the bounce track is
-  armed. **The bounce track goes** (Remon, 2026-11-12): a `TAudioRecorder`
-  takes its place. That also settles: `TSheet::process()` returns before
-  the bounce track when no track gave sound (`TSheet.cpp`, the early
-  return after the tracks), so the bounce recorder would miss those cycles
-  and the bounce shift (Fable 2026-11-11, finding 3).
+- **T41 Export through a `TAudioRecorder` on the master** (own branch;
+  Remon, 2026-11-12 and 2026-11-14). The export records the song's master
+  output with a `TAudioRecorder`. Points for it: the recorder runs in every
+  cycle of the export, also when no track gives sound (`TSheet::process()`
+  returns early then, before the master); the file names of exports must
+  not meet those of earlier ones after a reload.
 - **T42 Project file converter**: upgrade when the version is bumped; removes the
   default fades of older versions.
 - **T157 One glide core for `TGainRamp` and `TGainSmoother`** (Remon,
@@ -670,7 +664,7 @@ Other open tasks:
   project: the headless `TAudioRecorder` test
   (`tests/recording/test_audio_recorder.cpp`) defines those functions as
   stubs that abort. After the split the writer takes only the file part and
-  the stubs go. Overlap: T41 (export through the bounce track, which
+  the stubs go. Overlap: T41 (export through a `TAudioRecorder`, which
   reworks the project export), T45 (the encoder's defaults, made by
   `TExportSpecification` today). Advice: with or after T41.
 - **T46 FLAC 8 bit reports 2^32 - 1 frames** (proposed medium): a FLAC file
@@ -1399,7 +1393,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   curve, which ends the second curve per fader and its leak (F2). Remon asks:
   why not through the plugin's own `set_state()` at the load; if it must come
   from outside, a narrow named function, not the whole port `set_state()`
-  public. The bounce track has no gain curve. Automation curves (several per
+  public. Automation curves (several per
   owner) get counter ids. The work as first built:
   `reports/new-ids-2026-11-07/c10-full-2026-11-11.patch`.
 - **T109 The gain curve of the right piece of a split is wrong** (Remon,
@@ -1595,8 +1589,7 @@ From the GPU waveform test program, clip edges in variant A (branch
     `find(id)` gives only objects in the project; for a removed one it gives
     nullptr. Undo takes a removed object back with its own explicit function,
     used by undo only (name: proposal wanted). The pool holds peers only
-    (tag `InPool`, Remon 2026-11-11): a derived peer (a master, the bounce
-    track) is in it, and `find()` of a derived id also checks the "removed"
+    (tag `InPool`, Remon 2026-11-11): a derived peer (a master) is in it, and `find()` of a derived id also checks the "removed"
     state of its owner; parts (curves, the ruler, plugin chains) are not in
     it and are reached by (owner id, role): `pool.find(owner)` + the owner's
     accessor. No `find_in_project()`. **Open (Remon):** whether objects on the
@@ -1689,8 +1682,8 @@ From the GPU waveform test program, clip edges in variant A (branch
   recorders still attached: frames after the stop go into the ended take,
   and its writer can be told to finish while the audio thread still
   writes. Part of T134.
-- **T130 The "Failed to create Bounce recording source" check counts takes
-  that still finish** (Fable, 2026-11-08; as before the branch):
+- **T130 The "Recording did not start: no track could create its file"
+  check counts takes that still finish** (Fable, 2026-11-08; as before the branch):
   `prepare_recording()` tests whether any take runs, so takes of the
   previous recording that still write their files hide a new recording
   whose takes all failed. Count what `start_takes()` started.
@@ -1880,10 +1873,10 @@ From the GPU waveform test program, clip edges in variant A (branch
   - The facts. A node's chain works on one of three kinds of bus: the
     sheet's clip render bus (every clip in turn: fade, gain, mute), the
     sheet's render bus (every audio track in turn: its clips mixed, then
-    pan, fader, mute, sends; also the bounce track), or a bus track's own
+    pan, fader, mute, sends), or a bus track's own
     bus (what its sends brought in). `TAudioProcessingNode` is the same
     class for all three owners. Other `AudioBus`es (the device's capture and
-    playback buses, the project's software buses, the bounce input bus) are
+    playback buses, the project's software buses) are
     inputs and outputs, not the bus of a chain. Steps write into the context
     during the chain (`add_ringbuffer_read_wait_time()`, the recorder's
     write bus), so a copy of the context loses those writes.

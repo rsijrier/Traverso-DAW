@@ -60,8 +60,8 @@ class TSheet : public TSession
     Q_OBJECT
 
 public:
-    // Made by TObjectFactory, which gives the id first: the sheet's master and
-    // bounce track derive theirs from it
+    // Made by TObjectFactory, which gives the id first: the sheet's master
+    // derives its id from it
     TSheet(SongId id, TProject* project, int numtracks=0);
     TSheet(SongId id, TProject* project, const QDomNode &node);
     ~TSheet();
@@ -88,7 +88,6 @@ public:
         return m_objectId;
     }
     // Its owner is the project, which has no id
-    TBounceTrack* get_bounce_track() const { return m_bounceTrack; }
     // The peak file of an audio source, built in this sheet's DiskIO idle
     // time (TPeakBuildService)
     TPeakBuild request_peak_build(const QString& audioPath, const QString& peakPath, uint rate, int channelCount, qint64 frames);
@@ -181,7 +180,6 @@ private:
     // step when the last take is written
     QList<TAudioClip*> m_sessionTakes;
     std::vector<std::unique_ptr<QUndoCommand>> m_sessionSteps;
-    bool m_sessionBounce{false};
     // The user's settings, read once when the recording starts
     TRecordingSettings m_sessionSettings;
     void start_takes();

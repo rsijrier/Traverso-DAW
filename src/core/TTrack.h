@@ -64,8 +64,7 @@ public:
 
     enum TRACKTYPE{
         AUDIO = 0,
-        BUS = 1,
-        BOUNCE = 2
+        BUS = 1
     };
 
     static constexpr int INITIAL_HEIGHT = 90;

@@ -66,8 +66,7 @@ undo step and in the project file. Dropping such takes belongs to the
 recording session (branch `recording-session`).
 
 Not compensated:
-- takes from a software input (the bounce track records the master in the
-  same cycle; an internal bus is aligned already): L is 0;
+- takes from a software input (an internal bus is aligned already): L is 0;
 - the latency of plugins on the tracks heard while recording (Traverso has
   no plugin delay compensation).
 

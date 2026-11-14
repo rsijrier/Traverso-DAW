@@ -25,7 +25,6 @@ class TAudioMixerTrack;
 class TAudioTrack;
 class TBusTrack;
 class MasterOutSubGroup;
-class TBounceTrack;
 class TClip;
 class TAudioClip;
 class TSheet;
@@ -56,14 +55,13 @@ enum : uint8_t {
     PluginKind = 12,
 };
 
-// The masters and the bounce track have their own subtype: an agent and the
-// pool can tell them apart by the id alone
+// The masters have their own subtype: an agent and the pool can tell them
+// apart by the id alone
 enum : uint8_t {
     AudioTrackSubtype = 1,
     BusTrackSubtype = 2,
     SongMasterSubtype = 3,
     ProjectMasterSubtype = 4,
-    BounceTrackSubtype = 5,
 };
 
 enum : uint8_t {
@@ -80,8 +78,7 @@ enum : uint8_t {
 
 // A fade curve belongs one to one to its clip: its id is derived from the
 // clip's number. Gain curves (derived, [5|1|owner]) and automation curves
-// (several per owner: counter ids) get their ids with T108. Subtype 5 is
-// unused: the bounce track has no gain curve
+// (several per owner: counter ids) get their ids with T108
 enum : uint8_t {
     GainCurveSubtype = 1,
     FadeInCurveSubtype = 2,
@@ -117,8 +114,8 @@ enum : uint8_t {
 };
 
 // Tracks: TrackId > AudioMixerTrackId > AudioTrackId, BusTrackId, the two
-// masters, BounceTrackId. AudioMixerTrackTag's Object is declared only until
-// the split of TTrack (the next branch); nothing finds by it before then
+// masters. AudioMixerTrackTag's Object is declared only until the split of
+// TTrack (the next branch); nothing finds by it before then
 
 struct TrackTag
 {
@@ -134,8 +131,7 @@ struct AudioMixerTrackTag
     static constexpr bool InPool = true;
     static constexpr uint8_t Kind = TrackKind;
     static constexpr uint64_t Subtypes = TObjectIds::subtype(AudioTrackSubtype) | TObjectIds::subtype(BusTrackSubtype)
-                                         | TObjectIds::subtype(SongMasterSubtype) | TObjectIds::subtype(ProjectMasterSubtype)
-                                         | TObjectIds::subtype(BounceTrackSubtype);
+                                         | TObjectIds::subtype(SongMasterSubtype) | TObjectIds::subtype(ProjectMasterSubtype);
     static constexpr const char* Name = "mixertrack";
     using Object = TAudioMixerTrack;
 };
@@ -160,9 +156,9 @@ struct BusTrackTag
     using Object = TBusTrack;
 };
 
-// The masters and the bounce track belong one to one to their owner in a fixed
-// role: their id is derived from it (TObjectFactory::make_derived()). Peers all
-// the same (a send points at a master): in the pool, enrolled by their maker
+// The masters belong one to one to their owner in a fixed role: their id is
+// derived from it (TObjectFactory::make_derived()). Peers all the same (a send
+// points at a master): in the pool, enrolled by their maker
 
 struct SongMasterTag
 {
@@ -182,16 +178,6 @@ struct ProjectMasterTag
     static constexpr uint64_t Subtypes = TObjectIds::subtype(ProjectMasterSubtype);
     static constexpr const char* Name = "projectmaster";
     using Object = MasterOutSubGroup;
-};
-
-struct BounceTrackTag
-{
-    static constexpr bool InPool = true;
-    static constexpr bool FromOwner = true;
-    static constexpr uint8_t Kind = TrackKind;
-    static constexpr uint64_t Subtypes = TObjectIds::subtype(BounceTrackSubtype);
-    static constexpr const char* Name = "bouncetrack";
-    using Object = TBounceTrack;
 };
 
 // Clips: ClipId > AudioClipId
@@ -221,7 +207,6 @@ using AudioTrackId = TObjectId<AudioTrackTag>;
 using BusTrackId = TObjectId<BusTrackTag>;
 using SongMasterId = TObjectId<SongMasterTag>;
 using ProjectMasterId = TObjectId<ProjectMasterTag>;
-using BounceTrackId = TObjectId<BounceTrackTag>;
 // Songs: one subtype. In the code a song is still a TSheet
 
 struct SongTag
@@ -362,7 +347,6 @@ inline void register_object_id_names()
     TObjectIds::register_tag(TObjectIds::make_tag(TrackKind, BusTrackSubtype), BusTrackTag::Name, BusTrackTag::FromOwner);
     TObjectIds::register_tag(TObjectIds::make_tag(TrackKind, SongMasterSubtype), SongMasterTag::Name, SongMasterTag::FromOwner);
     TObjectIds::register_tag(TObjectIds::make_tag(TrackKind, ProjectMasterSubtype), ProjectMasterTag::Name, ProjectMasterTag::FromOwner);
-    TObjectIds::register_tag(TObjectIds::make_tag(TrackKind, BounceTrackSubtype), BounceTrackTag::Name, BounceTrackTag::FromOwner);
     TObjectIds::register_tag(TObjectIds::make_tag(ClipKind, AudioClipSubtype), AudioClipTag::Name, AudioClipTag::FromOwner);
     TObjectIds::register_tag(TObjectIds::make_tag(SongKind, SongSubtype), SongTag::Name, SongTag::FromOwner);
     TObjectIds::register_tag(TObjectIds::make_tag(ProjectKind, ProjectSubtype), ProjectTag::Name, ProjectTag::FromOwner);

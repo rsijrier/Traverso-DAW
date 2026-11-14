@@ -171,8 +171,8 @@ from the counter: its id is derived from the owner.
 
 | Object | Id |
 |---|---|
-| Song master, project master, bounce track | derived (owner: song or project) |
-| Gain curve, fade-in, fade-out of a clip or track (gain curves with T108; the bounce track has none) | derived (owner: clip or track) |
+| Song master, project master | derived (owner: song or project) |
+| Gain curve, fade-in, fade-out of a clip or track (gain curves with T108) | derived (owner: clip or track) |
 | Ruler | derived (owner: song) |
 | Plugin chain | derived (owner: clip or track) |
 | Tracks, clips, plugins, markers, sends, automation lanes per parameter | counter |
@@ -195,15 +195,13 @@ derived id = [ kind of the role | subtype of the role | the owner's sequence num
 - One sequence for all kinds: a clip 7 and a track 7 never exist together, so
   `[5|1|7]` names one curve. The factory asserts it where it adds a counter id
   (a number used twice) and where it adds a derived one (an id made twice).
-- An owner that is itself derived shares its number: the song master and the
-  bounce track both have the song's number `s`. Where two derived owners share
-  a number, their derived objects in the same role need different subtypes.
-  The bounce track has no gain curve (Remon 2026-11-11), so no gain curve
-  meets this now. `tests/core/test_derived_ids.cpp` builds every kind of
+- An owner that is itself derived shares its number: the song master has the
+  song's number `s`. Where two derived owners share a number, their derived
+  objects in the same role need different subtypes. `tests/core/test_derived_ids.cpp` builds every kind of
   derived object next to counter owners and checks that no id is made twice.
 - A derived object has no function to change its owner.
 
-In branch `object-ids` the masters and the bounce track are derived; the
+In branch `object-ids` the masters are derived; the
 curves, the ruler and the plugin chains get their ids, derived, in a next step,
 with this mechanism.
 
@@ -223,9 +221,9 @@ A class with an id has `using IdTag = AudioTrackTag;` (`void` for a class in
 more than one role: its maker names the tag), a private `m_objectId`,
 and `friend class TObjectFactory`. The factory decides the id before it builds the object: a class whose
 constructor takes its id first gets it there (a song, `TSheet(SongId, ...)`,
-which makes its master and bounce track from its own number), the others right
-after. A derived peer (a master, the bounce track) is enrolled by its maker
-with `TObjectPool::add<Tag>(object)` (the song for its master and bounce track,
+which makes its master from its own number), the others right
+after. A derived peer (a master) is enrolled by its maker
+with `TObjectPool::add<Tag>(object)` (the song for its master,
 the project for its master); a derived part is not enrolled.
 
 Every `new` of a track, clip or song goes through the factory. An object made
@@ -236,7 +234,7 @@ around it has no id, and `object_id()` asserts on first use.
 The rule for the pool is "peer or part", not "derived or counter" (Remon,
 2026-11-11), a property of the tag: `InPool`.
 
-- Peers are in the pool: song, track (with the masters and the bounce track),
+- Peers are in the pool: song, track (with the masters),
   clip, marker, send, source, workspace, plugin. The masters are derived but
   peers: a send points at a master. `find()` reaches every living peer by a
   bare id (QML, the agent, JSON).
@@ -274,12 +272,11 @@ Remon, 2026-11-08).
 | 1 project | 1 | `ProjectTag` | `TProject` | fixed, number 0 (`TObjectId::root()`): `project:0101000000000000`, not saved |
 | 2 song | 1 | `SongTag` | `TSheet`: a sheet is a song; owner the project, not in the file | counter |
 | 3 track | all | `TrackTag` | `TTrack` | |
-| | 1 to 5 | `AudioMixerTrackTag` | `TAudioMixerTrack` (from the next branch) | |
+| | 1 to 4 | `AudioMixerTrackTag` | `TAudioMixerTrack` (from the next branch) | |
 | | 1 | `AudioTrackTag` | `TAudioTrack` | counter |
 | | 2 | `BusTrackTag` | `TBusTrack` | counter |
 | | 3 | `SongMasterTag` | `MasterOutSubGroup` of a song | derived |
 | | 4 | `ProjectMasterTag` | `MasterOutSubGroup` of the project | derived, number 0 |
-| | 5 | `BounceTrackTag` | `TBounceTrack` | derived |
 | 4 clip | all | `ClipTag` | `TClip` | |
 | | 1 | `AudioClipTag` | `TAudioClip` | counter |
 | 5 curve | all | `CurveTag` | `TContextItem` (`TCurve` and `TFadeCurve` share no other base) | |
@@ -287,7 +284,6 @@ Remon, 2026-11-08).
 | | 2 | `FadeInCurveTag` | `TFadeCurve` | derived from its clip |
 | | 3 | `FadeOutCurveTag` | `TFadeCurve` | derived from its clip |
 | | 4 | (no tag yet) | an automation `TCurve` of a plugin port | counter, saved; with T108 |
-| | 5 | not used | | the bounce track has no gain curve |
 | 6 marker | 1 | | `TTimeLineMarker` | counter, owner its ruler |
 | 7 send | 1 | | `TSend` | counter, owner its track; its target is a track |
 | 8 audio source | 1 | | the source (resources manager) | counter, owner the project |
@@ -363,7 +359,7 @@ tag and then ignored.
 
 | Attribute | Where |
 |---|---|
-| `objectid` | every object with a counter id: track, clip, song (`Sheet`), marker, send. Also in templates: a template keeps its ids, so its references (sends, workspace tracks) stay valid; a project made from it gets a new `uuid` and `createdon` only (Remon, 2026-11-11). The masters still write theirs (derived: only as a check), until the rule below reaches them. The bounce track is not saved |
+| `objectid` | every object with a counter id: track, clip, song (`Sheet`), marker, send. Also in templates: a template keeps its ids, so its references (sends, workspace tracks) stay valid; a project made from it gets a new `uuid` and `createdon` only (Remon, 2026-11-11). The masters still write theirs (derived: only as a check), until the rule below reaches them |
 | `owner` | every object with a counter id and an owner: a track its song, a clip its track, a marker its ruler, a send its track. Not the project master, not a clip on no track (also not a removed clip that keeps its track for undo) |
 
 **Derived objects write no owner and no id** (Remon, 2026-11-08): their id

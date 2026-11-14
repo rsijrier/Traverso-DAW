@@ -89,9 +89,6 @@ TTrackManagerDialog::TTrackManagerDialog(TTrack *track, QWidget *parent)
         nameLineEdit->setEnabled(false);
         trackLabel->setText(tr("Master Bus:"));
     }
-    if (m_track->get_type() == TTrack::BOUNCE) {
-        setEnabled(false);
-    }
 
     connect(m_track->audio(), &TAudioProcessingNode::panChanged, this, &TTrackManagerDialog::update_pan_indicator);
     connect(m_track, &TTrack::stateChanged, this, &TTrackManagerDialog::update_gain_indicator);

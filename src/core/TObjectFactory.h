@@ -7,7 +7,7 @@
 // make<T>() makes a new object with a new number from the project's sequence,
 // load<T>() makes one from its element in the project file with the id saved
 // there, make_derived<Tag>(owner) makes an object that belongs one to one to
-// its owner in a fixed role (a master, the bounce track, the ruler, a fade)
+// its owner in a fixed role (a master, the ruler, a fade)
 // with an id derived from the owner's number; such an object writes no id and
 // no owner, its place in the file and its owner give it. Peers (songs, tracks
 // with the masters, clips, markers, sends, sources, workspaces; the tag's
@@ -17,8 +17,8 @@
 // their owner, addressed by (owner id, role). Owned by the project.
 //
 // The id is decided before the object is built: a class whose constructor takes
-// its id first gets it there (a song, which makes its master and bounce track
-// with ids derived from its own); the others get it right after.
+// its id first gets it there (a song, which makes its master with an id
+// derived from its own); the others get it right after.
 //
 // A class with an id has, per class:
 //   using IdTag = AudioTrackTag;        the exact tag it is made under
@@ -95,7 +95,7 @@ public:
     }
 
     // An object that belongs one to one to its owner in a fixed role (a master,
-    // the bounce track, the ruler, a fade): its id is the role's tag on the
+    // the ruler, a fade): its id is the role's tag on the
     // owner's number (0 for the project). Unique, as only this role uses this
     // subtype and each owner's number is unique; the same after every load, as
     // it follows from the owner. Made as Tag::Object(id, owner, args...). The
@@ -103,7 +103,7 @@ public:
     // is derived shares its number with its owner, so the derivation would not
     // be unique; an object of such an owner gets a counter id. Static, without
     // the pool: a part (ruler, fade) is not in the pool, and the maker of a
-    // peer (a master, the bounce track) enrolls it with TObjectPool::add()
+    // peer (a master) enrolls it with TObjectPool::add()
     template <typename Tag, typename Owner, typename... Args>
         requires(Tag::FromOwner && std::has_single_bit(Tag::Subtypes) && derivable_owner<Owner>)
     static typename Tag::Object* make_derived(Owner* owner, Args&&... args)

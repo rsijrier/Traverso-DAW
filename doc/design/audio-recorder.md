@@ -24,8 +24,7 @@ master.
    starts its own recorder.
 3. In the audio thread the track calls its recorder, through an RT value
    that an RT transaction sets, at the place where `TAudioClip::process()`
-   does the capture today. The order of the cycle stays the same, also
-   for a bounce.
+   does the capture today. The order of the cycle stays the same.
 4. The session stays in `TSheet` in this branch. A `TRecordingSession`
    class out of `TSheet` is a later step.
 
@@ -125,8 +124,7 @@ opened. No new path.
 
 A writer that cannot open its file (`prepare_file()`, today `:696-702`):
 that take is not started, its clip is destroyed and the user is told
-which track does not record, for every track (today only the bounce is
-reported, `TSheet.cpp:979-982`).
+which track does not record, for every track.
 
 ## 4. Decision A: the clip's length while recording
 
