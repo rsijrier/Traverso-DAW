@@ -619,6 +619,22 @@ Other open tasks:
     twice (`set_audio_source()` runs at the take's start and when its file
     is written; master did the same): `Qt::UniqueConnection`. Overlap:
     T147 reworks `sync_location_to_stream()`; with it.
+- **T161 TSan races in the tests** (Remon, 2026-11-14; seen on
+  `pan-law` and `timeline-index`, so from before those branches; rank:
+  Remon to place). Not investigated yet.
+  - At shutdown, intermittent: `log`, `io_scheduler`, `audio_device`. In
+    the destructor of `TAudioThreadMessageQueue` and its ring buffer
+    (`readerwritercircularbuffer.h:71`), in `pthread_mutex_destroy` (the
+    io_scheduler test) and in a `delete` (the audio_device test). Run 5
+    times each, alone, they failed 2 to 5 times. They look like the queue
+    destroyed after `main()` returns while a worker thread still runs.
+  - `audio_recorder`: `TBufferedAudioStreamWriter::set_recording()` is
+    written on the GUI thread and read by the I/O thread without
+    synchronisation (see also T154).
+  - Denormals: one failure under `ctest -j4`, seen once (traverso-17's
+    report, not reproduced).
+  First step: the night run of 2026-11-15 (TSan on the merged stack) tells
+  which still fail; then the cause of each, one by one.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
