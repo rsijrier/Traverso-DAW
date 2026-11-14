@@ -576,6 +576,15 @@ Other open tasks:
   channel gets softer, and nothing places it between two speakers. Bus
   tracks keep the balance until then (`doc/decisions.md`, 2026-11-14). A
   stereo bus keeps the balance.
+- **T159 A clip's edge set in one call** (Remon, 2026-11-14; rank: Remon
+  to place). `TAudioClip::set_left_edge()` changes the clip with two calls,
+  `set_source_start_location()` and `move_to_location()`; each ends in
+  `location_set()`, which builds and publishes the clip's process view.
+  The transaction around them makes it one event for the audio thread, but
+  the view is built twice and the clip is half changed between the calls.
+  One function that sets the start, the source start and the length
+  together and publishes once; `set_left_edge()`, `set_right_edge()` and
+  `move_shared_edge()` use it.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
