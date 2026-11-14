@@ -1934,6 +1934,14 @@ From the GPU waveform test program, clip edges in variant A (branch
     inside the open transaction when `start_take()` fails; since
     2026-11-13 the clip's publishables withdraw themselves from it
     (`~TRtPublishable()`), so that is safe, but not the design.
+    When this is done, the withdrawal goes (Remon, 2026-11-14):
+    `~TRtPublishable()` calling `TRtTransaction::withdraw()`, and the test
+    `tests/audioruntime/test_rt_transaction.cpp`. It exists only for this
+    one path (`destroy_clip()` from `start_recording()` is its only
+    caller); it is a stop-gap, not a mechanism to build on. After its
+    removal a publishable destroyed in an open transaction is a
+    precondition failure: an assert in the commit, not a silent
+    use-after-free.
 - **Note for `TClip`** (Remon, 2026-11-06; `TClip` is planned in his
   brainstorm "Traverso begrippen voor tools, edits en de virtuele cursor",
   § Klassen en ids: `TTimeLineEntity` → `TSplitableTimeLineEntity` → a thin

@@ -39,7 +39,8 @@ class TRtPublishable
 public:
     // Takes itself out of the open transaction, if it is in one. So an object
     // that dies before the commit is not asked for its step (that would be a
-    // use after free). GUI thread, like every transaction.
+    // use after free). GUI thread, like every transaction. A stop-gap for
+    // one path, which goes with T136 (TRtTransaction.cpp)
     virtual ~TRtPublishable();
 
     // Used by debug assertions to check that each side is only used from its

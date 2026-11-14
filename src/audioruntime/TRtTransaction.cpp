@@ -64,6 +64,11 @@ bool TRtPublishable::is_gui_thread() T_REALTIME_SAFE
 
 TRtPublishable::~TRtPublishable()
 {
+    // A stop-gap, not a mechanism to build on (Remon, 2026-11-14): its one
+    // user is TSheet::start_recording(), which destroys a take's clip inside
+    // the open transaction when the take cannot start. It goes with T136
+    // (TRecordingSession: check first, then create; doc/status.md).
+    //
     // Transactions live in the GUI thread only: a publishable destroyed in
     // another thread was never in one (publish_in() asserts the thread)
     if (is_gui_thread()) {
