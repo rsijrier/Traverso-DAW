@@ -4,7 +4,8 @@
 // Headless test of TValueSmoother, the glide of a gain set once per block.
 // Run on a signal of ones, so every sample is the value of its frame.
 // Checked at 44.1, 48 and 96 kHz and buffer sizes 32 to 4096:
-// - a glide reaches its target in exactly the frames of 20 ms, not earlier;
+// - a glide reaches its target in exactly the frames of 20 ms or of one
+//   block, whichever is longer, not earlier;
 // - it never overshoots, and moves the same way at every frame;
 // - a new target halfway through a glide continues from the current value;
 // - settled, the block gets the plain gain (the same samples as a fixed gain);
@@ -16,6 +17,7 @@
 #include "TChannelBuffer.h"
 #include "TValueSmoother.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -89,7 +91,8 @@ int main()
         check(TValueSmoother::glide_frames(rate) == expected[r], "a glide is the frames of 20 ms", rate, 0);
 
         for (const nframes_t bufferSize : {nframes_t(32), nframes_t(64), nframes_t(1024), nframes_t(4096)}) {
-            const uint32_t glide = TValueSmoother::glide_frames(rate);
+            // 20 ms, or the block when that is longer
+            const uint32_t glide = std::max<uint32_t>(TValueSmoother::glide_frames(rate), bufferSize);
 
             // From 1 to 0.25: down, monotonic, exactly at the target at the
             // last frame of the glide, not before

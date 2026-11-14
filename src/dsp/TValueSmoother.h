@@ -9,15 +9,24 @@
 
 #include <cstdint>
 
-// What it is for: a gain that is set once per block but must not jump at
-// every block. A pan knob dragged in the GUI changes its gains in steps, one
-// per block; applied as they come, the steps are heard as a buzz (zipper
-// noise).
+// What it is for: following a value that moves, such as a pan dragged in
+// the GUI (later also the fader), without steps. The audio thread reads the
+// value once per block; applied as it comes, every block is a step, heard as
+// a buzz (zipper noise).
 //
 // What it does: it glides from its current value to a new target in a
-// straight line over GlideMilliseconds, frame by frame. A new target in the
-// middle of a glide starts a new glide from where it is. The last frame of a
-// glide is the target exactly, so it never overshoots.
+// straight line, frame by frame. A new target in the middle of a glide starts
+// a new glide from where it is. The last frame of a glide is the target
+// exactly, so it never overshoots.
+//
+// How long a glide takes: the longer of GlideMilliseconds (20 ms) and one
+// block.
+// - At least one block: a new value arrives at most once per block. A glide
+//   shorter than the block stands still for the rest of it, so a drag at a
+//   large buffer becomes glide, hold, glide, hold. Over the whole block a
+//   drag becomes a straight line through the values of the blocks.
+// - At least 20 ms: the declick time of TGainRamp (mute), so a single jump
+//   at a small buffer is neither a click nor heard as a fade.
 //
 // Who calls it: the audio thread. Once per block start_block() with the
 // target of that block, then apply() on every channel the gain is for (one
@@ -47,7 +56,8 @@ public:
     // Audio thread, after start_block(): this block's values on channel
     void apply(TChannelBuffer& channel) const T_REALTIME_SAFE;
 
-    // The frames of one glide at sampleRate (20 ms through TTimeRef)
+    // The frames of 20 ms at sampleRate (through TTimeRef): the shortest
+    // glide; a block longer than that glides over the block
     static uint32_t glide_frames(uint sampleRate) T_REALTIME_SAFE;
 
     // The value at the end of the last block, the target, the frames of the

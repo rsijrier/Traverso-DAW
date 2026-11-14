@@ -38,7 +38,8 @@ void TValueSmoother::start_block(float target, uint sampleRate, nframes_t nframe
     // frames, not by comparing
     if (!TFloatCompare::exactly_equal(target, m_target)) {
         m_target = target;
-        m_framesRemaining = glide_frames(sampleRate);
+        // At least one block: a value arrives at most once per block
+        m_framesRemaining = std::max<uint32_t>(glide_frames(sampleRate), nframes);
         m_step = float((double(m_target) - double(m_current)) / double(m_framesRemaining));
     }
 
