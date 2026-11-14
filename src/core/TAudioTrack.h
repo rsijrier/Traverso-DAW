@@ -46,6 +46,24 @@ class TBufferedAudioStreamReader;
 
 
 
+// TAudioTrack
+//
+// What it is for: a track that plays audio clips, and records a take from
+// its input when it is armed.
+//
+// What is in it:
+//   - its clips: m_clips (GUI thread, the truth, sorted by start) and the
+//     clip schedule m_rtClipSchedule (what the audio thread walks);
+//   - its call graph, m_processCallbacks: whom process() calls, the take's
+//     recorder while one records, then process_clips();
+//   - its audio (gain, mute, pan, plugins) in the node it has from TTrack.
+//
+// The bus its chain works on (TTrack::m_processBus) is not its own: it is
+// the sheet's render bus, shared by every audio track of the sheet in turn
+// (the bus's ownership is TSheet's; how a step gets its bus: clip plan step 5).
+//
+// What the audio thread reads of it: the call graph and the clip schedule,
+// both published per transaction; and m_isArmed, still a plain bool (T145).
 class TAudioTrack : public TTrack
 {
     Q_OBJECT
@@ -57,21 +75,26 @@ public :
     TAudioTrack(TrackId id, TSheet* sheet, const QDomNode node);
     ~TAudioTrack();
 
-    // A clip for a take at the transport location, on this track and its
-    // sheet but not in its clips yet; nullptr when the track does not record
-    // (not armed, or no input bus: the user is told). fileName: the take's
-    // file, without its extension
+    // GUI thread. A clip for a take, at the transport location: on this track
+    // and its sheet, but not in its clips yet.
+    //   - fileName: the take's file, without its extension.
+    //   - nullptr when the track does not record (not armed, or no input bus;
+    //     the user is told).
     TAudioClip* new_take(QString& fileName);
-    // A take of this track (doc/design/audio-recorder.md): its recorder, which
-    // the session owns, is in its process callbacks from the cycle that applies the
-    // transaction
+    // GUI thread. A take of this track starts (doc/design/audio-recorder.md):
+    // its recorder (the session owns it) joins the call graph, from the cycle
+    // that applies the transaction
     void attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction);
-    // The recording stops: the recorder leaves the process callbacks, from the cycle that
-    // applies the transaction
+    // GUI thread. The recording stops: the recorder leaves the call graph,
+    // from the cycle that applies the transaction
     void detach_recorder(TRtTransaction& transaction);
-    // The take of clip is written: the clip reads it through source and is in
-    // the track's clip schedule from the cycle that applies the transaction
+    // GUI thread. The take of clip is written: the clip reads it through
+    // source, and is in the clip schedule from the cycle that applies the
+    // transaction
     void take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction);
+    // GUI thread. Clips leave and join the track in one transaction (a split,
+    // an undo, a move between tracks): the index, the sources and one new clip
+    // schedule
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
 
@@ -94,16 +117,28 @@ public :
     // The latest end of the track's clips (GUI side), zero without clips
     TTimeRef get_end_location() const;
 
+    // The range its unmuted clips cover, for an export; false when it has none
     bool get_export_range(TTimeRef& trackExportStartLocation, TTimeRef& trackExportEndLocation);
     bool show_clip_volume_automation() const {return m_showClipVolumeAutomation;}
 
     int set_state( const QDomNode& node );
 
     int arm();
+    // Also read on the audio thread (process(), the sheet): a plain bool the
+    // GUI writes, a race (T145)
     bool armed() T_REALTIME_SAFE;
     int disarm();
     void toggle_show_clip_volume_automation();
 
+    // Audio thread, once per cycle from the sheet. Its chain, in order:
+    //   1. the render bus silenced, then the call graph (the recorder, the
+    //      clips) mixes into it;
+    //   2. the pre-fader sends and plugins;
+    //   3. pan, fader, the post-fader plugins;
+    //   4. mute and solo (the mute ramp);
+    //   5. when it gave sound: the meters (unless armed) and the post sends;
+    //   6. a bounce track: its input bus to the meters, then silenced.
+    // Returns whether it gave sound
     int process(TProcessContext &context) T_REALTIME_SAFE;
 
     bool operator<(const TAudioTrack &other) {
@@ -139,6 +174,7 @@ protected:
     void add_input_bus(AudioBus* bus);
 
 private:
+    // The sheet it is on; its render bus is the track's process bus
     TSheet*          m_sheet;
 
     // GUI thread. The track's clips, sorted by start (equal starts keep their
@@ -160,11 +196,11 @@ private:
     //     schedule with it (track-process-callbacks.md).
     TRtSnapshot<TClipSchedule>  m_rtClipSchedule{[this]() { return build_rt_clip_schedule(); },
                                               std::make_shared<const TClipSchedule>()};
-    // GUI thread: the attached take's recorder
+    // GUI thread. The take's recorder while one is attached
     TAudioRecorder*      m_recorder{nullptr};
-    // Built by build_process_callbacks(); the audio thread calls those of
-    // the last applied transaction, the message queue worker frees the old
-    // vector
+    // Audio thread. The call graph, built by build_process_callbacks(). The
+    // audio thread calls those of the last applied transaction; the message
+    // queue worker frees the old vector. Starts with process_clips() alone
     TRtValue<std::vector<TProcessCallBack>> m_processCallbacks{
         {TProcessCallBack::from_method<TAudioTrack, &TAudioTrack::process_clips>(this)}};
 
@@ -181,7 +217,9 @@ private:
     // (doc/decisions.md).
     void set_sources_active();
 
+    // How many takes were recorded on it: the number in a new take's name
     int             m_numtakes{};
+    // GUI thread writes it; also read on the audio thread (armed(): T145)
     bool            m_isArmed{};
     bool		m_showClipVolumeAutomation{};
 
@@ -198,6 +236,11 @@ signals:
     void armedChanged(bool isArmed);
 };
 
+// TBounceTrack
+//
+// What it is for: recording the sheet's master output as a take (a bounce).
+// The master out sends to its input bus. It goes with T41: the bounce
+// becomes a recording of its own (TAudioRecorder).
 class TBounceTrack : public TAudioTrack
 {
     Q_OBJECT
