@@ -5,12 +5,14 @@
 
 #include "TGain.h"
 #include "TAudioProcessingNode.h"
+#include "TCycleFollows.h"
 #include <cmath>
 #include "AudioBus.h"
 #include "TAudioPluginChain.h"
 #include "TProcessContext.h"
 #include "GainEnvelope.h"
 #include "Debugger.h"
+#include "TLog.h"
 
 // A member of its owner, so it takes no QObject parent; the plugin chain is a
 // child of the owner
@@ -20,26 +22,56 @@ TAudioProcessingNode::TAudioProcessingNode(TSession *session, TContextItem* owne
 {
     Q_ASSERT(owner);
     m_isMuted = false;
-    m_pan = 0.0f;
 }
 
 void TAudioProcessingNode::set_pan(float pan)
 {
-    if ( pan < -1.0f ) {
-        m_pan=-1.0;
-    } else {
-        if ( pan > 1.0f ) {
-            m_pan=1.0;
-        } else {
-            m_pan=pan;
-        }
+    const std::optional<float> value = pan_from_request(pan);
+    if (!value) {
+        // Not finite (a damaged project file): refused, the pan stays
+        TLOG_W("pan", "a pan of {} is not a number; the pan stays {}", pan, m_pan.gui_value());
+        return;
     }
 
-    if (std::fabs(pan) < std::numeric_limits<float>::epsilon()) {
-        m_pan = 0.0f;
-    }
+    // Joins the transaction of a larger change, if one is open
+    TRtTransaction transaction;
+    m_pan.set(*value, transaction);
 
     emit panChanged();
+}
+
+void TAudioProcessingNode::set_pan_channels(int channelCount)
+{
+    Q_ASSERT(channelCount >= 1);
+    TRtTransaction transaction;
+    m_panChannels.set(channelCount, transaction);
+}
+
+void TAudioProcessingNode::apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE
+{
+    const TPanGains gains = pan_gains(m_panChannels.rt_value(), m_pan.rt_value());
+    const float leftGain = gains.left;
+    const float rightGain = gains.right;
+
+    // A cycle that does not follow the last one (the first, a stopped
+    // transport) starts at the gains at once, as the mute ramp does
+    const uint64_t cycle = context.get_cycle();
+    const bool follows = cycle_follows(m_panLastCycle, cycle);
+    m_panLastCycle = cycle;
+    if (!follows) {
+        m_panLeft.reset(leftGain);
+        m_panRight.reset(rightGain);
+    }
+
+    const uint rate = context.get_sample_rate();
+    m_panLeft.start_block(leftGain, rate, nframes);
+    m_panRight.start_block(rightGain, rate, nframes);
+    if (bus->get_channel_count() >= 1) {
+        m_panLeft.apply(bus->get_buffer(0));
+    }
+    if (bus->get_channel_count() >= 2) {
+        m_panRight.apply(bus->get_buffer(1));
+    }
 }
 
 void TAudioProcessingNode::set_muted( bool muted )

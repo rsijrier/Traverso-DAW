@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "TFloatCompare.h"
+
 #include <QtGlobal>
 
 #include <algorithm>
@@ -27,7 +29,9 @@ struct TPeakCodeMath
         double root = x;
         for (int i = 0; i < 32; ++i) {
             const double next = 0.5 * (root + x / root);
-            if (next == root) {
+            // Exact: Newton's iteration has reached its fixed point when a
+            // step gives the same bits again
+            if (TFloatCompare::exactly_equal(next, root)) {
                 break;
             }
             root = next;

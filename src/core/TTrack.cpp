@@ -705,4 +705,5 @@ bool TTrack::disconnect_from_jack(bool inports, bool outports)
 void TTrack::set_channel_count(int count)
 {
     m_channelCount = count;
+    m_audio.set_pan_channels(count);
 }

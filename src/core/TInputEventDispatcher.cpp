@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 */
 
 #include "TInputEventDispatcher.h"
+#include "TFloatCompare.h"
 
 #include "TCommandController.h"
 #include "TContextPointer.h"
@@ -506,7 +507,11 @@ void TInputEventDispatcher::execute_shuttle_heartbeat()
 
     bool isCurrentlyShuttling = m_viewportScroller.calculate_shuttle_intensity(m_holdingController, intensityX, intensityY);
 
-    if (isCurrentlyShuttling && (intensityX != 0.0 || intensityY != 0.0)) {
+    // With a margin: the intensities come out of a calculation
+    // (TViewportScroller::determine_shuttle_vector()), which uses qFuzzyIsNull
+    // itself; is there any shuttle movement at all?
+    if (isCurrentlyShuttling
+        && (!TFloatCompare::is_nearly_zero(intensityX) || !TFloatCompare::is_nearly_zero(intensityY))) {
         TViewPortInterface* viewport = m_contextPointer->get_viewport();
         if (!viewport) return;
 

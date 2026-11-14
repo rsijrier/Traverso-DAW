@@ -100,3 +100,8 @@ target_link_libraries(traversocore
 )
 # Its stream readers use byteio's types through audiofileio's headers
 target_link_libraries(traversocore PRIVATE traversobyteio)
+
+# Every == on floats reported (cmake/CompilerFlags.cmake, TRAVERSO_WARN_FLOAT_EQUAL)
+if(TRAVERSO_WARN_FLOAT_EQUAL)
+    target_compile_options(traversocore PRIVATE -Wfloat-equal)
+endif()

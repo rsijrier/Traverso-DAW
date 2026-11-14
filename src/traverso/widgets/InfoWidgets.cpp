@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TSheet.h"
 #include "TThemer.h"
 #include "TAudioTrack.h"
+#include "AudioBus.h"
 #include "TFloatCompare.h"
 
 #include <QPainter>
@@ -376,15 +377,20 @@ void HDDSpaceInfo::update_status( )
 	}
 	
 	QString text;
-	
-	if (recordingSheets.size()) {
-		int recChannelCount = 0;
-        foreach(TSheet* sheet, recordingSheets) {
-            foreach(TAudioTrack* track, sheet->get_armed_tracks()) {
-                recChannelCount += track->get_channel_count();
+
+    // The channels the takes are written with: those of each armed track's
+    // input bus (TAudioRecorder writes the input bus), not the track's own
+    // channel count. A track without an input bus records nothing
+    int recChannelCount = 0;
+    for (TSheet* sheet : recordingSheets) {
+        for (TAudioTrack* track : sheet->get_armed_tracks()) {
+            if (AudioBus* inputBus = track->get_input_bus()) {
+                recChannelCount += int(inputBus->get_channel_count());
             }
         }
+    }
 
+	if (recChannelCount > 0) {
 		uint rate = m_project->project_rate();
 		double availabletime = (double(TTimeRef::UNIVERSAL_SAMPLE_RATE) / rate) * space * 1048576.0;
 		availabletime /= double(sizeof(float) * recChannelCount);

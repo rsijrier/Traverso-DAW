@@ -91,6 +91,9 @@ QDomNode TAudioTrack::get_state( QDomDocument doc, bool istemplate)
     node.setAttribute("numtakes", m_numtakes);
     node.setAttribute("showclipvolumeautomation", m_showClipVolumeAutomation);
     node.setAttribute("InputBus", m_busInName);
+    // Mono or stereo, as made (the new-track dialog): the pan law pans a
+    // mono track with equal power
+    node.setAttribute("channelcount", m_channelCount);
 
 
     if (! istemplate ) {
@@ -127,6 +130,11 @@ int TAudioTrack::set_state( const QDomNode & node )
 
     m_numtakes = e.attribute( "numtakes", "").toInt();
     m_showClipVolumeAutomation = e.attribute("showclipvolumeautomation", nullptr).toInt();
+    // A project file from before had no channel count for an audio track:
+    // stereo, as it loaded then, so it keeps its balance and its two Jack ports
+    bool ok = false;
+    const int channelCount = e.attribute("channelcount", "2").toInt(&ok);
+    set_channel_count(ok && channelCount >= 1 ? channelCount : 2);
 
     QDomElement ClipsNode = node.firstChildElement("Clips");
     QList<TAudioClip*> clipsToAdd;
@@ -295,8 +303,6 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     // or buffers located on the heap...
     m_processBus->silence_buffers();
 
-    float panFactor;
-
 
     // The call graph (build_process_callbacks()): the take's recorder while it
     // records, then process_clips(), all into the process bus
@@ -312,16 +318,8 @@ int TAudioTrack::process(TProcessContext &context) T_REALTIME_SAFE
     m_audio.get_plugin_chain()->process_pre_fader(m_processBus, nframes);
 
 
-    // Apply PAN
-    if ( (m_processBus->get_channel_count() >= 1) && (m_audio.get_pan() > 0) )  {
-        panFactor = 1 - m_audio.get_pan();
-        m_processBus->get_buffer(0).apply_gain_to_buffer(nframes, panFactor);
-    }
-
-    if ( (m_processBus->get_channel_count() >= 2) && (m_audio.get_pan() < 0) )  {
-        panFactor = 1 + m_audio.get_pan();
-        m_processBus->get_buffer(1).apply_gain_to_buffer(nframes, panFactor);
-    }
+    // The pan point: after the pre-fader plugins, before the fader
+    m_audio.apply_pan(context, m_processBus, nframes);
 
     // Apply fader Gain/envelope
     m_audio.get_fader()->process_gain(m_processBus, startLocation, endLocation, nframes, m_processBus->get_channel_count());

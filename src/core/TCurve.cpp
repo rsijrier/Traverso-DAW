@@ -149,7 +149,7 @@ int TCurve::process(
     if (endlocation > qint64(snapshot->get_range())) {
         audio_sample_t gain = audio_sample_t(snapshot->points().back().value) * makeupgain;
 
-        if (TFloatCompare::is_one(gain)) {
+        if (TFloatCompare::is_nearly_one(gain)) {
             return 0;
         }
 

@@ -9,11 +9,15 @@
 #include "TContextItem.h"
 
 #include "TGainRamp.h"
+#include "TPanLaw.h"
 #include "TRealTime.h"
 #include "TRtValue.h"
+#include "TValueSmoother.h"
 
 #include <QPointer>
 #include <QPropertyAnimation>
+
+#include <optional>
 
 class AudioBus;
 class TAudioPlugin;
@@ -41,12 +45,16 @@ public:
     TAudioPluginChain* get_plugin_chain() const {return m_pluginChain;}
     // The gain of the chain, also in the audio thread
     GainEnvelope* get_fader() const T_REALTIME_SAFE {return m_fader;}
-    float get_pan() const {return m_pan;}
+    // GUI thread: the pan, -1 (left) to 1 (right)
+    float get_pan() const {return m_pan.gui_value();}
 
     void set_muted(bool muted);
     // GUI thread: its track's solo mutes it (TTrack); a clip has no solo
     void set_muted_by_solo(bool muted);
     void set_pan(float pan);
+    // GUI thread: the channels of the track's sound (1: mono, 2: stereo),
+    // which decide how pan sounds (TPanLaw.h)
+    void set_pan_channels(int channelCount);
 
     bool is_muted() const {return m_isMuted;}
 
@@ -57,6 +65,13 @@ public:
     // Audio thread, after apply_mute_gain(): the mute makes this whole cycle
     // silent (an owner that mixes its bus on may skip the mix)
     bool mute_silences_cycle() const T_REALTIME_SAFE { return m_muteRamp.is_silent(); }
+
+    // Audio thread: the pan on the first two channels of bus, the left gain
+    // on channel 0, the right one on channel 1, by the pan law (pan_gains()).
+    // The pan is read once per cycle; its gains glide (TValueSmoother), so a
+    // pan dragged in the GUI gives no zipper noise. The owner calls it at its
+    // pan point, once per cycle in which it plays
+    void apply_pan(const TProcessContext& context, AudioBus* bus, nframes_t nframes) T_REALTIME_SAFE;
 
 private:
     // Made with the node and never replaced: the audio thread reads them
@@ -70,7 +85,17 @@ private:
     TGainRamp                     m_muteRamp;
 
     void update_mute_gain_target();
-    float                         m_pan;
+
+    // The pan: the GUI sets it, the audio thread reads it once per cycle
+    // (apply_pan())
+    TRtAtomic<float>              m_pan{0.0f};
+    // Set by the owner when the project or the track changes them
+    TRtAtomic<int>                m_panChannels{2};
+    // The audio thread's: the left and the right gain, gliding to the gains
+    // of the pan; the cycle of the last apply_pan(), none before the first
+    TValueSmoother                m_panLeft;
+    TValueSmoother                m_panRight;
+    std::optional<uint64_t>       m_panLastCycle;
     QPointer<QPropertyAnimation>  m_gainAnimation;
 
 public slots:

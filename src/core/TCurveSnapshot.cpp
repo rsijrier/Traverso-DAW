@@ -55,7 +55,7 @@ void TCurveSnapshot::solve()
 
         // Two points at the same when: a vertical step, keep the value of the
         // first point instead of dividing by zero
-        if (TFloatCompare::is_zero(xdelta)) {
+        if (TFloatCompare::is_nearly_zero(xdelta)) {
             m_segments[size_t(i - 1)] = {y(i - 1), 0.0, 0.0, 0.0};
             fplast = 0.0;
             continue;
@@ -107,9 +107,11 @@ double TCurveSnapshot::evaluate(double x, TCurveLookupCache& cache) const
 
         auto before = [](const Point& point, double when) { return point.when < when; };
 
-        // x is a point of the curve: its value
+        // x is a point of the curve: its value. Exact: is x the stored time of
+        // a node (a copy, not a calculation)? Between nodes the curve
+        // interpolates anyway, so a near miss gives the same value
         auto lower = std::lower_bound(m_points.begin(), m_points.end(), x, before);
-        if (lower != m_points.end() && lower->when == x) {
+        if (lower != m_points.end() && TFloatCompare::exactly_equal(lower->when, x)) {
             cache.segment = -1;
             return lower->value;
         }
@@ -192,7 +194,7 @@ void TCurveSnapshot::get_vector(double x0, double x1, float* vec, nframes_t vecl
         // Linear interpolation between the two points
         const double dx = (veclen > 1) ? (hx - lx) / (veclen - 1) : 0.0;
         const double whenDelta = lastPoint.when - firstPoint.when;
-        const double slope = TFloatCompare::is_zero(whenDelta) ? 0.0 : (lastPoint.value - firstPoint.value) / whenDelta;
+        const double slope = TFloatCompare::is_nearly_zero(whenDelta) ? 0.0 : (lastPoint.value - firstPoint.value) / whenDelta;
         const double yfrac = dx * slope;
 
         vec[0] = float(firstPoint.value + slope * (lx - firstPoint.when));
