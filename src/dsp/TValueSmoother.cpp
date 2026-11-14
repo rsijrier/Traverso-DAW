@@ -64,9 +64,10 @@ void TValueSmoother::apply(TChannelBuffer& channel) const T_REALTIME_SAFE
     // Settled for the whole block: the plain gain, the same operation as a
     // fixed gain, so a settled value gives the samples a fixed gain gives
     if (m_blockGlideFrames == 0) {
-        // Exact: a gain of exactly 1 is skipped, as the old pan code did,
-        // so a Legacy project stays bit-identical. is_nearly_one() would also
-        // skip values just below 1 that the old code multiplied by
+        // Exact: a gain of exactly 1 is skipped, as the old pan code did, so
+        // the stereo balance stays bit-identical with the pan code before this
+        // branch. is_nearly_one() would also skip values just below 1 that the
+        // old code multiplied by
         if (!TFloatCompare::exactly_equal(m_target, 1.0f)) {
             TBufferOperations::apply_gain(data, m_blockFrames, m_target);
         }

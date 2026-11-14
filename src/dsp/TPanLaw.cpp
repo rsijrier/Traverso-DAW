@@ -18,8 +18,8 @@ std::optional<float> pan_from_request(float pan)
     } else if (pan > 1.0f) {
         value = 1.0f;
     }
-    // Epsilon, not is_nearly_zero(): the threshold of the old pan code, so a
-    // Legacy project stays bit-identical
+    // Epsilon, not is_nearly_zero(): the threshold of the old pan code, so the
+    // stereo balance stays bit-identical with the pan code before this branch
     if (std::fabs(pan) < std::numeric_limits<float>::epsilon()) {
         value = 0.0f;
     }
@@ -41,8 +41,8 @@ TPanGains pan_gains(int channelCount, float pan) T_REALTIME_SAFE
         const double angle = (double(pan) + 1.0) * QuarterPi;
         return {float(std::cos(angle)), float(std::sin(angle))};
     }
-    // The balance: the same arithmetic as the pan code before the pan law,
-    // so a Legacy project gives the same samples
+    // The balance: the same arithmetic as the pan code before this branch,
+    // so a stereo track gives the same samples as before
     TPanGains gains{1.0f, 1.0f};
     // Bounds, not equality: the signs the old code tested
     if (pan > 0.0f) {

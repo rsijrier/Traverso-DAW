@@ -37,8 +37,8 @@ struct TPanGains
 // not equal to itself, so a NaN target would start a new NaN glide every
 // block and the whole track would become NaN.
 // Otherwise the value as it always was: clamped to -1 .. 1, and within
-// epsilon of 0 it is 0 (the old pan code's threshold, so Legacy projects
-// stay bit-identical)
+// epsilon of 0 it is 0 (the old pan code's threshold, so the stereo balance
+// stays bit-identical with the pan code before this branch)
 std::optional<float> pan_from_request(float pan);
 
 // The gains of the two output channels for pan (-1 left .. +1 right), for a
