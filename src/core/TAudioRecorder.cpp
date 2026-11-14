@@ -25,6 +25,8 @@ std::unique_ptr<TAudioRecorder> TAudioRecorder::create(const QString& dir, const
                                                                        settings.latencyCompensation);
     TLOG_I("recording", "{}: compensating {} frames of latency", fileName.toStdString(), compensation);
 
+    // The file's format, through the one description a writer takes today
+    // (TExportSpecification; T137 splits the file part from the export)
     TExportSpecification spec;
     spec.set_export_dir(dir);
     spec.set_file_format(settings.fileFormat);
@@ -45,6 +47,8 @@ std::unique_ptr<TAudioRecorder> TAudioRecorder::create(const QString& dir, const
         TLOG_E("recording", "{}: preparing the file failed", fileName.toStdString());
         return nullptr;
     }
+    // It builds the peaks while it writes, so the take shows its waveform as
+    // it records
     writer->set_process_peaks(true);
     writer->set_recording(true);
     writer->set_frames_to_drop(compensation);
@@ -65,11 +69,16 @@ TAudioRecorder::~TAudioRecorder() = default;
 
 int TAudioRecorder::process(TProcessContext& context) T_REALTIME_SAFE
 {
+    // The writer takes its frames from the context's write bus: this take's
+    // input, not whatever the track's input is now
     context.set_ringbuffer_write_bus(m_inputBus);
     const nframes_t written = m_writer->ringbuffer_write(context);
+    // Relaxed: only a count for the GUI's length; nothing is read through it
     m_captured.fetch_add(written, std::memory_order_relaxed);
 
     const nframes_t toWrite = context.get_nframes_to_process();
+    // A full ring buffer (the disk could not keep up): those frames are lost,
+    // which the session log says
     if (written != toWrite) {
         TLOG_RT_W("recording", "recording buffer: could only write {} of {} frames", written, toWrite);
     }
