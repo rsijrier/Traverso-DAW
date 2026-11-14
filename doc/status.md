@@ -567,25 +567,6 @@ Other open tasks:
 - **T156 Sends rebuild: pre-fader sends tap after the pre-fader plugins**
   (Remon, 2026-11-14; rank: Remon to place). Today they tap before them.
   Sends were never released, so free to change.
-- **T157 One glide core for `TGainRamp` and `TGainSmoother`** (Remon,
-  2026-11-14; after the night run of 2026-11-15, so the cleanup of that day
-  is tested first; rank: Remon to place). Both classes carry the same
-  mechanism: a value in a straight line across blocks (current, target,
-  step, frames to go; per block start, step, frames, whether it ends; the
-  last frame exactly the target, no drift). A small class `TGlide` (dsp,
-  linear; no second kind of glide is planned) holds it; `TGainRamp` and
-  `TGainSmoother` stay as thin classes that have one and keep their own
-  rules:
-  - the ramp: targets 0 or 1, the smoothstep over the position, the length
-    scaled by the distance, silence at 0, the gap through `TAudioCycle`;
-  - the smoother: any target, the jump or drag length, a new target by
-    exact comparison, the settled gain (exactly 1 skipped), `reset()` by
-    the caller.
-  Not one class with a flag for the shape or the length: a second code
-  path in every function. Gain: the hard part once, also for the fader
-  (T43), about 20–30 lines less. Cost: one glide is read in two files;
-  inline accessors in the per-frame loops. First step: the samples of both
-  tests, and of the pan, bit for bit before and after.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
   `TRtList`).
@@ -603,6 +584,27 @@ Other open tasks:
   and the bounce shift (Fable 2026-11-11, finding 3).
 - **T42 Project file converter**: upgrade when the version is bumped; removes the
   default fades of older versions.
+- **T157 One glide core for `TGainRamp` and `TGainSmoother`** (Remon,
+  2026-11-14). After the night run of 2026-11-15 and before T43's fader
+  work, so the fader builds on the shared core instead of becoming a third
+  copy.
+  - The shared core, `TLinearGlide`, a small class in dsp: a value in a straight line over
+    blocks, exactly on the target at the end, no drift (current, target,
+    step, frames to go; per block start, step, frames, whether it ends).
+  - What stays per class:
+    - `TGainRamp`: the frames by distance, the smoothstep, the silence
+      path (0 silences the block), the gap through `TAudioCycle`;
+    - `TGainSmoother`: 20 ms for a jump and the drag rule (the longer of
+      20 ms and the block), linear, `reset()` by the caller.
+  - Inline accessors on the core for the per-frame loops of both classes.
+  - One test for the core; the tests of both classes keep their own rules.
+  - The check: the settled path (no glide) bit-identical, because that is
+    what old projects hear and this change does not touch it. The glides
+    within a small margin: neither the pan glide nor the mute ramp was ever
+    released, so no project depends on their samples during a glide. The
+    glide measurements stay the same: the modulation at the block rate
+    while dragging, and a jump from the centre to hard left reaching its
+    target in 20 ms at every buffer size.
 - **T43 Gain ramp: click-free mute, solo and fader.**
   - Mute and solo: done (`TGainRamp` in `TAudioProcessingNode`, 20 ms;
     T142, `night/mute-ramp`). Start, stop and seek are T143.
