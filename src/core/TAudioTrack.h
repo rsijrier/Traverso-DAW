@@ -75,12 +75,11 @@ public :
     TAudioTrack(TrackId id, TSheet* sheet, const QDomNode node);
     ~TAudioTrack();
 
-    // GUI thread. A clip for a take, at the transport location: on this track
-    // and its sheet, but not in its clips yet.
-    //   - fileName: the take's file, without its extension.
-    //   - nullptr when the track does not record (not armed, or no input bus;
-    //     the user is told).
-    TAudioClip* new_take(QString& fileName);
+    // GUI thread. The next take of this track: its number counted, its name
+    // and its file name (without its extension). False when the track does
+    // not record (not armed, or no input bus; the user is told). The take's
+    // clip is made by the take (TAudioTake)
+    bool new_take(QString& name, QString& fileName);
     // GUI thread. A take of this track starts (doc/design/audio-recorder.md):
     // its recorder (the session owns it) joins the call graph, from the cycle
     // that applies the transaction

@@ -193,23 +193,23 @@ bool TAudioTrack::armed() T_REALTIME_SAFE
     return m_isArmed;
 }
 
-TAudioClip* TAudioTrack::new_take(QString& fileName)
+bool TAudioTrack::new_take(QString& name, QString& fileName)
 {
     PENTER2;
 
     if(!m_isArmed) {
-        return nullptr;
+        return false;
     }
 
     if (!get_input_bus()) {
         tInformUser().critical(tr("Unable to Record to AudioTrack"));
         tInformUser().warning(tr("AudioDevice doesn't have this Capture Bus: %1 (Track %2)").
                        arg(m_busInName, QString::fromStdString(object_id().to_string())) );
-        return nullptr;
+        return false;
     }
 
     const int take = ++m_numtakes;
-    const QString name = m_sheet->get_name() + "-" + m_name + "-take-" + QString::number(take);
+    name = m_sheet->get_name() + "-" + m_name + "-take-" + QString::number(take);
 
     // <12 hex of the project's UUID>-<song 5 hex>-<track 5 hex>-<take 4 digits>
     // (doc/design/object-ids.md); the writer adds the extension of the format
@@ -221,12 +221,7 @@ TAudioClip* TAudioTrack::new_take(QString& fileName)
                    .arg(object_id().sequence(), 5, 16, QChar('0'))
                    .arg(take, 4, 10, QChar('0'));
 
-    TAudioClip* clip = resources_manager()->new_audio_clip(name);
-    clip->set_track(this);
-    clip->attach_to_sheet();
-    clip->move_to_location(m_sheet->get_transport_location());
-
-    return clip;
+    return true;
 }
 
 void TAudioTrack::attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction)

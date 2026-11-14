@@ -44,6 +44,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioTrack.h"
 #include "TAudioClip.h"
 #include "TAudioRecorder.h"
+#include "TAudioTake.h"
 #include "TPeakStream.h"
 #include "TRtTransaction.h"
 #include "TExportSpecification.h"
@@ -1002,24 +1003,42 @@ void TSheet::start_takes()
         .playbackLatencyFrames = device.get_playback_latency_frames(),
     };
 
+    const TTakeContext context{
+        .sourcesDir = get_audio_sources_dir(),
+        .projectRate = m_project->project_rate(),
+        .device = recordingDevice,
+        .settings = m_sessionSettings,
+        .location = get_transport_location(),
+    };
+    const TTakeClipCreator creator = take_clip_creator();
+
     // The recorders reach their clips and tracks in the event that puts the
     // takes in them (the step's own transaction joins this one)
     TRtTransaction transaction;
-    std::vector<RunningTake> started;
+    std::vector<std::unique_ptr<TAudioTake>> started;
     QList<TAudioClip*> newClips;
     for (TAudioTrack* track : std::as_const(armedTracks)) {
-        QString fileName;
-        TAudioClip* clip = track->new_take(fileName);
-        if (!clip) {
+        TTakeTarget target{.track = track};
+        if (!track->new_take(target.name, target.fileName)) {
             continue;
         }
-        std::unique_ptr<TAudioRecorder> recorder = start_take(track, clip, fileName, recordingDevice);
-        if (!recorder) {
-            resources_manager()->destroy_clip(clip);
+        target.bus = track->get_input_bus();
+        TAudioTake::Failure failure = TAudioTake::Failure::None;
+        std::unique_ptr<TAudioTake> take = TAudioTake::start(target, context, creator, failure);
+        if (!take) {
+            if (failure == TAudioTake::Failure::NoChannels) {
+                tInformUser().warning(tr("Track %1 does not record: its input bus has no channels").arg(track->get_name()));
+            } else {
+                tInformUser().warning(tr("Track %1 does not record: its file could not be created").arg(track->get_name()));
+            }
             continue;
         }
-        started.push_back(RunningTake{clip, track, std::move(recorder)});
-        newClips.append(clip);
+        add_audio_source_to_diskio(take->writer());
+        // From the DiskIO thread
+        connect(take->writer(), &TBufferedAudioStreamWriter::fileFinished, this,
+                [this, t = take.get()]() { finish_take(t); }, Qt::QueuedConnection);
+        newClips.append(take->clip());
+        started.push_back(std::move(take));
     }
     if (started.empty()) {
         return;
@@ -1027,8 +1046,8 @@ void TSheet::start_takes()
     // The disk belongs to the recording: no peak builds meanwhile
     m_ioGroup.set_recording(true);
 
-    for (RunningTake& take : started) {
-        take.track->attach_recorder(take.recorder.get(), transaction);
+    for (std::unique_ptr<TAudioTake>& take : started) {
+        take->track()->attach_recorder(take->recorder(), transaction);
         m_runningTakes.push_back(std::move(take));
     }
     std::unique_ptr<QUndoCommand> step(create_command_mutate_clips(newClips, {}, QString()));
@@ -1037,45 +1056,38 @@ void TSheet::start_takes()
     m_sessionTakes.append(newClips);
 }
 
-// The take's file, its recorder and its clip's source; nullptr when the take
-// cannot start, the user is told why
-std::unique_ptr<TAudioRecorder> TSheet::start_take(TAudioTrack* track, TAudioClip* clip, const QString& fileName,
-                                                   const TRecordingDevice& device)
+TTakeClipCreator TSheet::take_clip_creator()
 {
-    AudioBus* bus = track->get_input_bus();
-    Q_ASSERT(bus);
-    const uint channelCount = bus->get_channel_count();
-    if (channelCount == 0) {
-        tInformUser().warning(tr("Track %1 does not record: its input bus has no channels").arg(track->get_name()));
-        return nullptr;
-    }
-
-    TBufferedAudioStreamReader* source = resources_manager()->create_recording_source(get_audio_sources_dir(), clip->get_name(),
-                                                                                       fileName, channelCount, object_id());
-    std::unique_ptr<TAudioRecorder> recorder = TAudioRecorder::create(
-        get_audio_sources_dir(), fileName, bus,
-        m_project->project_rate(), m_sessionSettings, device, bus->get_bus_type() == AudioBus::BusIsHardware);
-    if (!recorder) {
-        tInformUser().warning(tr("Track %1 does not record: its file could not be created").arg(track->get_name()));
-        return nullptr;
-    }
-
-    clip->start_take(recorder.get());
-    resources_manager()->set_source_for_clip(clip, source);
-
-    add_audio_source_to_diskio(recorder->writer());
-    // From the DiskIO thread
-    connect(recorder->writer(), &TBufferedAudioStreamWriter::fileFinished, this,
-            [this, r = recorder.get()]() { finish_take(r); }, Qt::QueuedConnection);
-    return recorder;
+    return TTakeClipCreator{
+        .makeSource = [this](const QString& name, const QString& fileName, uint channelCount) {
+            return resources_manager()->create_recording_source(get_audio_sources_dir(), name, fileName, channelCount,
+                                                                object_id());
+        },
+        .makeClip = [](TAudioTrack* track, const QString& name, const TTimeRef& location) {
+            TAudioClip* clip = resources_manager()->new_audio_clip(name);
+            clip->set_track(track);
+            clip->attach_to_sheet();
+            clip->move_to_location(location);
+            return clip;
+        },
+        .giveSource = [](TAudioClip* clip, const TAudioRecorder* recorder, TBufferedAudioStreamReader* source) {
+            clip->start_take(recorder);
+            resources_manager()->set_source_for_clip(clip, source);
+        },
+        .openFile = [](TBufferedAudioStreamReader* source, const QString& fileName) {
+            return source->set_file(fileName) >= 0;
+        },
+        .takeWritten = [](TAudioTrack* track, TAudioClip* clip, TBufferedAudioStreamReader* source,
+                          TRtTransaction& transaction) { track->take_file_written(clip, source, transaction); },
+    };
 }
 
 // The running takes leave their tracks: from the cycle that applies the
 // transaction the audio thread does not call their recorders
 void TSheet::detach_takes(TRtTransaction& transaction)
 {
-    for (RunningTake& take : m_runningTakes) {
-        take.track->detach_recorder(transaction);
+    for (const std::unique_ptr<TAudioTake>& take : m_runningTakes) {
+        take->track()->detach_recorder(transaction);
     }
 }
 
@@ -1083,9 +1095,9 @@ void TSheet::detach_takes(TRtTransaction& transaction)
 // finish_take() follows for each
 void TSheet::finish_take_files()
 {
-    for (RunningTake& take : m_runningTakes) {
-        if (!take.recorder->is_finishing()) {
-            take.recorder->finish_file();
+    for (const std::unique_ptr<TAudioTake>& take : m_runningTakes) {
+        if (!take->recorder()->is_finishing()) {
+            take->finish_file();
         }
     }
 }
@@ -1210,13 +1222,14 @@ qreal TSheet::minimum_hzoom() const
 }
 
 // The writer wrote the take's file to its end (DiskIO, queued)
-void TSheet::finish_take(TAudioRecorder* recorder)
+void TSheet::finish_take(TAudioTake* finished)
 {
     auto it = std::find_if(m_runningTakes.begin(), m_runningTakes.end(),
-                           [recorder](const RunningTake& take) { return take.recorder.get() == recorder; });
+                           [finished](const std::unique_ptr<TAudioTake>& take) { return take.get() == finished; });
     Q_ASSERT(it != m_runningTakes.end());
+    TAudioRecorder* recorder = finished->recorder();
     Q_ASSERT(recorder->is_finishing());
-    TAudioClip* clip = it->clip;
+    TAudioClip* clip = finished->clip();
 
     // The writer completed level 0 of the take's peak file on DiskIO; the
     // levels above it follow in the read DiskIO's idle time. Asked for before
@@ -1227,31 +1240,35 @@ void TSheet::finish_take(TAudioRecorder* recorder)
     }
 
     const bool empty = recorder->is_empty();
-    TBufferedAudioStreamReader* source = clip->get_readsource();
-    if (source->set_file(recorder->file_name()) < 0) {
+    if (!finished->open_file()) {
         if (empty) {
-            TLOG_W("recording", "{}: no frames recorded", clip->get_name().toStdString());
+            TLOG_W("recording", "{}: no frames recorded", finished->name().toStdString());
         } else {
-            TLOG_E("recording", "{}: the recorded file cannot be read", clip->get_name().toStdString());
+            TLOG_E("recording", "{}: the recorded file cannot be read", finished->name().toStdString());
         }
     } else {
-        add_audio_source_to_diskio(source);
+        add_audio_source_to_diskio(finished->source());
     }
 
     // The writer is done: out of the disk io, it goes with the recorder
-    remove_audio_source_from_diskio(recorder->writer());
+    remove_audio_source_from_diskio(finished->writer());
 
+    // The take waits in m_finishedTakes until the audio thread applied the
+    // transaction below, which lets go of its recorder, and the track's
+    // detach before it; then it is deleted in the GUI thread (also when this
+    // transaction joins an open one: T138)
+    m_finishedTakes.push_back(std::move(*it));
+    m_runningTakes.erase(it);
     {
         TRtTransaction transaction;
-        clip->get_track()->take_file_written(clip, source, transaction);
-        // Deleted in the GUI thread once the audio thread applied this
-        // transaction, which lets go of it, and the track's detach before it
-        // (also when this one joins an open transaction: T138)
-        transaction.after_applied(this, [recorder]() { delete recorder; });
+        // Also when the file could not be opened: the clip lets go of its
+        // recorder either way
+        finished->take_written(transaction);
+        transaction.after_applied(this, [this, finished]() {
+            std::erase_if(m_finishedTakes,
+                          [finished](const std::unique_ptr<TAudioTake>& take) { return take.get() == finished; });
+        });
     }
-    // Ours from here; deleted at the end
-    it->recorder.release();
-    m_runningTakes.erase(it);
 
     if (empty) {
         drop_empty_take(clip);
@@ -1266,8 +1283,7 @@ void TSheet::finish_take(TAudioRecorder* recorder)
         m_project->save(true);
     }
 
-    // After the session's own handling (an empty take is out of its track);
-    // the recorder is deleted later (the transaction above)
+    // After the session's own handling (an empty take is out of its track)
     recorder->file_opened();
 }
 
@@ -1278,10 +1294,11 @@ void TSheet::finish_take(TAudioRecorder* recorder)
 // waits for it before the project deletes itself), so nothing writes.
 void TSheet::close_running_takes()
 {
-    for (RunningTake& take : m_runningTakes) {
-        remove_audio_source_from_diskio(take.recorder->writer());
+    for (const std::unique_ptr<TAudioTake>& take : m_runningTakes) {
+        remove_audio_source_from_diskio(take->writer());
     }
     m_runningTakes.clear();
+    m_finishedTakes.clear();
 }
 
 

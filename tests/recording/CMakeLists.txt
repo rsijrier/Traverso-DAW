@@ -26,3 +26,17 @@ get_target_property(TRAVERSO_CORE_INCLUDES traversocore INCLUDE_DIRECTORIES)
 target_include_directories(traverso_audio_recorder_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
 target_link_libraries(traverso_audio_recorder_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
 add_test(NAME audio_recorder COMMAND traverso_audio_recorder_test)
+
+# Headless test of TAudioTake (T136 step 1): check first, then create; the
+# order of the clip creator's calls; finish, open and written passed through.
+# The take with the recorder's and the writer's own sources, a stand-in clip
+# creator, not traversocore
+add_executable(traverso_audio_take_test test_audio_take.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TAudioTake.h ${CMAKE_SOURCE_DIR}/src/core/TAudioTake.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.h ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.h ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.cpp)
+target_include_directories(traverso_audio_take_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+target_link_libraries(traverso_audio_take_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
+add_test(NAME audio_take COMMAND traverso_audio_take_test)

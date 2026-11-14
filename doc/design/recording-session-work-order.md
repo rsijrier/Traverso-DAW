@@ -98,15 +98,16 @@ The sheet gives them per start: `start_takes(armedTracks, location,
 device, settings)` (`TRecordingDevice`, `TRecordingSettings`, read by the
 sheet as today, `TSheet.cpp:972`, `:998-1003`).
 
-### 3.2 The take's clip creator (4)
+### 3.2 The take's clip creator (5)
 
 Given to each take when it is made (the sheet fills it in once):
 - `make_clip(track, name, location) -> TAudioClip*`: a new clip on the
   track at location (`TAudioTrack::new_take()` `:224-227` today:
   `new_audio_clip()`, `set_track()`, `attach_to_sheet()`,
   `move_to_location()`);
-- `make_source(clip, fileName, channelCount) -> TBufferedAudioStreamReader*`:
-  `create_recording_source()` with the sources dir and the song's id;
+- `make_source(name, fileName, channelCount) -> TBufferedAudioStreamReader*`:
+  `create_recording_source()` with the sources dir and the song's id; the
+  take's name, not the clip: the source is made before the clip;
 - `give_source(clip, recorder, source)`: `clip->start_take(recorder)`,
   then `set_source_for_clip()` (this order: the clip's waveform depends on
   the recorder, `TAudioClip.cpp:676`);
