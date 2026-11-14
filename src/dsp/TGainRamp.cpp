@@ -3,7 +3,7 @@
 
 #include "TGainRamp.h"
 
-#include "TCycleFollows.h"
+#include "TAudioCycle.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,11 +11,11 @@
 void TGainRamp::start_cycle(float newTarget, uint64_t cycle, uint sampleRate, nframes_t nframes) T_REALTIME_SAFE
 {
     Q_ASSERT(TFloatCompare::is_nearly_zero(newTarget) || TFloatCompare::is_nearly_one(newTarget));
-    // A cycle that does not follow the last one: at the target at once
-    const bool follows = cycle_follows(m_lastCycle, cycle);
+    // Not processed in the previous cycle: at the target at once
+    const bool continues = TAudioCycle::processed_in_previous(m_lastCycle, cycle);
     m_lastCycle = cycle;
 
-    if (!follows) {
+    if (!continues) {
         m_current = m_target = newTarget;
         m_framesRemaining = 0;
     } else if (!TFloatCompare::nearly_equal(newTarget, m_target)) {

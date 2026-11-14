@@ -19,10 +19,10 @@
 // where it is. It is the audio thread's: start_cycle() once per processed
 // block, then apply() to every channel.
 //
-// Keyed on the audio cycle (TProcessContext::get_cycle()): a cycle that does
-// not follow the one of the last start_cycle() means there was no audio in
-// between (the first cycle, a stopped transport, a clip out of range, a clip
-// that comes back), and the gain is at the target at once.
+// Keyed on the audio cycle (TProcessContext::get_cycle()): when the ramp was
+// not processed in the previous cycle (TAudioCycle::processed_in_previous(): the
+// first cycle, a stopped transport, a clip out of range, a clip that comes
+// back), there was no audio in between, and the gain is at the target at once.
 class TGainRamp
 {
 public:
