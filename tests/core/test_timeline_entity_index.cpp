@@ -130,7 +130,7 @@ static void test_fixed_cases()
 
 static void test_search()
 {
-    // timeline_first_at_or_after() against std::lower_bound on plain times,
+    // TTimeLineSearch::first_at_or_after() against std::lower_bound on plain times,
     // frames at 48 kHz, the key also before the first
     std::mt19937 random(7);
     const TTimeRef fifty = TTimeRef::from_frames(uint64_t(50), 48000);
@@ -141,7 +141,7 @@ static void test_search()
         }
         std::sort(starts.begin(), starts.end());
         const TTimeRef key = TTimeRef::from_frames(uint64_t(random() % 1100), 48000) - fifty;
-        const std::size_t found = timeline_first_at_or_after(starts.data(), starts.size(), key,
+        const std::size_t found = TTimeLineSearch::first_at_or_after(starts.data(), starts.size(), key,
                                                              [](const TTimeRef& t) { return t; });
         const std::size_t expected = std::size_t(std::lower_bound(starts.begin(), starts.end(), key) - starts.begin());
         if (found != expected) {

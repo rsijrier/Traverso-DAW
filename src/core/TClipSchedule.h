@@ -29,7 +29,7 @@
 
 #include "TRealTime.h"
 #include "TRealTimeCallBack.h"
-#include "TTimeLineEntityIndex.h"
+#include "TTimeLineSearch.h"
 #include "TTimeRef.h"
 
 #include <algorithm>
@@ -58,7 +58,7 @@ struct TClipSchedule
         std::stable_sort(entries.begin(), entries.end(),
                          [](const TScheduledClip& left, const TScheduledClip& right) { return left.start < right.start; });
         schedule->entries = std::move(entries);
-        schedule->longest = timeline_longest(schedule->entries.data(), schedule->entries.size(),
+        schedule->longest = TTimeLineSearch::longest(schedule->entries.data(), schedule->entries.size(),
                                              [](const TScheduledClip& entry) { return entry.start; },
                                              [](const TScheduledClip& entry) { return entry.end; });
         return schedule;
@@ -70,7 +70,7 @@ struct TClipSchedule
     template <class Visit>
     void window(const TTimeRef& low, const TTimeRef& high, Visit visit) const T_REALTIME_SAFE
     {
-        timeline_window(entries.data(), entries.size(), low, high, longest,
+        TTimeLineSearch::window(entries.data(), entries.size(), low, high, longest,
                         [](const TScheduledClip& entry) T_REALTIME_SAFE { return entry.start; },
                         [](const TScheduledClip& entry) T_REALTIME_SAFE { return entry.end; }, visit);
     }
