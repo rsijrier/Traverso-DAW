@@ -593,6 +593,15 @@ Other open tasks:
   the same cut from the bus track (Fable 2026-11-11, finding 11). The
   ramp state per transport (multi-transport §9.3) is dropped (Remon
   2026-11-11: no second pass per cycle).
+  With it (Remon, 2026-11-14): the animated gain goes. Once a gain jump
+  through `set_gain()` glides on the audio thread (the fader on
+  `TValueSmoother`, after `pan-law` and `pan-law-glide-block` are merged),
+  `TAudioProcessingNode::set_gain_animated()`, its `QPropertyAnimation` and
+  the `gain` `Q_PROPERTY` go; `TFaderCommand::do_action()`/`undo_action()`
+  call `set_gain()`. The GUI does not animate instead (it would have to in
+  four views, and tell a jump from a drag). Investigation:
+  `reports/pan-2026-11-13/gain-animation-report.md` (main repo). The amount
+  of work is looked at after the two branches.
 - **T45 Encode settings come with sane defaults** (proposed low; Remon
   2026-10-28): whoever makes a `TAudioEncodeSettings` is forced to start from
   sane defaults, never undefined; what the user then chooses is the user's.
@@ -1759,7 +1768,11 @@ From the GPU waveform test program, clip edges in variant A (branch
   action, the audio thread reads `rt_value()`. Found in the inventory of
   `timeline-index` step 1. Also on this list (Remon, 2026-11-13): the
   track's `m_isArmed`, a plain `bool` the GUI writes and the audio thread
-  reads (`TAudioTrack::process()`, `armed()`).
+  reads (`TAudioTrack::process()`, `armed()`). Confirmed 2026-11-14: the
+  gain is `GainEnvelope::m_gain`, a plain `float`
+  (`src/plugins/native/GainEnvelope.h:56`), read on the audio thread through
+  `TAudioProcessingNode::get_gain()`. Together with T43: the animated gain
+  (`set_gain_animated()`) goes once the gain is atomic and glides.
 - **T146 The clip's read source on the audio thread** (Remon, 2026-11-12;
   milestone: `TRecordingSession`, T136). An existing race, so a silent
   error: `TAudioClip::process()` reads `m_readSource` and
