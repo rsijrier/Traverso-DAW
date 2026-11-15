@@ -2139,7 +2139,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   bus track's mute point instead, as `TAudioTrack` does after its
   post-fader plugins. The node already keeps the target and the ramp
   (`doc/design/track-process-callbacks.md`).
-- **T138 (done 2026-11-14 on `recording-session` with `TRtTransaction::after_applied()`; replaced 2026-11-15 by Remon's event form: an event posted after the transaction closed, its worker callback emits a signal, `TRecordingSession::takesDetached()`/`takesReleased()`; test `rt_event_order`, `realtime-audio-path.md` 2.3) A finished recorder's delete does not depend on an open
+- **T138 (done 2026-11-14 on `recording-session` with `TRtTransaction::after_applied()`; replaced 2026-11-15 by Remon's event form, then the same day by one transaction: the take is deleted in `finish_take()`, its recorder let go of by the batch that detached it; replaced 2026-11-15 by Remon's event form: an event posted after the transaction closed, its worker callback emits a signal, `TRecordingSession::takesDetached()`/`takesReleased()`; test `rt_event_order`, `realtime-audio-path.md` 2.3) A finished recorder's delete does not depend on an open
   transaction** (Remon, 2026-11-11; Fable review of `audio-recorder`,
   2026-11-09; proposed medium). `TSheet::finish_take()` lets go of the
   recorder in a transaction (the clip's `take_file_written()`; the track's

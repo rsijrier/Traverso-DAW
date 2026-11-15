@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "TAudioRecorder.h"
-#include "TIOScheduler.h"
 
 #include "AudioBus.h"
 #include "TBufferedAudioStreamWriter.h"
@@ -86,11 +85,10 @@ int TAudioRecorder::process(TProcessContext& context) T_REALTIME_SAFE
     return 0;
 }
 
-void TAudioRecorder::finish_file(TIOScheduler& writeScheduler)
+void TAudioRecorder::set_finishing()
 {
     Q_ASSERT(!m_finishing);
     m_finishing = true;
-    writeScheduler.end_input(m_writer.get());
 }
 
 std::shared_ptr<TPeakStream> TAudioRecorder::peaks() const

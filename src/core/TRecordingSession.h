@@ -5,6 +5,7 @@
 
 #include "TAudioTake.h"
 #include "TRecordingSettings.h"
+#include "TRtTransaction.h"
 #include "TTimeRef.h"
 
 #include <QList>
@@ -22,8 +23,8 @@ class TAudioRecorder;
 class TAudioTrack;
 class TIOGroup;
 class TIOScheduler;
+class TIOStream;
 class TPeakBuildService;
-class TRtTransaction;
 
 // TRecordingServices
 //
@@ -77,7 +78,7 @@ struct TRecordingServices
 // undo step, the disk records meanwhile.
 //
 // What is in it: the takes that record or finish (TAudioTake, owned), the
-// finished ones until the audio thread let go of them, the session's takes
+// writers whose input ends with the open transaction, the session's takes
 // and steps for its undo step, the settings of the running recording.
 //
 // Who calls it: TSheet, its owner, on the GUI thread; the writers'
@@ -126,28 +127,12 @@ signals:
     // may answer otherwise now. Not from close(): the project closes, its
     // sheet goes
     void takesChanged();
-    // From the message queue worker, through an event posted after a
-    // transaction closed (TRtTransaction.h: never inside one), so it comes
-    // after that transaction's batch: the detach number detach, or the
-    // take written with release number release, was applied by the audio
-    // thread. Connected queued to the session's own slots in the GUI thread
-    void takesDetached(quint64 detach);
-    void takesReleased(quint64 release);
 
 private:
     int start_takes(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
-    // The running takes not ended before leave their tracks, in a
-    // transaction (it joins an open one); their detach number, 0 when none
-    // ran
-    quint64 detach_running_takes();
-    // After the transaction that carries it closed: an event whose worker
-    // callback only emits takesDetached() or takesReleased()
-    void post_detached(quint64 detach);
-    void post_released(quint64 release);
-    // GUI thread, queued: the detach detach was applied, the files of the
-    // takes it ended finish; the takes released up to release go
-    void finish_detached_takes(quint64 detach);
-    void delete_released_takes(quint64 release);
+    // The running takes not ended before leave their tracks in transaction,
+    // and their writers' inputs end once the audio thread applied it
+    void detach_running_takes(TRtTransaction& transaction);
     // Why target's track does not record, to the user (not for NotArmed)
     void tell_failure(const TTakeTarget& target, TAudioTake::Failure failure);
     void finish_take(TAudioTake* take);
@@ -156,19 +141,31 @@ private:
 
     TRecordingServices                       m_services;
     TRecordingSettings                       m_settings;
-    // Recording or finishing their files
+    // Recording or finishing their files; a take goes once its file is
+    // written (finish_take())
     std::vector<std::unique_ptr<TAudioTake>> m_running;
-    // Written, until the audio thread applied the transaction that let go of
-    // the recorder (one owner throughout), with its release number
-    struct FinishedTake
+
+    // The writers whose input ends with the transaction that detaches their
+    // recorders: one step in that transaction's batch. The message queue
+    // worker deletes the batch once the audio thread applied it, so the
+    // step's destructor runs then, in the worker, when no recorder of these
+    // writers is called any more, and hands each writer's end of input to
+    // the write scheduler (TIOScheduler::end_input(), any thread). There the
+    // writer is only a key: one the scheduler no longer has is passed over
+    // (close())
+    class InputsToEnd final : public TRtPublishable
     {
-        quint64                     release;
-        std::unique_ptr<TAudioTake> take;
+    public:
+        explicit InputsToEnd(TIOScheduler* writeScheduler) : m_writeScheduler(writeScheduler) {}
+        void add(TIOStream* writer, TRtTransaction& transaction);
+
+    private:
+        std::unique_ptr<TRtStep> create_publish_step() override;
+
+        TIOScheduler* const     m_writeScheduler;
+        std::vector<TIOStream*> m_writers;
     };
-    std::vector<FinishedTake> m_finished;
-    // The numbers of the detaches and releases posted so far
-    quint64 m_detaches{0};
-    quint64 m_releases{0};
+    InputsToEnd m_inputsToEnd;
     // The session's takes and the steps that put them in their tracks
     QList<TAudioClip*>                        m_sessionTakes;
     std::vector<std::unique_ptr<QUndoCommand>> m_sessionSteps;

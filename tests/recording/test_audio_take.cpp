@@ -7,7 +7,7 @@
 //   to give the clip its source, in that order, after the recorder exists;
 // - a take whose file cannot be created, and one whose bus has no channels:
 //   nothing is created (check first, then create), the reason is given;
-// - finish_file(), open_file() and take_written() go to the recorder and the
+// - end(), open_file() and take_written() go to the recorder and the
 //   creator with the take's track, clip and source; open_file() failing
 //   still lets take_written() run (the caller's rule, tested here as it is
 //   passed through).
@@ -20,7 +20,6 @@
 #include "TAudioThreadMessageQueue.h"
 #include "TAudioTake.h"
 #include "TBufferedAudioStream.h"
-#include "TIOScheduler.h"
 #include "TInformUser.h"
 #include "TPeakCache.h"
 #include "TProject.h"
@@ -200,10 +199,9 @@ int main(int argc, char** argv)
             check(take->track() == Track && take->clip() == Clip && take->source() == Source, "the take holds track, clip and source");
             check(take->writer() == take->recorder()->writer(), "the writer is the recorder's");
 
-            // Not started: the request waits in it, the writer is not in it
-            TIOScheduler writeScheduler;
-            take->finish_file(writeScheduler);
-            check(take->recorder()->is_finishing(), "finish_file(): the recorder finishes");
+            check(!take->is_ended(), "a started take has not ended");
+            take->end();
+            check(take->is_ended() && take->recorder()->is_finishing(), "end(): the take ended, the recorder finishes");
 
             calls.log.clear();
             calls.openResult = false;

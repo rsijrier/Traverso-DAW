@@ -19,7 +19,6 @@ class TAudioClip;
 class TAudioTrack;
 class TBufferedAudioStreamReader;
 class TBufferedAudioStreamWriter;
-class TIOScheduler;
 class TRtTransaction;
 
 // What a take records: its track, its names (TTakeName, from the track's
@@ -90,14 +89,15 @@ struct TTakeClipCreator
 //      a take that cannot start leaves nothing behind.
 //   2. The session puts its recorder in the track's call graph, and its
 //      writer in the disk I/O.
-//   3. The session takes the recorder out of the call graph (ended()), then
-//      finish_file(), once the audio thread applied that and no longer calls
-//      the recorder.
+//   3. The session takes the recorder out of the call graph and the take
+//      ends (end()); once the audio thread applied that and no longer calls
+//      the recorder, the writer's input ends through the write scheduler
+//      (TRecordingSession, the batch that detached it).
 //   4. At the writer's fileFinished(): open_file(), then take_written() in
 //      a transaction, also when the file could not be opened (the clip lets
 //      go of its recorder either way).
-//   5. Deleted, with its recorder, after the audio thread applied that
-//      transaction.
+//   5. Deleted, with its recorder, right after: the audio thread let go of
+//      the recorder in step 3, the clip in step 4.
 //
 // GUI thread, all of it; the recorder's process() runs in the audio thread.
 // It never touches the clip, the source or the track itself: they are
@@ -132,15 +132,10 @@ public:
     TBufferedAudioStreamReader* source() const { return m_source; }
     const QString& name() const { return m_target.name; }
 
-    // Step 3: the recorder left the track's call graph in the session's
-    // detach number detach; its file finishes once the audio thread applied
-    // that (TRecordingSession::takesDetached())
-    void set_ended(quint64 detach) { m_endedIn = detach; }
-    bool is_ended() const { return m_endedIn != 0; }
-    quint64 ended_in() const { return m_endedIn; }
-    // Step 3: the writer's input ends through writeScheduler, it writes
-    // what it has, then emits fileFinished()
-    void finish_file(TIOScheduler& writeScheduler);
+    // Step 3: the recorder left the track's call graph, the take ended: its
+    // recorder finishes (TAudioRecorder::set_finishing())
+    void end();
+    bool is_ended() const { return m_ended; }
     // Step 4: the written file opened by the source; false when it cannot be
     // read
     bool open_file();
@@ -156,6 +151,6 @@ private:
     const std::unique_ptr<TAudioRecorder> m_recorder;
     TBufferedAudioStreamReader* const     m_source;
     TAudioClip* const                     m_clip;
-    // The session's detach number, 0 while the recorder is in the call graph
-    quint64                               m_endedIn{0};
+    // end() was called: the recorder is out of the call graph
+    bool                                  m_ended{false};
 };

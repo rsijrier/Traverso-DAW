@@ -47,9 +47,11 @@ TAudioTake::TAudioTake(const TTakeTarget& target, const TTakeClipCreator& creato
 
 TAudioTake::~TAudioTake() = default;
 
-void TAudioTake::finish_file(TIOScheduler& writeScheduler)
+void TAudioTake::end()
 {
-    m_recorder->finish_file(writeScheduler);
+    Q_ASSERT(!m_ended);
+    m_ended = true;
+    m_recorder->set_finishing();
 }
 
 bool TAudioTake::open_file()

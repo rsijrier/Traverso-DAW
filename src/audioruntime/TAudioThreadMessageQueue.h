@@ -42,6 +42,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * - free plain memory that nobody else references any more (this keeps freeing
  *   out of both the audio thread and the GUI thread)
  * - emit signals; Qt delivers them queued to receivers living in the GUI thread
+ * - hand work to an io-scheduler, whose requests take any thread
+ *   (TIOScheduler::end_input(): a batch's step, TRecordingSession)
  *
  * It must not call GUI or model functions directly, and must not delete
  * QObjects that live in the GUI thread. Such objects have to be deleted in the

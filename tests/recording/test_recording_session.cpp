@@ -14,7 +14,9 @@
 // - a seek: the running takes leave their tracks, new ones start;
 // - the stop: every file finished, the session's end pushes one undo step
 //   with every take and saves, the takes are deleted only after the audio
-//   thread let go of them;
+//   thread let go of them; no recorder is called once its file finished,
+//   and every file holds every frame its recorder captured (a recorder
+//   called after its writer's input ended would lose frames);
 // - an empty take is dropped and leaves no undo step;
 // - a start where no track records: none started, no step;
 // - discard_last() and discard_undone() on the real undo stack;
@@ -29,7 +31,9 @@
 #include "TAudioDeviceSetup.h"
 #include "TAudioThreadMessageQueue.h"
 #include "TAudioTake.h"
+#include "TAudioRecorder.h"
 #include "TBufferedAudioStream.h"
+#include "TBufferedAudioStreamWriter.h"
 #include "TInformUser.h"
 #include "TIOGroup.h"
 #include "TIOScheduler.h"
@@ -142,9 +146,8 @@ private:
     int& m_redos;
 };
 
-// The recorders whose files finish, as far as the GUI side has seen: the
-// audio side must not call them any more, the file finishes only after the
-// audio thread let go (end_takes())
+// The recorders whose files finished (the writer's fileFinished, at its
+// emit): the audio side must not call them any more
 struct Finishing
 {
     std::array<std::atomic<TAudioRecorder*>, 8> recorders{};
@@ -237,19 +240,12 @@ struct Seen
     int recordersDestroyed{0};
 };
 
-// Called after each round of GUI events (the recorders seen finishing)
-static std::function<void()> s_afterEvents;
-
 // The GUI thread's event loop as far as the session needs it: queued
-// signals, and the deletes after the audio thread let go (deferred deletes,
-// which processEvents() leaves alone)
+// signals, and deferred deletes, which processEvents() leaves alone
 static void run_gui_events(QCoreApplication& app)
 {
     app.processEvents();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    if (s_afterEvents) {
-        s_afterEvents();
-    }
 }
 
 template <typename Done>
@@ -319,20 +315,11 @@ int main(int argc, char** argv)
 
     Seen seen;
     std::map<TAudioTrack*, int> takeNumbers;
-    // Every recorder of the test, and those seen finishing
+    // Every recorder of the test; the files finished, and those that miss
+    // frames their recorder captured
     std::vector<QPointer<TAudioRecorder>> recorders;
-    std::vector<const TAudioRecorder*> seenFinishing;
-    size_t finishingSeen = 0;
-    s_afterEvents = [&]() {
-        for (const QPointer<TAudioRecorder>& recorder : recorders) {
-            if (recorder && recorder->is_finishing()
-                && std::find(seenFinishing.begin(), seenFinishing.end(), recorder.data()) == seenFinishing.end()) {
-                seenFinishing.push_back(recorder.data());
-                audio.finishing.add(recorder.data());
-                ++finishingSeen;
-            }
-        }
-    };
+    std::atomic<int> filesFinished{0};
+    std::atomic<int> filesMissingFrames{0};
     TRecordingServices services{
         .readScheduler = &readScheduler,
         .writeScheduler = &writeScheduler,
@@ -359,11 +346,22 @@ int main(int argc, char** argv)
             seen.order << QStringLiteral("start %1").arg(track == TrackA ? "A" : "B");
             seen.startTransactions.push_back(&transaction);
             recorders.emplace_back(recorder);
-            QObject::connect(recorder, &QObject::destroyed, &app, [&seen, &audio, &seenFinishing, recorder]() {
+            QObject::connect(recorder, &QObject::destroyed, &app, [&seen, &audio, recorder]() {
                 ++seen.recordersDestroyed;
                 audio.finishing.remove(recorder);
-                std::erase(seenFinishing, recorder);
             });
+            // At the emit, on the DiskIO side, before the session's queued
+            // slot deletes the take: the writer's own thread reads its count
+            QObject::connect(recorder->writer(), &TBufferedAudioStreamWriter::fileFinished, recorder->writer(),
+                             [&audio, &filesFinished, &filesMissingFrames, recorder]() {
+                                 audio.finishing.add(recorder);
+                                 filesFinished.fetch_add(1);
+                                 const TTimeRef written(uint64_t(recorder->writer()->get_written_frames()), Rate);
+                                 if (written != recorder->captured_length()) {
+                                     filesMissingFrames.fetch_add(1);
+                                 }
+                             },
+                             Qt::DirectConnection);
             (track == TrackA ? audio.recorderA : audio.recorderB).set(recorder, transaction);
         },
         .stopTake = [&](TAudioTrack* track, TRtTransaction& transaction) {
@@ -432,8 +430,7 @@ int main(int argc, char** argv)
     QPointer<TAudioRecorder> oldA = audio.recorderA.gui_value();
     QPointer<TAudioRecorder> oldB = audio.recorderB.gui_value();
     check(session.split({TrackA, TrackB}, later) == 2, "seek: two new takes");
-    check(oldA && oldB && !oldA->is_finishing() && !oldB->is_finishing(),
-          "seek: the old files do not finish before the audio thread let go of their recorders");
+    check(oldA && oldB && oldA->is_finishing() && oldB->is_finishing(), "seek: the old takes ended, their recorders finish");
     check(seen.order == QStringList({"stop A", "stop B", "start A", "start B"}), "seek: the old takes leave before the new ones come");
     check(seen.addSteps == 2, "seek: a second step adds the new clips");
     mark = audio.cycles.load();
@@ -445,8 +442,7 @@ int main(int argc, char** argv)
     QPointer<TAudioRecorder> lastB = audio.recorderB.gui_value();
     session.end_takes();
     check(seen.order == QStringList({"stop A", "stop B"}), "stop: the running takes leave their tracks");
-    check(lastA && lastB && !lastA->is_finishing() && !lastB->is_finishing(),
-          "stop: the files do not finish before the audio thread let go of their recorders");
+    check(lastA && lastB && lastA->is_finishing() && lastB->is_finishing(), "stop: the takes ended, their recorders finish");
     check(wait_for(app, [&] { return !session.has_takes(); }), "stop: every file finished");
     check(undoStack.count() == 1 && undoStack.command(0)->text() == "Recording to 4 Clip(s)", "stop: one undo step with the four takes");
     check(takesSeen.size() == 6, "takesChanged(): for the two starts and the four files written");
@@ -514,13 +510,12 @@ int main(int argc, char** argv)
     check(!session.has_takes(), "close: no takes left");
     check(takesSeen.size() == seenBeforeClose, "close: no takesChanged(), the project closes");
 
-    check(audio.finishing.calls.load() == 0, "no recorder is called once its file finishes");
-    // finish_file() runs in a round of events, the recorder's delete rounds later
-    check(finishingSeen == recorders.size() - 1, "every file seen finishing, but the one close() ended");
+    check(audio.finishing.calls.load() == 0, "no recorder is called once its file finished");
+    check(filesFinished.load() == int(recorders.size()) - 1, "every file finished, but the one close() ended");
+    check(filesMissingFrames.load() == 0, "every file holds every frame its recorder captured");
 
     device.remove_client(&client);
     readScheduler.remove_group(&ioGroup);
-    s_afterEvents = nullptr;
     check(device.shutdown() != 0, "the device shuts down");
 
     if (failures) {

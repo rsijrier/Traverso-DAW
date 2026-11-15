@@ -162,9 +162,12 @@ open; only the outermost commit posts then. An event posted inside an
 open transaction overtakes that transaction's batch, which the commit
 posts later. The object whose signal a callback emits outlives the audio
 thread's use of the project (the recording session goes with its sheet,
-after the project left the device). Users: `TRecordingSession`
-(`takesDetached()`, `takesReleased()`); tested in
-`tests/audioruntime/test_rt_event_order.cpp`.
+after the project left the device). Tested in
+`tests/audioruntime/test_rt_event_order.cpp`. What needs "after the audio
+thread applied it" first looks for a step in the batch itself: a step is
+deleted in the worker after the batch was applied, so its destructor can
+hand work on (`TRecordingSession::InputsToEnd`: the writers' end of input
+to the write scheduler).
 
 ## 3. Markers
 

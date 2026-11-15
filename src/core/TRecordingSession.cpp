@@ -11,26 +11,23 @@
 #include "TPeakBuildService.h"
 #include "TPeakStream.h"
 #include "TRecordingCommand.h"
-#include "TAudioThreadMessageQueue.h"
-#include "TRtTransaction.h"
 
 #include <QThread>
 #include <QUndoCommand>
 #include <QUndoStack>
 
 #include <algorithm>
+#include <utility>
 
 TRecordingSession::TRecordingSession(TRecordingServices services, QObject* parent)
     : QObject(parent)
     , m_services(std::move(services))
+    , m_inputsToEnd(m_services.writeScheduler)
 {
     Q_ASSERT(m_services.readScheduler && m_services.writeScheduler && m_services.ioGroup && m_services.peakBuilds);
     Q_ASSERT(m_services.historyStack && m_services.prepareTake && m_services.startTake && m_services.stopTake);
     Q_ASSERT(m_services.addTakesStep && m_services.dropEmptyTake && m_services.discardTakes && m_services.save
              && m_services.inform);
-    // Emitted by the message queue worker: queued to this thread
-    connect(this, &TRecordingSession::takesDetached, this, &TRecordingSession::finish_detached_takes, Qt::QueuedConnection);
-    connect(this, &TRecordingSession::takesReleased, this, &TRecordingSession::delete_released_takes, Qt::QueuedConnection);
 }
 
 TRecordingSession::~TRecordingSession() = default;
@@ -46,19 +43,11 @@ int TRecordingSession::split(const QList<TAudioTrack*>& armedTracks, const TTake
     TLOG_I("recording", "seek during the recording: new takes at {}", TTimeRef::timeref_to_ms_3(context.location));
     // The running takes are written to their end, the new takes keep the
     // session going meanwhile. One transaction: the old recorders leave and
-    // the new ones arrive in the same cycle (both join it). The detach's
-    // event follows after the transaction closed
-    quint64 detach = 0;
-    int started = 0;
-    {
-        TRtTransaction transaction;
-        detach = detach_running_takes();
-        started = start_takes(armedTracks, context);
-    }
-    if (detach != 0) {
-        post_detached(detach);
-    }
-    return started;
+    // the new ones arrive in the same cycle (start_takes() joins it), and
+    // the old writers' inputs end once that is applied
+    TRtTransaction transaction;
+    detach_running_takes(transaction);
+    return start_takes(armedTracks, context);
 }
 
 // A take on every armed track at the context's location, in its track at once (it shows
@@ -143,67 +132,61 @@ void TRecordingSession::tell_failure(const TTakeTarget& target, TAudioTake::Fail
 
 // The takes leave their tracks (from the cycle that applies the transaction
 // the audio thread does not call their recorders), then the writers complete
-// their files (finish_detached_takes(), after the transaction was applied),
-// and finish_take() follows for each
+// their files (their inputs end once the transaction was applied), and
+// finish_take() follows for each
 void TRecordingSession::end_takes()
 {
-    const quint64 detach = detach_running_takes();
-    if (detach != 0) {
-        post_detached(detach);
-    }
+    TRtTransaction transaction;
+    detach_running_takes(transaction);
 }
 
-quint64 TRecordingSession::detach_running_takes()
+void TRecordingSession::detach_running_takes(TRtTransaction& transaction)
 {
-    TRtTransaction transaction;
-    quint64 detach = 0;
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
         // A take ended before (a stop right after a seek) is left alone
         if (!take->is_ended()) {
-            if (detach == 0) {
-                detach = ++m_detaches;
-            }
             m_services.stopTake(take->track(), transaction);
-            take->set_ended(detach);
-        }
-    }
-    return detach;
-}
-
-// The session outlives the audio thread's use of the project: it goes with
-// its sheet, after the project left the audio device
-// (TProject::disconnect_from_audio_device())
-void TRecordingSession::post_detached(quint64 detach)
-{
-    Q_ASSERT_X(!TRtTransaction::is_open(), "TRecordingSession::post_detached",
-               "an event posted inside an open transaction overtakes its batch");
-    tsmp().post_rt_task([]() T_REALTIME_SAFE {}, [this, detach]() { emit takesDetached(detach); });
-}
-
-// The same guarantee as post_detached()
-void TRecordingSession::post_released(quint64 release)
-{
-    Q_ASSERT_X(!TRtTransaction::is_open(), "TRecordingSession::post_released",
-               "an event posted inside an open transaction overtakes its batch");
-    tsmp().post_rt_task([]() T_REALTIME_SAFE {}, [this, release]() { emit takesReleased(release); });
-}
-
-// After the audio thread applied the detach: it no longer calls the
-// recorders of the takes it ended, or of earlier ones
-void TRecordingSession::finish_detached_takes(quint64 detach)
-{
-    for (const std::unique_ptr<TAudioTake>& take : m_running) {
-        if (take->is_ended() && take->ended_in() <= detach && !take->recorder()->is_finishing()) {
-            take->finish_file(*m_services.writeScheduler);
+            take->end();
+            m_inputsToEnd.add(take->writer(), transaction);
         }
     }
 }
 
-// After the audio thread applied the transaction that let go of the
-// recorders of these takes
-void TRecordingSession::delete_released_takes(quint64 release)
+// The step in the batch that detaches the recorders. Nothing in the audio
+// thread: the batch's other steps take the recorders out of their tracks'
+// call graphs. Deleted in the message queue worker once the audio thread
+// applied the batch (TRtStep): then no recorder of these writers is called
+// any more, and their inputs end
+class TRecordingSessionInputsEnd final : public TRtStep
 {
-    std::erase_if(m_finished, [release](const FinishedTake& finished) { return finished.release <= release; });
+public:
+    TRecordingSessionInputsEnd(TIOScheduler* writeScheduler, std::vector<TIOStream*> writers)
+        : m_writeScheduler(writeScheduler)
+        , m_writers(std::move(writers))
+    {
+    }
+    ~TRecordingSessionInputsEnd() override
+    {
+        for (TIOStream* writer : m_writers) {
+            m_writeScheduler->end_input(writer);
+        }
+    }
+    void apply_in_audio_thread() T_REALTIME_SAFE override {}
+
+private:
+    TIOScheduler* const           m_writeScheduler;
+    const std::vector<TIOStream*> m_writers;
+};
+
+void TRecordingSession::InputsToEnd::add(TIOStream* writer, TRtTransaction& transaction)
+{
+    m_writers.push_back(writer);
+    publish_in(transaction);
+}
+
+std::unique_ptr<TRtStep> TRecordingSession::InputsToEnd::create_publish_step()
+{
+    return std::make_unique<TRecordingSessionInputsEnd>(m_writeScheduler, std::exchange(m_writers, {}));
 }
 
 bool TRecordingSession::has_take_on(const TAudioTrack* track) const
@@ -250,12 +233,11 @@ void TRecordingSession::finish_take(TAudioTake* finished)
     // The writer is done: out of the disk io, it goes with the recorder
     m_services.writeScheduler->remove_stream(finished->writer());
 
-    // The take waits in m_finished until the audio thread applied the
-    // transaction below, which lets go of its recorder, and the track's
-    // detach before it; then it is deleted in the GUI thread
-    // (delete_released_takes())
-    const quint64 release = ++m_releases;
-    m_finished.push_back(FinishedTake{release, std::move(*it)});
+    // Deleted when this function returns, in the GUI thread. The audio
+    // thread let go of its recorder before the writer's input ended (the
+    // batch that detached it), the clip lets go of it below, and the writer
+    // left the disk I/O above
+    const std::unique_ptr<TAudioTake> done = std::move(*it);
     m_running.erase(it);
     {
         TRtTransaction transaction;
@@ -263,7 +245,6 @@ void TRecordingSession::finish_take(TAudioTake* finished)
         // recorder either way
         finished->take_written(transaction);
     }
-    post_released(release);
 
     if (empty) {
         drop_empty_take(clip);
@@ -360,5 +341,4 @@ void TRecordingSession::close()
         m_services.writeScheduler->remove_stream(take->writer());
     }
     m_running.clear();
-    m_finished.clear();
 }
