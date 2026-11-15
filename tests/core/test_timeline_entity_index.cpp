@@ -45,6 +45,10 @@ public:
         m_location.set_range(location, location + (get_location_end() - get_location_start()));
     }
     void set_range(const TTimeRef& start, const TTimeRef& end) { m_location.set_range(start, end); }
+    const TLocation& location() const T_REALTIME_SAFE override { return m_location; }
+
+private:
+    TLocation m_location;
 };
 
 static TTimeRef seconds(double s)

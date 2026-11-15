@@ -28,6 +28,9 @@
 
 class TAudioClip;
 
+// Goes with the controllers branch: there the drag action holds what is
+// dragged. Until then it keeps its range in its own TLocation, the fold of
+// its clips' ranges (update_state()), as it always did.
 class TAudioClipGroup : public QObject, public TTimeLineEntity
 {
     Q_OBJECT
@@ -40,7 +43,6 @@ public:
 	void set_clips(QList<TAudioClip*> clips);
     void move_to(int trackIndex, const TTimeRef &location);
 	
-	void set_snappable(bool snap);
 	void set_as_moving(bool move);
     int check_valid_track_index_delta(int delta);
 	
@@ -54,8 +56,11 @@ public:
 	bool is_locked() const;
 
     void move_to_location(const TTimeRef& location) final;
+    const TLocation& location() const T_REALTIME_SAFE override { return m_location; }
 
 private:
+    // The fold of its clips' ranges, written by update_state()
+    TLocation m_location;
 	QList<TAudioClip*> m_clips;
 
 	int	m_topTrackIndex;

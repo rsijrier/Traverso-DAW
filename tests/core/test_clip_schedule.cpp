@@ -162,7 +162,10 @@ public:
         return 0;
     }
 
+    const TLocation& location() const T_REALTIME_SAFE override { return m_location; }
+
 private:
+    TLocation m_location;
     int m_id;
 };
 

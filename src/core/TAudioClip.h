@@ -170,6 +170,11 @@ public:
     // Its place: where it is on the timeline and which part of its source
     // plays there (TClipPlacement.h); the ends are derived
     TClipPlacement placement() const { return TClipPlacement{m_location.get_start(), m_sourceStart, m_location.get_length()}; }
+    // Where it is on the timeline (the contract)
+    const TLocation& location() const T_REALTIME_SAFE override { return m_location; }
+    // Drag state, not the range: goes with the controllers branch (the drag
+    // action tells the snap list what is dragged)
+    void set_snappable(bool snappable);
     // The one way its position changes: the timeline range and the source
     // start. The read source's window and the process view follow together
     // (location_set()), during a drag only with SyncDuringDrag. The edges
@@ -248,8 +253,9 @@ private:
     QDomDocument                    m_domDocument;
     QDomNode                        m_domNode;
 
-    // Where its start lies in the source; with m_location (the timeline
-    // range) the stored truth of its placement. The source end is derived
+    // The timeline range, with its signal; with m_sourceStart the stored
+    // truth of its placement. The source end is derived
+    TLocation m_location;
     TTimeRef m_sourceStart;
     // Audio thread. Its position as process() reads it (published by
     // publish_process_view())

@@ -344,6 +344,11 @@ TTimeRef TAudioClip::extandable_lenght_left() const
     return m_sourceStart;
 }
 
+void TAudioClip::set_snappable(bool snappable)
+{
+    m_location.set_snappable(snappable);
+}
+
 TClipPlacement::Limits TAudioClip::placement_limits() const
 {
     return TClipPlacement::Limits{m_sourceLength, TTimeRef(nframes_t(4), get_rate())};

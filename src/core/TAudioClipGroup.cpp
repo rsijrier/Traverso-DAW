@@ -113,13 +113,6 @@ void TAudioClipGroup::update_state()
     }
 }
 
-void TAudioClipGroup::set_snappable(bool snap)
-{
-    foreach(TAudioClip* clip, m_clips) {
-        clip->location().set_snappable(snap);
-    }
-}
-
 void TAudioClipGroup::set_as_moving(bool move)
 {
     foreach(TAudioClip* clip, m_clips) {
