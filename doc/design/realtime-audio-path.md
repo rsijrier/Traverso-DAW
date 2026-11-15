@@ -112,20 +112,21 @@ published in the transaction of the user action. The audio thread reads it
 once per cycle and nothing else of that state; the GUI keeps its own
 fields (a `TLocation`, signals) as before.
 
-The example, `TAudioClip`:
+The example, `TAudioClip` (its position as one value since 2026-11-15,
+`TClipPlacement`: start, source start and length, the ends derived;
+`doc/design/clip-placement-work-order.md`):
 
 ```cpp
 struct ProcessView
 {
-    TTimeRef start;        // on the timeline
-    TTimeRef end;
-    TTimeRef sourceStart;  // where start lies in the source
+    TClipPlacement placement;  // T146: the source and the fade ranges
 };
 TRtValue<ProcessView> m_processView;
 ```
 
 - One publish path: `TAudioClip::publish_process_view()`, called by
-  `location_set()` (which every position setter ends in) and by the drop
+  `location_set()` (which `set_placement()`, the one position setter, ends
+  in) and by the drop
   (`set_as_moving(false)`). It opens a `TRtTransaction`, which joins the
   one of the user action, so an edit of several values (both edges of a cut,
   `TAudioClip::move_shared_edge()`; the source start and the start at a left edge)

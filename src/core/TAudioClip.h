@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include "TAudioProcessingNode.h"
 #include "TClip.h"
+#include "TClipPlacement.h"
 #include "TProcessContext.h"
 #include "TRtList.h"
 #include "TRtValue.h"
@@ -162,8 +163,19 @@ public:
     // what the recorder has captured so far, minus the frames the latency
     // compensation drops at its start
     TTimeRef get_length() const;
-    TTimeRef get_source_start_location() const {return m_sourceStartLocation;}
-    TTimeRef get_source_end_location() const {return m_sourceEndLocation;}
+    TTimeRef get_source_start_location() const {return m_sourceStart;}
+
+    // Its place: where it is on the timeline and which part of its source
+    // plays there (TClipPlacement.h); the ends are derived
+    TClipPlacement placement() const { return TClipPlacement{m_location.get_start(), m_sourceStart, m_location.get_length()}; }
+    // The one way its position changes: the timeline range, the source
+    // start, its read source's source start, the fader's offset and the
+    // process view, in one transaction. The edges and a move compute the
+    // placement with TClipPlacement and call this
+    void set_placement(const TClipPlacement& placement);
+    // What its edges and a split keep to: the source's length, and 4 frames
+    // at the source's rate
+    TClipPlacement::Limits placement_limits() const;
     TTimeRef extandable_length_right() const;
     TTimeRef extandable_lenght_left() const;
 
@@ -194,19 +206,16 @@ public:
     // cycle with a gap or an overlap at the cut.
     static void move_shared_edge(TAudioClip& left, TAudioClip& right, const TTimeRef& location);
 
-    // What the audio thread reads of the clip's position: where it is on the
-    // timeline, and which part of its source plays.
+    // What the audio thread reads of the clip: its placement (where it is on
+    // the timeline, which part of its source plays); T146 adds the source
+    // and the fade ranges.
     //   - Published by publish_process_view(), in the transaction of the user
     //     action.
     //   - process() reads it once per cycle, and nothing else of the position.
     // See realtime-audio-path.md 2.2.
     struct ProcessView
     {
-        // On the timeline
-        TTimeRef start;
-        TTimeRef end;
-        // Where start lies in the source
-        TTimeRef sourceStart;
+        TClipPlacement placement;
     };
     static_assert(std::is_trivially_copyable_v<ProcessView>);
 
@@ -237,8 +246,9 @@ private:
     QDomDocument                    m_domDocument;
     QDomNode                        m_domNode;
 
-    TTimeRef m_sourceEndLocation;
-    TTimeRef m_sourceStartLocation;
+    // Where its start lies in the source; with m_location (the timeline
+    // range) the stored truth of its placement. The source end is derived
+    TTimeRef m_sourceStart;
     // Audio thread. Its position as process() reads it (published by
     // publish_process_view())
     TRtValue<ProcessView> m_processView;
@@ -259,15 +269,11 @@ private:
 
     TFadeCurve* create_fade(int fadeType, TRtTransaction& transaction);
     void init();
-    void set_source_end_location(const TTimeRef& location);
-    void set_source_start_location(const TTimeRef& location);
-    void set_track_end_location(const TTimeRef& location);
     void location_set();
     // Publishes the position as it is now to the audio thread, in the
     // transaction of the user action. Called by location_set() and by the
     // drop (set_as_moving(false))
     void publish_process_view();
-    TTimeRef source_range_length() const {return m_sourceEndLocation - m_sourceStartLocation;}
     // Whether it can play changed (a take finished, a drag began or ended):
     // its track publishes a new clip schedule
     // (TAudioTrack::clip_playability_changed())

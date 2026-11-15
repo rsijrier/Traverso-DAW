@@ -576,8 +576,9 @@ Other open tasks:
   channel gets softer, and nothing places it between two speakers. Bus
   tracks keep the balance until then (`doc/decisions.md`, 2026-11-14). A
   stereo bus keeps the balance.
-- **T159 A clip's edge set in one call** (Remon, 2026-11-14; rank: Remon
-  to place). `TAudioClip::set_left_edge()` changes the clip with two calls,
+- **T159 A clip's edge set in one call** (done 2026-11-15 on
+  `recording-session`: clip placement step 2, `TAudioClip::set_placement()`;
+  Remon, 2026-11-14; rank: Remon to place). `TAudioClip::set_left_edge()` changes the clip with two calls,
   `set_source_start_location()` and `move_to_location()`; each ends in
   `location_set()`, which builds and publishes the clip's process view.
   The transaction around them makes it one event for the audio thread, but

@@ -100,12 +100,10 @@ TAudioClip::TAudioClip(const QDomNode& node)
     m_name = e.attribute( "clipname", "" ) ;
     m_audio.set_muted(e.attribute( "mute", "" ).toInt());
     const TTimeRef length(e.attribute( "length", "0" ).toLongLong());
-    m_sourceStartLocation = TTimeRef(e.attribute( "sourcestart", "" ).toLongLong());
-
-    m_sourceEndLocation = m_sourceStartLocation + length;
-    TTimeRef location(e.attribute( "trackstart", "" ).toLongLong());
+    const TTimeRef sourceStart(e.attribute( "sourcestart", "" ).toLongLong());
+    const TTimeRef location(e.attribute( "trackstart", "" ).toLongLong());
     m_domNode = m_domDocument.importNode(node, true);
-    move_to_location(location);
+    set_placement(TClipPlacement{location, sourceStart, length});
 }
 
 TAudioClip::~TAudioClip()
@@ -142,9 +140,8 @@ int TAudioClip::set_state(const QDomNode& node)
     m_audio.set_muted(e.attribute( "mute", "" ).toInt());
 
     bool ok;
-    m_sourceStartLocation = TTimeRef(e.attribute( "sourcestart", "" ).toLongLong(&ok));
+    const TTimeRef sourceStart(e.attribute( "sourcestart", "" ).toLongLong(&ok));
     const TTimeRef length(e.attribute( "length", "0" ).toLongLong(&ok));
-    m_sourceEndLocation = m_sourceStartLocation + length;
 
     emit stateChanged();
 
@@ -186,8 +183,8 @@ int TAudioClip::set_state(const QDomNode& node)
     // Curves rely on our start position, so only set the start location
     // after curves (those created in plugins too!) are inited and having
     // their state set.
-    TTimeRef location(e.attribute( "trackstart", "" ).toLongLong(&ok));
-    move_to_location(location);
+    const TTimeRef location(e.attribute( "trackstart", "" ).toLongLong(&ok));
+    set_placement(TClipPlacement{location, sourceStart, length});
 
     return 1;
 }
@@ -196,7 +193,7 @@ QDomNode TAudioClip::get_state( QDomDocument doc )
 {
     QDomElement node = doc.createElement("Clip");
     node.setAttribute("trackstart", get_location_start().universal_frame());
-    node.setAttribute("sourcestart", m_sourceStartLocation.universal_frame());
+    node.setAttribute("sourcestart", m_sourceStart.universal_frame());
     node.setAttribute("length", get_length().universal_frame());
     node.setAttribute("mute", m_audio.is_muted());
     node.setAttribute("take", m_isTake);
@@ -230,10 +227,9 @@ QDomNode TAudioClip::get_state( QDomDocument doc )
 
 bool TAudioClip::validate_split_boundary(const TTimeRef& splitLocation) const
 {
-    TTimeRef start = get_location_start();
-    TTimeRef end = get_location_end();
-
-    return (splitLocation > (start + TTimeRef(1)) && splitLocation < (end - TTimeRef(1)));
+    // Both parts at least the minimum the edges keep to
+    const TTimeRef positions[] = {splitLocation};
+    return !placement().split_at(positions, placement_limits()).empty();
 }
 
 TSplitMutationResult TAudioClip::calculate_split_mutation(const TTimeRef& splitLocation)
@@ -255,15 +251,14 @@ TSplitMutationResult TAudioClip::calculate_split_mutation(const TTimeRef& splitL
         c->attach_to_sheet();
     }
 
-    TTimeRef distanceToSplit = splitLocation - get_location_start();
+    const TTimeRef positions[] = {splitLocation};
+    const std::vector<TClipPlacement> parts = placement().split_at(positions, placement_limits());
+    Q_ASSERT(parts.size() == 2);
 
-    // Use the setters, they keep the length and the read source in sync
-    leftClip->set_source_end_location(m_sourceStartLocation + distanceToSplit);
-    leftClip->move_to_location(get_location_start());
+    leftClip->set_placement(parts[0]);
     leftClip->reset_fade_out();
 
-    rightClip->set_source_start_location(m_sourceStartLocation + distanceToSplit);
-    rightClip->move_to_location(splitLocation);
+    rightClip->set_placement(parts[1]);
     rightClip->reset_fade_in();
 
     result.toRemove.append(this);
@@ -309,40 +304,8 @@ void TAudioClip::removed_from_track()
 
 void TAudioClip::set_left_edge(const TTimeRef &location)
 {
-    // The source start and the position change together: one transaction,
-    // so the audio thread never sees the new source start at the old start
-    TRtTransaction transaction;
-    TTimeRef newLeftLocation = location;
-
-    if (newLeftLocation < TTimeRef()) {
-        newLeftLocation = TTimeRef();
-    }
-
-    if (newLeftLocation < get_location_start()) {
-
-        TTimeRef availableTimeLeft = extandable_lenght_left();
-
-        TTimeRef movingToLeft = get_location_start() - newLeftLocation;
-
-        if (movingToLeft > availableTimeLeft) {
-            movingToLeft = availableTimeLeft;
-        }
-
-        set_source_start_location( m_sourceStartLocation - movingToLeft );
-        move_to_location(get_location_start() - movingToLeft);
-    } else if (newLeftLocation > get_location_start()) {
-
-        TTimeRef availableTimeRight = source_range_length();
-
-        TTimeRef movingToRight = newLeftLocation - get_location_start();
-
-        if (movingToRight > (availableTimeRight - TTimeRef(nframes_t(4), get_rate())) ) {
-            movingToRight = (availableTimeRight - TTimeRef(nframes_t(4), get_rate()));
-        }
-
-        set_source_start_location( m_sourceStartLocation + movingToRight );
-        move_to_location(get_location_start() + movingToRight);
-    }
+    // The source start and the position change together, in one call
+    set_placement(placement().with_left_edge(location, placement_limits()));
     emit edgeMoved(true);
 }
 
@@ -355,81 +318,50 @@ void TAudioClip::move_shared_edge(TAudioClip& left, TAudioClip& right, const TTi
 
 void TAudioClip::set_right_edge(const TTimeRef &location)
 {
-    TRtTransaction transaction;
-    TTimeRef newRightLocation = location;
-
-    if (newRightLocation < TTimeRef()) {
-        newRightLocation = TTimeRef();
-    }
-
-    if (newRightLocation > get_location_end()) {
-
-        TTimeRef availableTimeRight = extandable_length_right();
-
-        TTimeRef movingToRight = newRightLocation - get_location_end();
-
-        if (movingToRight > availableTimeRight) {
-            movingToRight = availableTimeRight;
-        }
-
-        set_source_end_location( m_sourceEndLocation + movingToRight );
-        set_track_end_location( get_location_end() + movingToRight );
-
-    } else if (newRightLocation < m_location.get_end()) {
-
-        TTimeRef availableTimeLeft = source_range_length();
-
-        TTimeRef movingToLeft = get_location_end() - newRightLocation;
-
-        if (movingToLeft > availableTimeLeft - TTimeRef(nframes_t(4), get_rate())) {
-            movingToLeft = availableTimeLeft - TTimeRef(nframes_t(4), get_rate());
-        }
-
-        set_source_end_location( m_sourceEndLocation - movingToLeft);
-        set_track_end_location( get_location_end() - movingToLeft );
-    }
+    set_placement(placement().with_right_edge(location, placement_limits()));
     emit edgeMoved(false);
 }
 
 TTimeRef TAudioClip::extandable_length_right() const
 {
-    return m_sourceLength - m_sourceEndLocation;
+    return m_sourceLength - placement().source_end();
 }
 
 TTimeRef TAudioClip::extandable_lenght_left() const
 {
-    return m_sourceStartLocation;
+    return m_sourceStart;
 }
 
-void TAudioClip::set_source_start_location(const TTimeRef& location)
+TClipPlacement::Limits TAudioClip::placement_limits() const
 {
-    Q_ASSERT(m_readSource);
-
-    m_sourceStartLocation = location;
-    m_readSource->set_source_start_location(location);
+    return TClipPlacement::Limits{m_sourceLength, TTimeRef(nframes_t(4), get_rate())};
 }
 
-void TAudioClip::set_source_end_location(const TTimeRef& location)
+void TAudioClip::set_placement(const TClipPlacement& to)
 {
-    m_sourceEndLocation = location;
+    PENTER2;
+    // Not checked against the source's length: a file changed outside
+    // Traverso, or missing, is normal use. Length 0: a clip before its
+    // source, or a take that records
+    Q_ASSERT(to.length >= TTimeRef::zero() && to.sourceStart >= TTimeRef::zero());
+
+    // One event for the audio thread
+    TRtTransaction transaction;
+    m_sourceStart = to.sourceStart;
+    if (m_readSource) {
+        m_readSource->set_source_start_location(to.sourceStart);
+    }
+    m_audio.get_fader()->get_curve()->set_start_offset(to.start);
+    // Start and end at once: a reader of the length between the two would
+    // see the old end with the new start
+    m_location.set_range(to.start, to.end());
+
+    location_set();
 }
 
 void TAudioClip::move_to_location(const TTimeRef& location)
 {
-    PENTER2;
-
-    // Start and end at once: a reader of the length between the two would
-    // see the old end with the new start
-    m_audio.get_fader()->get_curve()->set_start_offset(location);
-    m_location.set_range(location, location + source_range_length());
-
-    location_set();
-}
-
-void TAudioClip::set_track_end_location(const TTimeRef& location)
-{
-    m_location.set_end(location);
-    location_set();
+    set_placement(placement().moved_to(location));
 }
 
 void TAudioClip::location_set()
@@ -453,7 +385,7 @@ void TAudioClip::publish_process_view()
 {
     // Joins the transaction of the user action when one is open
     TRtTransaction transaction;
-    m_processView.set(ProcessView{m_location.get_start(), m_location.get_end(), m_sourceStartLocation}, transaction);
+    m_processView.set(ProcessView{placement()}, transaction);
     // The track's clip schedule in the same transaction: one user action,
     // one cycle. And the track's index (m_clips) back in order, unless the
     // clip is being dragged
@@ -535,8 +467,9 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     //   - the first frame rounds into the next cycle, or
     //   - the end rounds to the start of this cycle (or before).
     // Otherwise offset < nframes and framesToProcess > 0, as the assert checks.
-    const qint64 first = TTimeRef::frame_nearest(view.start - startLocation, outputRate);
-    const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(view.end - startLocation, outputRate), nframes);
+    const TClipPlacement& place = view.placement;
+    const qint64 first = TTimeRef::frame_nearest(place.start - startLocation, outputRate);
+    const qint64 end = std::min<qint64>(TTimeRef::frame_nearest(place.end() - startLocation, outputRate), nframes);
     if (first >= qint64(nframes) || end <= std::max<qint64>(first, 0)) {
         return 0;
     }
@@ -544,7 +477,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     const nframes_t framesToProcess = TTimeRef::to_nframes(end) - offset;
     Q_ASSERT(offset < nframes && framesToProcess > 0 && offset + framesToProcess <= nframes);
 
-    fileLocation = (startLocation - view.start + view.sourceStart);
+    fileLocation = (startLocation - place.start + place.sourceStart);
     if (offset != 0) {
         TLOG_RT_D("clip", "file location with offset {}", offset);
     }
@@ -575,7 +508,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     Q_ASSERT(readFrames == nframes - offset);
 
     for (TFadeCurve* fade : m_fades.rt_items()) {
-        fade->process(context, view.start, view.end);
+        fade->process(context, place.start, place.end());
     }
 
     TTimeRef faderEndLocation = fileLocation + TTimeRef(readFrames, outputRate);
@@ -660,13 +593,15 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     sync_location_to_stream();
     connect(&m_location, &TLocation::locationChanged, this, &TAudioClip::sync_location_to_stream);
 
-    // An empty source range means we are importing stuff instead of reloading from project file.
+    // An empty placement means we are importing stuff instead of reloading from project file.
     // it's a bit weak this way, hopefull I'll get up something better in the future.
     // The positioning-length-offset and such stuff is still a bit weak :(
-    // NOTE: don't change, a finished take (take_file_written()) empties the range for this check !!!
-    if (m_sourceEndLocation == m_sourceStartLocation) {
-        m_sourceEndLocation = rs->get_length();
-    }
+    // NOTE: don't change, a take's placement is empty while it records, so
+    // its written file is taken whole !!!
+    const TClipPlacement wholeOrOwn = m_location.get_length() == TTimeRef::zero()
+                                          ? TClipPlacement{m_location.get_start(), m_sourceStart,
+                                                           std::max(rs->get_length() - m_sourceStart, TTimeRef::zero())}
+                                          : placement();
 
     playability_changed();
 
@@ -689,7 +624,7 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     }
 
     // This will also emit locationChanged() which is more or less what we want.
-    set_track_end_location(m_location.get_start() + source_range_length());
+    set_placement(wholeOrOwn);
 }
 
 void TAudioClip::sync_location_to_stream()
@@ -747,8 +682,9 @@ void TAudioClip::take_file_written(TBufferedAudioStreamReader* source)
 {
     Q_ASSERT(m_recorder && source);
     m_recorder = nullptr;
-    // An empty range: set_audio_source() takes the whole file
-    m_sourceEndLocation = m_sourceStartLocation;
+    // Its placement is empty while it records: set_audio_source() takes the
+    // whole file
+    Q_ASSERT(m_location.get_length() == TTimeRef::zero());
     set_audio_source(source);
 }
 
@@ -852,7 +788,7 @@ float TAudioClip::calculate_normalization_factor(float targetdB)
     // From the peak pyramid plus a few samples, at most 0.006 dB above the
     // real peak (the gain is never too high); -1 while the peak
     // file is still being built
-    audio_sample_t maxamp = m_waveform ? m_waveform->max_amplitude(m_sourceStartLocation, m_sourceEndLocation) : -1.0f;
+    audio_sample_t maxamp = m_waveform ? m_waveform->max_amplitude(m_sourceStart, placement().source_end()) : -1.0f;
     if (maxamp < 0.0f) {
         PWARN("AudioClip::normalization: the waveform's peak data is not ready yet");
         return m_audio.get_gain();

@@ -141,8 +141,9 @@ struct TClipPlacement
 - `TAudioClip::placement()` returns it, built from `m_location` and
   `m_sourceStart`.
 - `TAudioClip::set_placement(const TClipPlacement&)`, GUI thread, the one
-  writer: asserts the placement is within its limits once the clip has a
-  source (length 0 is allowed: a new clip before its source, a take that
+  writer: asserts a length and a source start of at least 0, not the
+  bound of the source (a file changed outside Traverso, or missing, is
+  normal use; length 0 is a new clip before its source, or a take that
   records, Q5); in one `TRtTransaction`: `m_sourceStart`,
   `m_location.set_range()` once (one `locationChanged`), the reader's
   source start and window, the fader's offset until step 5, the process
