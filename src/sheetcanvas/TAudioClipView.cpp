@@ -88,10 +88,10 @@ TAudioClipView::TAudioClipView(TSheetView* sv, TAudioTrackView* parent, TAudioCl
     }
 
     m_gainCurveView = new TCurveView(m_sv, this, m_clip->audio()->get_fader()->get_curve());
-    // CurveViews don't 'get' their start offset, it's only a property for AudioClips.
-    // So to be sure the CurveNodeViews start offset get updated as well,
-    // we call curveviews calculate_bounding_rect() function!
-    m_gainCurveView->set_start_offset(m_clip->get_source_start_location());
+    // The gain curve's nodes are in source time: the curve view maps them
+    // with the clip's placement (calculate_bounding_rect() updates the node
+    // views with it)
+    m_gainCurveView->set_clip_placement(m_clip->placement());
     connect(m_gainCurveView, &TCurveView::curveModified, m_sv, &TSheetView::stop_follow_play_head);
     connect(m_gainCurveView, &TCurveView::curveUpdated, this, [this](int startx, int endx) { update(QRectF(startx - 2, 0, endx - startx + 4, m_height)); });
 
@@ -476,12 +476,10 @@ void TAudioClipView::update_start_pos()
 
 void TAudioClipView::position_changed()
 {
-    // Update the curveview start offset, only needed for left edge dragging
-    // but who cares :)
-    // the calculate_bounding_rect() will update AudioClipViews children, so
-    // the CurveView and it's nodes get updated as well, no need to set
-    // the start offset for those manually!
-    m_gainCurveView->set_start_offset(m_clip->get_source_start_location());
+    // The curve view follows the clip's placement at every position change
+    // (a move, an edge); calculate_bounding_rect() below updates its
+    // children, the curve view and its nodes too
+    m_gainCurveView->set_clip_placement(m_clip->placement());
     if (!m_tv->get_gain_curve_view()->get_curve()->is_trivial()) {
         // If the track has a non-constant gain curve, we need to invalidate tiles on clip position movement
         this->repaint_clip();

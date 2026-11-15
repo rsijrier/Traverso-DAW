@@ -348,7 +348,6 @@ void TAudioClip::set_placement(const TClipPlacement& to)
     // One event for the audio thread
     TRtTransaction transaction;
     m_sourceStart = to.sourceStart;
-    m_audio.get_fader()->get_curve()->set_start_offset(to.start);
     // Start and end at once: a reader of the length between the two would
     // see the old end with the new start
     m_location.set_range(to.start, to.end());
