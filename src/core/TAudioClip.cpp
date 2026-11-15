@@ -105,10 +105,6 @@ TAudioClip::~TAudioClip()
     delete m_waveform;
 }
 
-void TAudioClip::init()
-{
-}
-
 void TAudioClip::update_global_configuration()
 {
     m_syncDuringDrag = config().get_property("AudioClip", "SyncDuringDrag", false).toBool();

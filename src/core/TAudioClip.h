@@ -274,7 +274,7 @@ private:
     AudioSourceId m_readSourceId;
 
     TFadeCurve* create_fade(int fadeType, TRtTransaction& transaction);
-    void init();
+
     void location_set();
     // The placement a project file gives, checked; an invalid one is
     // logged and has length 0
