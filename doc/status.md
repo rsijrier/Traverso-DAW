@@ -143,6 +143,26 @@ documents keep their R numbers of the day. The unranked tasks below got
 T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
 `diskio-app-wide.md`, which are that document's own.)
 
+- **T171 (high): a second producer on the message queue's one-producer
+  queue** (Remon, 2026-11-15: a bug; found in the research on the queue's
+  numbers). `m_postedFromRTThreadQueue` is a
+  `moodycamel::BlockingReaderWriterCircularBuffer`: one producer, one
+  consumer. Its producer is the audio thread (`post_to_gui_thread()`).
+  JACK calls `_xrun_callback()` (`TJackDriver.cpp:348`) from its
+  notification thread, not the process thread, and that calls
+  `TAudioDevice::xrun()` (`TAudioDevice.cpp:966`), which posts
+  `bufferUnderRun` into the same queue (`:970`): two threads enqueue at
+  once, which can corrupt the queue (lost or doubled events, a broken
+  slot count). The comment in `xrun()` knows it ("a second producer on
+  the queue") and only keeps the storm flag out of the queue. Also to
+  check, the same way: `TCoreAudioDriver.cpp:715` (the input unit's render
+  callback, on its own thread when input and output are separate units),
+  `TPortAudioDriver.cpp:425` (PortAudio's `_xrun_callback()`), and JACK's
+  buffer-size callback (`emit driverParamsChanged()` from JACK's thread,
+  `TJackDriver.cpp:372-379`). Direction: an xrun from another thread only
+  counts (the atomic `m_xrunCount` already does) and sets a flag; the
+  audio thread or the GUI's watchdog turns it into the signal. No queue
+  call from any thread but the audio thread.
 - **T4 (high): race in the stream windows.** The GUI writes `m_streamStart`,
   `m_streamEnd` and `m_sourceStartLocation` of a reader in place
   (`TAudioClip.cpp:805`, split/trim at `:263,344,356,414,761`) while the
