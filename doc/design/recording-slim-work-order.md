@@ -62,12 +62,14 @@ that Traverso already has, or has planned, the mechanism (Remon,
 - An empty take leaves its track at once through the mutation as well,
   with no undo step.
 - The session keeps the written takes that are not empty (`m_written`).
-  When the last take is written (`m_running` empty): the sheet's service
-  gets them, also an empty list. The sheet makes one undo step "Recording
-  to N Clip(s)" for a list that is not empty: the clip mutation of those
-  takes inside `TRecordingCommand` (one step, no list, Q2), whose first
-  redo changes nothing; then the autosave, also for an empty list (the save
-  deletes the empty takes' files, `TProject.cpp:638-640`).
+  When the last take is written (`m_running` empty): one undo step
+  "Recording to N Clip(s)" for a list that is not empty, the clip mutation
+  of those takes (the sheet's `addTakesStep` service) inside
+  `TRecordingCommand` (one step, no list, Q2), whose first redo changes
+  nothing; then the autosave, also for an empty list (the save deletes the
+  empty takes' files, `TProject.cpp:638-640`). Built: the session still
+  pushes the step, not the sheet, so the discard paths stay in the
+  headless test until Q2 is answered (decisions row, pending review).
 - Kept as they are: `ioGroup->set_recording()`, `recorder->file_opened()`
   after an empty take left its track, `takesChanged()` after the undo step
   is on the stack (the undo controls, `TMainWindow::update_undo_enabled()`).

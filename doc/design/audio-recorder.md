@@ -185,9 +185,11 @@ go into the ended take (T129), as on master. The fix, every GUI transport
 change through the audio thread's queue behind the detach, is T134; it
 was tried on this branch and is kept on `audio-recorder-queue`.
 
-A seek during a recording: the transport does not roll; detach, the end
-of the files and the new takes are one transaction, posted before the
-start that resumes the transport (master's `seek_finished()`).
+A seek the user asks for during a recording is refused (Remon,
+2026-11-15). An external locate or the rate change's own seek: the
+transport does not roll; detach, the end of the files and the new takes
+are one transaction, posted before the start that resumes the transport
+(`seek_finished()`).
 
 The audio thread may read a recorder its track or clip let go of in the
 cycle before that is applied. The recorder owns its writer; at

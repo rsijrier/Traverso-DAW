@@ -12,14 +12,17 @@ Decisions are the user's (2026-10-18); open points are marked.
 1. A recording session runs from the start of recording until the
    transport stops. It owns all its takes: one per armed track, and more
    when the recording continues elsewhere.
-2. A seek during a recording ends the takes at the old location and starts
-   new ones at the new location; recording goes on. (Before, the take went
-   on growing at its old place, so the audio after the seek sat at the
-   wrong time.) A rate change does the same, through the seek that
-   follows every device restart (section 4).
-3. The whole session is one undo step. The takes appear in their tracks as
-   they are recorded; the step is pushed when the session ends, and its
-   first redo does nothing.
+2. A seek the user asks for during a recording is refused (Remon,
+   2026-11-15, `recording-slim-work-order.md`; recording in a loop is its own
+   feature later). A seek Traverso cannot refuse, an external locate (JACK
+   as a slave), ends the takes at the old location and starts new ones at
+   the new location (open: Q1 of that work order); so does a rate change,
+   through the seek that follows every device restart (section 4).
+3. The whole session is one undo step: the clip mutation of its written
+   takes (Remon, 2026-11-15). The takes appear in their tracks as they are
+   recorded, through the same mutation applied at the start; the step is
+   pushed when the session ends, and its first redo does nothing
+   (`TRecordingCommand`, open: Q2 of that work order).
 4. Takes that can never come back are discarded with one routine, whatever
    the trigger:
    - the session's step leaves the undo stack while undone (a new edit
@@ -55,13 +58,14 @@ Decisions are the user's (2026-10-18); open points are marked.
   the explicit discard with and without edits after it.
 - A take that got no frames (stopped at once, or within the latency
   compensation of branch `recording-latency`) is dropped when it finishes,
-  without asking: out of its track and the session's takes, the removal
-  joins the session's steps, and its empty file goes at the save that
-  follows. A session of only empty takes leaves no undo step.
-- A seek during a recording starts new takes also when none run (all
-  tracks were disarmed at the previous seek), and the transport rolls on
-  through the audio thread's queue, behind the new takes, so their first
-  cycle is recorded.
+  without asking: out of its track at once, with no undo step (the
+  session's step holds only the written takes), and its empty file goes at
+  the save that follows. A session of only empty takes leaves no undo step,
+  and is saved.
+- An external locate or a rate change during a recording starts new takes
+  also when none run (all tracks were disarmed at the previous one), and
+  the transport rolls on through the audio thread's queue, behind the new
+  takes, so their first cycle is recorded.
 - `TResourcesManager::discard_takes()`: applies the setting. Deleting
   takes the clips and sources out of the project (they are not saved
   anymore) and keeps the objects until the project closes: a take may
@@ -88,7 +92,8 @@ takes that are kept, and undo of everything else.
 A change of the device's rate restarts the device, and
 `TSheet::audiodevice_params_changed()` then seeks one buffer ahead so
 the read scheduler refills its buffers at the new rate. While recording,
-that seek ends the takes and starts new ones (decision 2): their writers
+that seek (not refused: it is the sheet's own, `locate_transport()`) ends
+the takes and starts new ones (decision 2): their writers
 and peak recordings take the device's rate when they start, so the new
 takes are written at the new rate. Before, the take went on with audio at
 the new rate in a file of the old one. Follows from the code; not tested

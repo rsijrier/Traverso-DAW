@@ -99,9 +99,11 @@ public:
     // user's settings, the location. The settings are kept for the
     // recording's later takes (a seek). Returns how many takes started
     int start(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
-    // A seek during the recording: the running takes end, new ones start at
-    // context's location, all in one transaction, with the settings the
-    // recording started with. Returns how many started
+    // A seek the sheet cannot refuse during the recording (an external
+    // locate, the rate change's own seek; a user's seek is refused): the
+    // running takes end, new ones start at context's location, all in one
+    // transaction, with the settings the recording started with. Returns how
+    // many started
     int split(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
     // The transport stopped: the takes leave their tracks, their writers
     // complete the files
