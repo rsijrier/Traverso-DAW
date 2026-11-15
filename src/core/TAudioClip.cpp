@@ -716,7 +716,7 @@ TTimeRef TAudioClip::get_length() const
     return m_location.get_length();
 }
 
-void TAudioClip::start_take(const TAudioRecorder* recorder)
+void TAudioClip::become_take(const TAudioRecorder* recorder)
 {
     Q_ASSERT(recorder && !m_recorder);
     m_isTake = true;

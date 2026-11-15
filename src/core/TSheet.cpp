@@ -1057,7 +1057,7 @@ TRecordingServices TSheet::recording_services()
                 return clip;
             },
             .giveSource = [](TAudioClip* clip, const TAudioRecorder* recorder, TBufferedAudioStreamReader* source) {
-                clip->start_take(recorder);
+                clip->become_take(recorder);
                 resources_manager()->set_source_for_clip(clip, source);
             },
             .openFile = [](TBufferedAudioStreamReader* source, const QString& fileName) {

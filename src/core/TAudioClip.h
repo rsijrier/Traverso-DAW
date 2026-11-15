@@ -95,7 +95,7 @@ public:
     //   - It is not in the clip schedule while it has the recorder.
     // Called before its source is set: the source has no file until
     // take_file_written(), so there is no file waveform meanwhile.
-    void start_take(const TAudioRecorder* recorder);
+    void become_take(const TAudioRecorder* recorder);
     // The take's file is written.
     //   - The clip lets go of its recorder and reads the whole file through
     //     source.

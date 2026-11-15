@@ -59,7 +59,7 @@ struct TTakeClipCreator
     std::function<TBufferedAudioStreamReader*(const QString& name, const QString& fileName, uint channelCount)> makeSource;
     // The take's clip on track at location; cannot fail
     std::function<TAudioClip*(TAudioTrack* track, const QString& name, const TTimeRef& location)> makeClip;
-    // The clip becomes the take's (TAudioClip::start_take()), then gets its
+    // The clip becomes the take's (TAudioClip::become_take()), then gets its
     // source: in this order, the clip's waveform depends on the recorder
     std::function<void(TAudioClip* clip, const TAudioRecorder* recorder, TBufferedAudioStreamReader* source)> giveSource;
     // The written file opened by the take's source; false when it cannot be
