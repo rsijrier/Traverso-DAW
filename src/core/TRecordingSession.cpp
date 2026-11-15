@@ -68,15 +68,14 @@ int TRecordingSession::start_takes(const QList<TAudioTrack*>& armedTracks, const
     for (TAudioTrack* track : armedTracks) {
         TTakeTarget target;
         target.track = track;
-        if (!m_services.prepareTake(track, target)) {
+        TAudioTake::Failure failure = m_services.prepareTake(track, target);
+        if (failure != TAudioTake::Failure::None) {
+            tell_failure(target, failure);
             continue;
         }
-        TAudioTake::Failure failure = TAudioTake::Failure::None;
         std::unique_ptr<TAudioTake> take = TAudioTake::start(target, context, m_services.clipCreator, failure);
         if (!take) {
-            m_services.inform(failure == TAudioTake::Failure::NoChannels
-                                  ? tr("Track %1 does not record: its input bus has no channels").arg(target.trackName)
-                                  : tr("Track %1 does not record: its file could not be created").arg(target.trackName));
+            tell_failure(target, failure);
             continue;
         }
         m_services.writeScheduler->add_stream(take->writer());
@@ -103,6 +102,31 @@ int TRecordingSession::start_takes(const QList<TAudioTrack*>& armedTracks, const
     m_sessionTakes.append(newClips);
     emit takesChanged();
     return count;
+}
+
+void TRecordingSession::tell_failure(const TTakeTarget& target, TAudioTake::Failure failure)
+{
+    switch (failure) {
+    case TAudioTake::Failure::None:
+        Q_ASSERT_X(false, "TRecordingSession::tell_failure", "not a failure");
+        return;
+    case TAudioTake::Failure::NotArmed:
+        // The session is given the armed tracks: one disarmed meanwhile
+        // asked for nothing
+        TLOG_I("recording", "{} is not armed: no take", target.trackName.toStdString());
+        return;
+    case TAudioTake::Failure::NoInputBus:
+        m_services.inform(tr("Track %1 does not record: its input %2 is not on the audio device")
+                              .arg(target.trackName, target.inputName));
+        return;
+    case TAudioTake::Failure::NoChannels:
+        m_services.inform(tr("Track %1 does not record: its input bus has no channels").arg(target.trackName));
+        return;
+    case TAudioTake::Failure::FileNotCreated:
+        m_services.inform(tr("Track %1 does not record: its file could not be created").arg(target.trackName));
+        return;
+    }
+    Q_ASSERT_X(false, "TRecordingSession::tell_failure", "a failure without a case");
 }
 
 // The takes leave their tracks (from the cycle that applies the transaction

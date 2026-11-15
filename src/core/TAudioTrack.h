@@ -75,11 +75,10 @@ public :
     TAudioTrack(TrackId id, TSheet* sheet, const QDomNode node);
     ~TAudioTrack();
 
-    // GUI thread. The next take of this track: its number counted, its name
-    // and its file name (without its extension). False when the track does
-    // not record (not armed, or no input bus; the user is told). The take's
-    // clip is made by the take (TAudioTake)
-    bool new_take(QString& name, QString& fileName);
+    // GUI thread. The number of this track's next take, counted and saved
+    // with the track. A take that then fails still used its number, so no
+    // two takes get the same file name (TTakeName)
+    int next_take_number();
     // GUI thread. A take of this track starts (doc/design/audio-recorder.md):
     // its recorder (its take's, TAudioTake) joins the call graph, from the
     // cycle that applies the transaction

@@ -44,10 +44,11 @@ struct TRecordingServices
     // The song's undo stack when the session ends; none: the takes stay
     std::function<QUndoStack*()> historyStack;
 
-    // The track's part of a take: its next take's name and file name and
-    // the bus it records (false: the track does not record, the user is
-    // told), the recorder into and out of its call graph
-    std::function<bool(TAudioTrack* track, TTakeTarget& target)> prepareTake;
+    // The track's part of a take: whether it records (armed, an input bus),
+    // its next take's names and the bus, into target. Failure::None, or
+    // NotArmed or NoInputBus; the session tells the user. Then the recorder
+    // into and out of the track's call graph
+    std::function<TAudioTake::Failure(TAudioTrack* track, TTakeTarget& target)> prepareTake;
     std::function<void(TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction)> startTake;
     std::function<void(TAudioTrack* track, TRtTransaction& transaction)> stopTake;
 
@@ -128,6 +129,8 @@ signals:
 
 private:
     int start_takes(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
+    // Why target's track does not record, to the user (not for NotArmed)
+    void tell_failure(const TTakeTarget& target, TAudioTake::Failure failure);
     void finish_take(TAudioTake* take);
     void drop_empty_take(TAudioClip* clip);
     void push_session();

@@ -46,6 +46,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioRecorder.h"
 #include "TAudioTake.h"
 #include "TRecordingSession.h"
+#include "TTakeName.h"
 #include "TPeakStream.h"
 #include "TRtTransaction.h"
 #include "TExportSpecification.h"
@@ -1001,13 +1002,21 @@ TRecordingServices TSheet::recording_services()
         .ioGroup = &m_ioGroup,
         .peakBuilds = m_project->get_peak_builds(),
         .historyStack = [this]() { return get_history_stack(); },
-        .prepareTake = [](TAudioTrack* track, TTakeTarget& target) {
-            if (!track->new_take(target.name, target.fileName)) {
-                return false;
-            }
+        .prepareTake = [this](TAudioTrack* track, TTakeTarget& target) {
             target.trackName = track->get_name();
+            target.inputName = track->get_bus_in_name();
+            if (!track->armed()) {
+                return TAudioTake::Failure::NotArmed;
+            }
             target.bus = track->get_input_bus();
-            return true;
+            if (!target.bus) {
+                return TAudioTake::Failure::NoInputBus;
+            }
+            const TTakeName names = TTakeName::make(m_project->get_uuid(), object_id(), track->object_id(),
+                                                    track->next_take_number(), get_name(), track->get_name());
+            target.name = names.name;
+            target.fileName = names.fileName;
+            return TAudioTake::Failure::None;
         },
         .startTake = [](TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction) {
             track->start_take(recorder, transaction);

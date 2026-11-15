@@ -187,7 +187,7 @@ int main(int argc, char** argv)
         Calls calls;
         TAudioTake::Failure failure = TAudioTake::Failure::FileNotCreated;
         std::unique_ptr<TAudioTake> take =
-            TAudioTake::start(TTakeTarget{Track, QStringLiteral("track"), QStringLiteral("take-1"), QStringLiteral("file-1"), &stereo}, context,
+            TAudioTake::start(TTakeTarget{Track, QStringLiteral("track"), QStringLiteral("Capture 1"), QStringLiteral("take-1"), QStringLiteral("file-1"), &stereo}, context,
                               creator_for(calls), failure);
         check(take != nullptr && failure == TAudioTake::Failure::None, "the take starts");
         if (take) {
@@ -225,7 +225,7 @@ int main(int argc, char** argv)
         TTakeContext nowhere = context;
         nowhere.sourcesDir = QStringLiteral("/nonexistent-traverso-test-dir/");
         std::unique_ptr<TAudioTake> take =
-            TAudioTake::start(TTakeTarget{Track, QStringLiteral("track"), QStringLiteral("take-2"), QStringLiteral("file-2"), &stereo}, nowhere,
+            TAudioTake::start(TTakeTarget{Track, QStringLiteral("track"), QStringLiteral("Capture 1"), QStringLiteral("take-2"), QStringLiteral("file-2"), &stereo}, nowhere,
                               creator_for(calls), failure);
         check(!take && failure == TAudioTake::Failure::FileNotCreated, "an unwritable file: no take, the reason given");
         check(calls.log.isEmpty(), "an unwritable file: no source, no clip");
@@ -237,7 +237,7 @@ int main(int argc, char** argv)
         Calls calls;
         TAudioTake::Failure failure = TAudioTake::Failure::None;
         std::unique_ptr<TAudioTake> take =
-            TAudioTake::start(TTakeTarget{Track, QStringLiteral("track"), QStringLiteral("take-3"), QStringLiteral("file-3"), &silent}, context,
+            TAudioTake::start(TTakeTarget{Track, QStringLiteral("track"), QStringLiteral("Capture 1"), QStringLiteral("take-3"), QStringLiteral("file-3"), &silent}, context,
                               creator_for(calls), failure);
         check(!take && failure == TAudioTake::Failure::NoChannels, "no channels: no take, the reason given");
         check(calls.log.isEmpty(), "no channels: no source, no clip");

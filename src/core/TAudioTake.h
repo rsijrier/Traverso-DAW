@@ -19,14 +19,16 @@ class TBufferedAudioStreamReader;
 class TBufferedAudioStreamWriter;
 class TRtTransaction;
 
-// What a take records: given by its track (the name and the file name from
-// the track's take number), and the bus it records, which need not be the
-// track's input (a bounce can give another bus)
+// What a take records: its track, its names (TTakeName, from the track's
+// take number), and the bus it records, which need not be the track's input
+// (a bounce can give another bus)
 struct TTakeTarget
 {
     TAudioTrack* track{nullptr};
-    // For the user's messages: which track does not record
+    // For the user's messages: which track does not record, and its input's
+    // name (also when there is no such bus)
     QString      trackName;
+    QString      inputName;
     QString      name;
     // Without its extension: the writer adds the format's
     QString      fileName;
@@ -100,9 +102,15 @@ struct TTakeClipCreator
 class TAudioTake
 {
 public:
+    // Why a take does not start: the first two the track's (prepareTake,
+    // TRecordingServices), the others the take's own
     enum class Failure
     {
         None,
+        // The track is not armed
+        NotArmed,
+        // The track's input is not on the audio device
+        NoInputBus,
         // The bus to record has no channels
         NoChannels,
         // The take's file cannot be created

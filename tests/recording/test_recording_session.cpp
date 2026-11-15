@@ -118,12 +118,13 @@ static constexpr uint Rate = 48000;
 static constexpr nframes_t BufferSize = 256;
 
 // The stand-in tracks: opaque pointers, never dereferenced
-static std::array<int, 4> s_trackObjects;
+static std::array<int, 5> s_trackObjects;
 static TAudioTrack* track_at(int index) { return reinterpret_cast<TAudioTrack*>(&s_trackObjects[size_t(index)]); }
 static TAudioTrack* const TrackA = track_at(0);
 static TAudioTrack* const TrackB = track_at(1);
 static TAudioTrack* const Silent = track_at(2);      // its bus has no channels
 static TAudioTrack* const Unarmed = track_at(3);     // does not record
+static TAudioTrack* const NoInput = track_at(4);     // its input is not on the device
 
 // The stand-in clips and sources: one per take, opaque
 static std::array<int, 64> s_clipObjects;
@@ -339,16 +340,20 @@ int main(int argc, char** argv)
         .peakBuilds = &peakBuilds,
         .historyStack = [&undoStack]() { return &undoStack; },
         .prepareTake = [&](TAudioTrack* track, TTakeTarget& target) {
+            const QString trackName = track == TrackA ? "A" : track == TrackB ? "B" : track == NoInput ? "no input" : "silent";
+            target.trackName = trackName;
+            target.inputName = QStringLiteral("Capture 9");
             if (track == Unarmed) {
-                return false;
+                return TAudioTake::Failure::NotArmed;
+            }
+            if (track == NoInput) {
+                return TAudioTake::Failure::NoInputBus;
             }
             const int number = ++takeNumbers[track];
-            const QString trackName = track == TrackA ? "A" : track == TrackB ? "B" : "silent";
-            target.trackName = trackName;
             target.name = QStringLiteral("%1-take-%2").arg(trackName).arg(number);
             target.fileName = target.name;
             target.bus = track == TrackA ? &busA : track == TrackB ? &busB : &busSilent;
-            return true;
+            return TAudioTake::Failure::None;
         },
         .startTake = [&](TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction) {
             seen.order << QStringLiteral("start %1").arg(track == TrackA ? "A" : "B");
@@ -461,10 +466,15 @@ int main(int argc, char** argv)
     check(wait_for(app, [&] { return !session.has_takes(); }), "empty: the file finished");
     check(seen.dropped == 1 && undoStack.count() == 0 && seen.saves == 1, "empty: dropped, no undo step, saved");
 
-    // No track records: none started, no step
+    // No track records: none started, no step; the unarmed one is not
+    // told, the one without its input is
     const int steps = seen.addSteps;
-    check(session.start({Silent, Unarmed}, context) == 0 && !session.has_takes() && seen.addSteps == steps,
+    seen.messages.clear();
+    check(session.start({Silent, Unarmed, NoInput}, context) == 0 && !session.has_takes() && seen.addSteps == steps,
           "none: no take, no step");
+    check(seen.messages.size() == 2 && seen.messages.at(0).contains("silent")
+              && seen.messages.at(1) == "Track no input does not record: its input Capture 9 is not on the audio device",
+          "none: a message for the track without channels and for the one without its input");
 
     // discard_undone(): a session undone is discarded
     check(session.start({TrackB}, context) == 1, "undone: one take");

@@ -27,10 +27,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QDomNode>
 
 #include <algorithm>
-#include <QUuid>
 
 #include "TSheet.h"
-#include "TProject.h"
 #include "TAudioClip.h"
 #include "TAudioRecorder.h"
 #include "TAudioClipManager.h"
@@ -203,35 +201,9 @@ bool TAudioTrack::armed() T_REALTIME_SAFE
     return m_isArmed;
 }
 
-bool TAudioTrack::new_take(QString& name, QString& fileName)
+int TAudioTrack::next_take_number()
 {
-    PENTER2;
-
-    if(!m_isArmed) {
-        return false;
-    }
-
-    if (!get_input_bus()) {
-        tInformUser().critical(tr("Unable to Record to AudioTrack"));
-        tInformUser().warning(tr("AudioDevice doesn't have this Capture Bus: %1 (Track %2)").
-                       arg(m_busInName, QString::fromStdString(object_id().to_string())) );
-        return false;
-    }
-
-    const int take = ++m_numtakes;
-    name = m_sheet->get_name() + "-" + m_name + "-take-" + QString::number(take);
-
-    // <12 hex of the project's UUID>-<song 5 hex>-<track 5 hex>-<take 4 digits>
-    // (doc/design/object-ids.md); the writer adds the extension of the format
-    const QUuid uuid = m_sheet->get_project()->get_uuid();
-    Q_ASSERT(!uuid.isNull());
-    fileName = QString("%1-%2-%3-%4")
-                   .arg(uuid.toString(QUuid::Id128).left(12))
-                   .arg(m_sheet->object_id().sequence(), 5, 16, QChar('0'))
-                   .arg(object_id().sequence(), 5, 16, QChar('0'))
-                   .arg(take, 4, 10, QChar('0'));
-
-    return true;
+    return ++m_numtakes;
 }
 
 void TAudioTrack::start_take(TAudioRecorder* recorder, TRtTransaction& transaction)

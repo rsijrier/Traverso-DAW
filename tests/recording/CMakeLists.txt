@@ -57,3 +57,9 @@ add_executable(traverso_recording_session_test test_recording_session.cpp
 target_include_directories(traverso_recording_session_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
 target_link_libraries(traverso_recording_session_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
 add_test(NAME recording_session COMMAND traverso_recording_session_test)
+
+# Headless test of TTakeName: the take's name and file name from given ids
+add_executable(traverso_take_name_test test_take_name.cpp ${CMAKE_SOURCE_DIR}/src/core/TTakeName.h ${CMAKE_SOURCE_DIR}/src/core/TTakeName.cpp)
+target_include_directories(traverso_take_name_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core ${CMAKE_SOURCE_DIR}/src/support)
+target_link_libraries(traverso_take_name_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME take_name COMMAND traverso_take_name_test)
