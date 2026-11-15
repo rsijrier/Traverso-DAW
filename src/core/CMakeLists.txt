@@ -71,6 +71,7 @@ add_library(traversocore STATIC
     TViewPortScroller.h TViewPortScroller.cpp
     TTimeLineEntity.h
     TClipPlacement.h TClipPlacement.cpp
+    TClipPosition.h TClipPosition.cpp
     TTimeLineEntityIndex.h
     TTimeLineSearch.h
     TSelectionService.h TSelectionService.cpp

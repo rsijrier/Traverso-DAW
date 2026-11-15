@@ -49,3 +49,13 @@ add_executable(traverso_clip_placement_test test_clip_placement.cpp
 target_include_directories(traverso_clip_placement_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
 target_link_libraries(traverso_clip_placement_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME clip_placement COMMAND traverso_clip_placement_test)
+
+# Headless test of TClipPosition: both parts set at once, one
+# locationChanged() per range change, the placement read inside the signal
+# (timeline contract work order, step 2). TLocation is built in
+add_executable(traverso_clip_position_test test_clip_position.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TClipPosition.h ${CMAKE_SOURCE_DIR}/src/core/TClipPosition.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TLocation.h ${CMAKE_SOURCE_DIR}/src/core/TLocation.cpp)
+target_include_directories(traverso_clip_position_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
+target_link_libraries(traverso_clip_position_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME clip_position COMMAND traverso_clip_position_test)
