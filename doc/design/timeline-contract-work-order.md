@@ -27,8 +27,10 @@ the base class's `TLocation`, the source start loose in the clip.
   {
   public:
       virtual ~TTimeLineEntity() = default;
-      // Where it is on the timeline, with its locationChanged() signal
-      virtual const TLocation& location() const = 0;
+      // Where it is on the timeline, with its locationChanged() signal.
+      // Real-time safe on the base declaration and on every override
+      // (realtime-audio-path.md: mark the base declaration)
+      virtual const TLocation& location() const T_REALTIME_SAFE = 0;
       virtual void move_to_location(const TTimeRef& location) = 0;
       TTimeRef get_location_start() const { return location().get_start(); }
       TTimeRef get_location_end() const { return location().get_end(); }
@@ -51,8 +53,13 @@ the base class's `TLocation`, the source start loose in the clip.
       {
           return {m_location.get_start(), m_sourceStart, m_location.get_length()};
       }
-      // The one writer: both parts, one locationChanged()
+      // The one writer: both parts, one locationChanged() when the range
+      // changes. The source start first: set_range() emits at once, and a
+      // receiver reads the whole placement
       void set(const TClipPlacement& to);
+      // Drag state, not the range: goes with the controllers branch (the
+      // drag action tells the snap list what is dragged)
+      void set_snappable(bool snappable);
   private:
       TLocation m_location;
       TTimeRef  m_sourceStart;
@@ -71,21 +78,28 @@ the base class's `TLocation`, the source start loose in the clip.
   view.
 - The signal stays `TLocation`'s `locationChanged()`: no new notifier, no
   virtual begin/end getters.
-- `TAudioClip::location()` is `final`, so `TTimeLineEntityIndex<TAudioClip>`
-  calls it directly and the real-time check of the shared
-  `TTimeLineSearch` walk sees no virtual call. Where an index holds a base
-  type, the implementation of `location()` is `T_REALTIME_SAFE` (Remon,
-  2026-11-15).
+- `location()` is `T_REALTIME_SAFE` on the base declaration and on every
+  override, as `realtime-audio-path.md` says; no `final` unless another
+  reason needs it (Remon, 2026-11-15, after Fable's review: Clang infers
+  `nonblocking` for no virtual function, `final` or not, so the index's
+  real-time-checked walk needs the marked base declaration).
 - `TAudioClipGroup` goes with the controllers branch, so no design for its
   range here: it keeps its `TLocation` exactly as it uses it today, only as
   its own member instead of the base class's, and implements `location()`
   from it. Its header says "goes with the controllers branch" (Remon,
   2026-11-15).
-- `TLocation` keeps range and signal. Its moving flag goes if nothing sets
-  it true (the inventory says nothing does for a clip; check the markers).
-  Its snappable flag stays for now: the snap exclusion is planned for the
+- `TLocation` keeps range and signal. Its moving flag goes: nothing sets it
+  true, for a clip or a marker (Fable checked); its one reader goes with it
+  (`TSnapList.cpp:71`, and the write at `TAudioClip.cpp:895`). Its
+  snappable flag stays for now: the snap exclusion is planned for the
   controllers branch (the drag action tells the snap list what is
   dragged); note it there.
+- The temporary setters `TAudioClip::set_snappable()` and
+  `TTimeLineMarker::set_snappable()` write that flag for the drag commands
+  (`MoveEdge`, `MoveMarker`), `TClipPosition` passing it on, each with the
+  note "goes with the controllers branch (the drag action tells the snap
+  list what is dragged)" (Remon, 2026-11-15). `TAudioClipGroup::set_snappable()`
+  has no caller and goes.
 
 ## Principles
 
@@ -98,35 +112,41 @@ the base class's `TLocation`, the source start loose in the clip.
 
 1. `TTimeLineEntity`: `m_location` out, the contract in. `TTimeLineMarker`,
    `TAudioClipGroup` and the test fakes own their `TLocation` and implement
-   `location()`.
+   `location()`, `T_REALTIME_SAFE`. The two test CMake lines that build
+   `src/core/TTimeLineEntity.cpp` in (`tests/core/CMakeLists.txt:26-28`,
+   `:38-40`) follow; the unused `TSplitableTimeLineEntity::starts_before()`
+   goes.
 2. `TClipPosition`, with a headless test: `set()` changes both parts and
-   fires `locationChanged()` once; `placement()` gives back what was set.
+   fires `locationChanged()` once when the range changes; a receiver
+   connected to `locationChanged()` reads `placement()` inside the slot and
+   gets what was set (the source start is written first); `placement()`
+   gives back what was set.
 3. `TAudioClip` uses `TClipPosition`; `m_sourceStart` and the base class's
    `m_location` go from it.
 4. Readers outside an entity use the const `location()` or
    `get_location_start/end()`; route every writer from outside through the
-   entity's own functions (`set_snappable()` and the six connects from the
-   inventory; connects work on the const reference).
+   entity's own functions (the drag commands through the temporary
+   `set_snappable()`; the six connects work on the const reference). The
+   moving flag goes with its reader.
 5. The work cursor's snap position keeps a plain `TLocation`, without an
    entity.
 6. The fades' unused `set_parent_timeline_entity()` goes.
-7. Tests: the index and the snap list through the contract with a clip and
-   a marker; a clip's edges, move and split change `location()` and
-   `ProcessView` together, `locationChanged()` once per change; an old
-   project's render byte-identical.
+7. Tests (Remon, 2026-11-15):
+   - the index with fakes for a range and a point (start = end), through
+     the base;
+   - the snap list gets its entities passed in instead of fetching them
+     from the sheet (the dependency points the right way, and the
+     controllers branch needs it), tested with the same fakes;
+   - a clip's edges, move and split (`location()` and `ProcessView`
+     together, `locationChanged()` once per change) and an old project's
+     byte-identical render: on Remon's run-time list (a real clip needs a
+     sheet).
 
-## For Fable's review (one round, answer only these)
+## Fable's review
 
-1. Does the contract (const `location()`, `move_to_location()`) cover every
-   reader in the inventory?
-2. Can every writer from outside go through the entity's own functions,
-   without a new public setter that brings the problem back?
-3. `TClipPosition`: anything in today's `TAudioClip` that sets `m_location`
-   or the source start outside `set_placement()` and would bypass it?
-4. Anything in this work order that goes against CLAUDE.md or
-   `doc/decisions.md`.
-
-Report per question: OK, or the problem and a proposal.
+Done, one round, 2026-11-15; Remon's decisions on it are in this file (the
+real-time marker, the temporary setters, the tests, the write order in
+`TClipPosition::set()`, the small points).
 
 ## Done when
 
@@ -135,7 +155,9 @@ Report per question: OK, or the problem and a proposal.
 - GCC and Clang without new warnings; ctest green; ASan + UBSan clean; TSan
   only the known.
 - An old project's render byte-identical.
-- `doc/decisions.md`: "TLocation is each entity's own timeline part;
-  TTimeLineEntity is the contract; TAudioClip's position is one member,
-  TClipPosition (Remon, 2026-11-15)", replacing the earlier rows about the
-  placement's stored truth.
+- `doc/decisions.md`: a new row "TLocation is each entity's own timeline
+  part; TTimeLineEntity is the contract; TAudioClip's position is one
+  member, TClipPosition (Remon, 2026-11-15)", which names the rows it
+  supersedes (the stored truth and step 2 of the clip placement); those
+  rows stay, the log is history. The header comment of `TAudioClip.h`
+  (lines 62-64, "never m_location") follows the new member.
