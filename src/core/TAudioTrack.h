@@ -109,9 +109,8 @@ public :
     TAudioClip* get_audio_clip_before(TAudioClip* audioClip) const;
 
     TSheet* get_sheet() const {return m_sheet;}
-    // A take records into the track or finishes its file; its sheet's
-    // recording session knows, also after the recorder left the track
-    bool has_take() const;
+    // Its recorder is attached: the audio thread records into it
+    bool is_recording_take() const { return m_recorder != nullptr; }
     QDomNode get_state(QDomDocument doc, bool istemplate=false);
     QList<TAudioClip*> get_audioclips() const {return QList<TAudioClip*>(sorted_clips().begin(), sorted_clips().end());}
 
@@ -128,7 +127,8 @@ public :
     // Also read on the audio thread (process(), the sheet): a plain bool the
     // GUI writes, a race (T145)
     bool armed() T_REALTIME_SAFE;
-    // Refused while the track has a take, the user is told, 0 returned
+    // Refused while it records a take (is_recording_take()), the user is
+    // told, 0 returned; once the recorder left the track it is harmless
     // (punch-out is T165)
     int disarm();
     void toggle_show_clip_volume_automation();
@@ -173,7 +173,7 @@ public :
 
 
 protected:
-    // Refused while the track has a take: its recorder reads the bus
+    // Refused while it records a take: its recorder reads the bus
     bool add_input_bus(AudioBus* bus) override;
 
 private:
@@ -237,6 +237,8 @@ signals:
     void audioClipRemoved(TAudioClip* clip);
 
     void armedChanged(bool isArmed);
+    // start_take() or stop_take(): is_recording_take() answers otherwise now
+    void recordingTakeChanged();
 };
 
 

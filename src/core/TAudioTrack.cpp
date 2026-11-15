@@ -182,19 +182,14 @@ int TAudioTrack::arm()
 int TAudioTrack::disarm()
 {
     PENTER;
-    if (has_take()) {
-        tInformUser().information(tr("Track %1 cannot be disarmed while it records or its recording is written")
-                                      .arg(get_name()));
+    if (is_recording_take()) {
+        tInformUser().information(tr("Track %1 cannot be disarmed while it records").arg(get_name()));
         return 0;
     }
     set_armed(false);
     return 1;
 }
 
-bool TAudioTrack::has_take() const
-{
-    return m_sheet && m_sheet->has_take_on(this);
-}
 
 bool TAudioTrack::armed() T_REALTIME_SAFE
 {
@@ -211,12 +206,14 @@ void TAudioTrack::start_take(TAudioRecorder* recorder, TRtTransaction& transacti
     Q_ASSERT(recorder && !m_recorder);
     m_recorder = recorder;
     build_process_callbacks(transaction);
+    emit recordingTakeChanged();
 }
 
 void TAudioTrack::stop_take(TRtTransaction& transaction)
 {
     m_recorder = nullptr;
     build_process_callbacks(transaction);
+    emit recordingTakeChanged();
 }
 
 void TAudioTrack::take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction)
@@ -248,9 +245,8 @@ void TAudioTrack::set_armed( bool armed )
 
 bool TAudioTrack::add_input_bus(AudioBus *bus)
 {
-    if (has_take()) {
-        tInformUser().information(tr("The input of track %1 cannot change while it records or its recording is written")
-                                      .arg(get_name()));
+    if (is_recording_take()) {
+        tInformUser().information(tr("The input of track %1 cannot change while it records").arg(get_name()));
         return false;
     }
     //        if (m_inputBus/* && m_isArmed*/) {
