@@ -65,8 +65,9 @@ master.
 12. The recorder is a `QObject` with a signal `finished()` (Remon,
     2026-11-09): the take's end is the recorder's, not the clip's. It is
     deleted once the audio thread applied the transactions that let go of
-    it, through the transaction that lets go of it last
-    (`TRtTransaction::after_applied()`, T138), not kept until the project
+    it: an event posted after the transaction that lets go of it last
+    comes after it (the queue is first in, first out; its worker callback
+    emits `TRecordingSession::takesReleased()`), not kept until the project
     closes.
 
 ## 2. What moves
@@ -196,13 +197,17 @@ cycle before that is applied. The recorder owns its writer; at
 thread no longer calls the recorder, the session takes the writer out of
 the disk io, and the writer goes with the recorder. The recorder goes
 after `finish_take()`: the clip's transaction there lets go of it last
-(the track's detach is earlier in the queue, which is FIFO), and it
-carries the recorder's delete (`TRtTransaction::after_applied()`): once
-the audio thread applied the outermost transaction, the delete runs in
-the GUI thread, also when the clip's transaction joins an open one (T138).
-When the audio thread's queue is full the event is dropped and counted:
-the recorder leaks, nothing reads freed memory. When the sheet is gone
-before then, the delete does not run (the sheet is its context).
+(the track's detach is earlier in the queue, which is FIFO). After that
+transaction closed, the session posts an event; its worker callback
+emits `takesReleased()`, and the session's queued slot deletes the take
+in the GUI thread. The files start to finish the same way, after the
+detach (`takesDetached()`). An event is never posted while a transaction
+is open (`TRtTransaction.h`): it would overtake the batch. When the audio
+thread's queue is full the event is dropped and counted: the take stays
+until the project closes, nothing reads freed memory (Remon, 2026-11-15:
+an overflow means a hung computer or a design error, and shows in the
+log). The session outlives the audio thread's use of the project: it goes
+with its sheet, after the project left the audio device.
 
 At project close while takes finish (`TProject::is_save_to_close()`
 refuses only while rolling), `~TSheet` removes each writer from its

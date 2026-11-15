@@ -147,6 +147,25 @@ TRtValue<ProcessView> m_processView;
 - Copying the view inline into the clip instead of a snapshot: only after
   a measurement (Remon, work order of 2026-11-12).
 
+### 2.3 Cross-thread events after a transaction (Remon, 2026-11-15)
+
+The message queue is already event-driven: what must follow once the
+audio thread applied a transaction is a plain event posted after the
+transaction closed. The queues are first in, first out, so the event's
+task runs after the batch's steps and its worker callback after the
+batch's callback; the callback only emits a signal, and a queued slot in
+the GUI thread continues (request, signal, continue, as `TSheet`'s
+`transportStopped`).
+
+The rule: never post an event of your own while a `TRtTransaction` is
+open; only the outermost commit posts then. An event posted inside an
+open transaction overtakes that transaction's batch, which the commit
+posts later. The object whose signal a callback emits outlives the audio
+thread's use of the project (the recording session goes with its sheet,
+after the project left the device). Users: `TRecordingSession`
+(`takesDetached()`, `takesReleased()`); tested in
+`tests/audioruntime/test_rt_event_order.cpp`.
+
 ## 3. Markers
 
 One header, `src/support/TRealTime.h` (next to TLog, which the path uses

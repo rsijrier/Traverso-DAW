@@ -40,9 +40,9 @@ add_executable(traverso_rt_transaction_test test_rt_transaction.cpp)
 target_link_libraries(traverso_rt_transaction_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME rt_transaction COMMAND traverso_rt_transaction_test)
 
-# Headless test of TRtTransaction::after_applied() (T138): the action runs in
-# the GUI thread once the audio thread applied the outermost transaction;
-# nested, inside an open one, only an action, a context gone before it runs
-add_executable(traverso_rt_after_applied_test test_rt_after_applied.cpp)
-target_link_libraries(traverso_rt_after_applied_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
-add_test(NAME rt_after_applied COMMAND traverso_rt_after_applied_test)
+# Headless test of the event order through the message queue: an event
+# posted after a transaction closed comes after its batch, in the audio
+# thread and in the worker, and its signal reaches the GUI queued, in order
+add_executable(traverso_rt_event_order_test test_rt_event_order.cpp)
+target_link_libraries(traverso_rt_event_order_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME rt_event_order COMMAND traverso_rt_event_order_test)

@@ -662,11 +662,11 @@ Other open tasks:
 - **T169 Qt built with TSan** (Remon, 2026-11-15; rank: Remon to place).
   The Qt the tests use is not built with ThreadSanitizer, so TSan does not
   see Qt's own locks: two threads that post events to the GUI thread (a
-  queued signal from a DiskIO thread, a `deleteLater()` from the message
+  queued signal from a DiskIO thread, a signal emitted by the message
   queue worker) are reported as a race on Qt's posted-event list, which
-  Qt guards with its mutex. `tests/tsan.supp` suppresses the variants whose
-  stacks name a function of that list (`QPostEventList::addEvent`,
-  `QObject::deleteLater`). One variant cannot be suppressed without hiding
+  Qt guards with its mutex. `tests/tsan.supp` suppresses the variant whose
+  stack names a function of that list (`QPostEventList::addEvent`; the
+  `QObject::deleteLater` one went with `after_applied()`, 2026-11-15). One variant cannot be suppressed without hiding
   races in our own code: when the list grows, TSan shows only Qt's general
   array functions (`QArrayData::reallocateUnaligned`, `QArrayData::allocate`)
   above our own frames, because it sees an uninstrumented Qt only at the
@@ -2136,7 +2136,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   bus track's mute point instead, as `TAudioTrack` does after its
   post-fader plugins. The node already keeps the target and the ramp
   (`doc/design/track-process-callbacks.md`).
-- **T138 (done 2026-11-14 on `recording-session`: `TRtTransaction::after_applied()`, used by `TSheet::finish_take()`; test `rt_after_applied`) A finished recorder's delete does not depend on an open
+- **T138 (done 2026-11-14 on `recording-session` with `TRtTransaction::after_applied()`; replaced 2026-11-15 by Remon's event form: an event posted after the transaction closed, its worker callback emits a signal, `TRecordingSession::takesDetached()`/`takesReleased()`; test `rt_event_order`, `realtime-audio-path.md` 2.3) A finished recorder's delete does not depend on an open
   transaction** (Remon, 2026-11-11; Fable review of `audio-recorder`,
   2026-11-09; proposed medium). `TSheet::finish_take()` lets go of the
   recorder in a transaction (the clip's `take_file_written()`; the track's

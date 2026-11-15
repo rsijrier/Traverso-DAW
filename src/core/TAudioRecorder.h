@@ -41,7 +41,8 @@ struct TRecordingSettings;
 //   4. Once the take's clip reads the file, file_opened(): emits finished().
 //   5. The session deletes its take, and with it the recorder and its
 //      writer, after the audio thread applied the transactions that let go
-//      of it (TRtTransaction::after_applied()).
+//      of it: an event posted after that transaction closed comes back
+//      after it (TRecordingSession::takesReleased()).
 class TAudioRecorder : public QObject
 {
     Q_OBJECT

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <QtGlobal>
+
 #include "TAudioRecorder.h"
 #include "TRecordingSettings.h"
 #include "TTimeRef.h"
@@ -129,10 +131,12 @@ public:
     TBufferedAudioStreamReader* source() const { return m_source; }
     const QString& name() const { return m_target.name; }
 
-    // Step 3: the recorder left the track's call graph; its file finishes
-    // once the audio thread applied that
-    void set_ended() { m_ended = true; }
-    bool is_ended() const { return m_ended; }
+    // Step 3: the recorder left the track's call graph in the session's
+    // detach number detach; its file finishes once the audio thread applied
+    // that (TRecordingSession::takesDetached())
+    void set_ended(quint64 detach) { m_endedIn = detach; }
+    bool is_ended() const { return m_endedIn != 0; }
+    quint64 ended_in() const { return m_endedIn; }
     // Step 3: the writer writes what it has, then emits fileFinished()
     void finish_file();
     // Step 4: the written file opened by the source; false when it cannot be
@@ -150,5 +154,6 @@ private:
     const std::unique_ptr<TAudioRecorder> m_recorder;
     TBufferedAudioStreamReader* const     m_source;
     TAudioClip* const                     m_clip;
-    bool                                  m_ended{false};
+    // The session's detach number, 0 while the recorder is in the call graph
+    quint64                               m_endedIn{0};
 };

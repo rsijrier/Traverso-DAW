@@ -18,37 +18,9 @@ static TRtTransaction* s_current = nullptr;
 
 // All steps of one transaction. Applied in the audio thread, deleted in the
 // message queue worker thread, which frees what the steps own.
-// A transaction's after-applied actions. Made and filled in the GUI thread;
-// the worker thread only calls deleteLater() once the steps were applied, so
-// it is deleted in the GUI thread, and its destructor runs the actions there.
-// Nothing of it is read in another thread.
-class TRtAfterApplied final : public QObject
-{
-public:
-    struct Action
-    {
-        QPointer<QObject>     context;
-        std::function<void()> run;
-    };
-
-    std::vector<Action> actions;
-
-    ~TRtAfterApplied() override
-    {
-        for (Action& action : actions) {
-            if (action.context) {
-                action.run();
-            }
-        }
-    }
-};
-
 struct TRtStepBatch
 {
     std::vector<std::unique_ptr<TRtStep>> steps;
-    // Deleted in the GUI thread once the steps were applied; none when the
-    // transaction has no actions
-    TRtAfterApplied*                      afterApplied{nullptr};
     std::chrono::nanoseconds              applyDuration{0};
     cycle_t                               cycle{0};
 
@@ -151,15 +123,6 @@ void TRtTransaction::publish_at_end(TRtPublishable* publishable)
     }
 }
 
-void TRtTransaction::after_applied(QObject* context, std::function<void()> action)
-{
-    Q_ASSERT(context && action);
-    Q_ASSERT_X(QThread::currentThread() == QCoreApplication::instance()->thread(),
-               "TRtTransaction::after_applied", "Real-time transactions can only be used in the GUI thread");
-    // The outermost transaction posts, so the action follows all its changes
-    outermost()->m_afterApplied.push_back(AfterApplied{QPointer<QObject>(context), std::move(action)});
-}
-
 void TRtTransaction::withdraw(TRtPublishable* publishable)
 {
     // Only the outermost transaction holds publishables
@@ -174,7 +137,7 @@ void TRtTransaction::withdraw(TRtPublishable* publishable)
 
 void TRtTransaction::commit()
 {
-    if (m_toPublish.isEmpty() && m_afterApplied.empty()) {
+    if (m_toPublish.isEmpty()) {
         return;
     }
 
@@ -183,17 +146,6 @@ void TRtTransaction::commit()
 
     for (TRtPublishable* publishable : std::as_const(m_toPublish)) {
         batch->steps.push_back(publishable->create_publish_step());
-    }
-
-    if (!m_afterApplied.empty()) {
-        // A QObject of the GUI thread: deleteLater() from the worker thread
-        // deletes it here, which runs the actions
-        batch->afterApplied = new TRtAfterApplied;
-        for (AfterApplied& after : m_afterApplied) {
-            batch->afterApplied->actions.push_back(
-                TRtAfterApplied::Action{std::move(after.context), std::move(after.action)});
-        }
-        m_afterApplied.clear();
     }
 
     // Only possible while the audio device switches drivers, the next
@@ -206,11 +158,7 @@ void TRtTransaction::commit()
     tsmp().post_rt_task(
         [batch]() T_REALTIME_SAFE { batch->apply_in_audio_thread(); },
         [batch]() {
-            // Worker thread, after the audio thread applied the steps: the
-            // actions run when the GUI thread deletes their holder
-            if (batch->afterApplied) {
-                batch->afterApplied->deleteLater();
-            }
+            // Worker thread, after the audio thread applied the steps
             batch->report();
             delete batch;
         });

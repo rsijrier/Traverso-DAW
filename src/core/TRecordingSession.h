@@ -126,9 +126,28 @@ signals:
     // may answer otherwise now. Not from close(): the project closes, its
     // sheet goes
     void takesChanged();
+    // From the message queue worker, through an event posted after a
+    // transaction closed (TRtTransaction.h: never inside one), so it comes
+    // after that transaction's batch: the detach number detach, or the
+    // take written with release number release, was applied by the audio
+    // thread. Connected queued to the session's own slots in the GUI thread
+    void takesDetached(quint64 detach);
+    void takesReleased(quint64 release);
 
 private:
     int start_takes(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
+    // The running takes not ended before leave their tracks, in a
+    // transaction (it joins an open one); their detach number, 0 when none
+    // ran
+    quint64 detach_running_takes();
+    // After the transaction that carries it closed: an event whose worker
+    // callback only emits takesDetached() or takesReleased()
+    void post_detached(quint64 detach);
+    void post_released(quint64 release);
+    // GUI thread, queued: the detach detach was applied, the files of the
+    // takes it ended finish; the takes released up to release go
+    void finish_detached_takes(quint64 detach);
+    void delete_released_takes(quint64 release);
     // Why target's track does not record, to the user (not for NotArmed)
     void tell_failure(const TTakeTarget& target, TAudioTake::Failure failure);
     void finish_take(TAudioTake* take);
@@ -140,8 +159,16 @@ private:
     // Recording or finishing their files
     std::vector<std::unique_ptr<TAudioTake>> m_running;
     // Written, until the audio thread applied the transaction that let go of
-    // the recorder (one owner throughout)
-    std::vector<std::unique_ptr<TAudioTake>> m_finished;
+    // the recorder (one owner throughout), with its release number
+    struct FinishedTake
+    {
+        quint64                     release;
+        std::unique_ptr<TAudioTake> take;
+    };
+    std::vector<FinishedTake> m_finished;
+    // The numbers of the detaches and releases posted so far
+    quint64 m_detaches{0};
+    quint64 m_releases{0};
     // The session's takes and the steps that put them in their tracks
     QList<TAudioClip*>                        m_sessionTakes;
     std::vector<std::unique_ptr<QUndoCommand>> m_sessionSteps;
