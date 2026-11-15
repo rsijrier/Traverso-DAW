@@ -194,7 +194,7 @@ void TRecordingSession::finish_detached_takes(quint64 detach)
 {
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
         if (take->is_ended() && take->ended_in() <= detach && !take->recorder()->is_finishing()) {
-            take->finish_file();
+            take->finish_file(*m_services.writeScheduler);
         }
     }
 }

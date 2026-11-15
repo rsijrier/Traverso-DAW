@@ -194,7 +194,7 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
     check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length is what was captured past the compensation");
 
     check(!recorder->is_finishing(), "not finishing while it records");
-    recorder->finish_file();
+    recorder->finish_file(scheduler);
     check(recorder->is_finishing(), "finishing after finish_file()");
     check(wait_for(app, [&] { return fileFinished; }), "the writer finishes the file");
     check(recorder->is_empty() == (expected == 0), expected == 0 ? "the take is empty" : "the take is not empty");

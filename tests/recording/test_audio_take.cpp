@@ -20,6 +20,7 @@
 #include "TAudioThreadMessageQueue.h"
 #include "TAudioTake.h"
 #include "TBufferedAudioStream.h"
+#include "TIOScheduler.h"
 #include "TInformUser.h"
 #include "TPeakCache.h"
 #include "TProject.h"
@@ -199,7 +200,9 @@ int main(int argc, char** argv)
             check(take->track() == Track && take->clip() == Clip && take->source() == Source, "the take holds track, clip and source");
             check(take->writer() == take->recorder()->writer(), "the writer is the recorder's");
 
-            take->finish_file();
+            // Not started: the request waits in it, the writer is not in it
+            TIOScheduler writeScheduler;
+            take->finish_file(writeScheduler);
             check(take->recorder()->is_finishing(), "finish_file(): the recorder finishes");
 
             calls.log.clear();

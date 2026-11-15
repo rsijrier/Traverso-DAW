@@ -96,6 +96,10 @@ public:
     // thread, when no step of it runs: the ring buffers go. Its owner deletes
     // it once remove_stream() returned.
     virtual void retire() = 0;
+    // Its input ends (TIOScheduler::end_input()): a writer gets nothing more
+    // to write and completes its file in its next steps. On the scheduler
+    // thread, never while a step of the stream runs
+    virtual void input_ended() = 0;
 
 private:
     std::atomic<quint64> m_generation{0};

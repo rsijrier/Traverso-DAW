@@ -19,6 +19,7 @@ class TAudioClip;
 class TAudioTrack;
 class TBufferedAudioStreamReader;
 class TBufferedAudioStreamWriter;
+class TIOScheduler;
 class TRtTransaction;
 
 // What a take records: its track, its names (TTakeName, from the track's
@@ -137,8 +138,9 @@ public:
     void set_ended(quint64 detach) { m_endedIn = detach; }
     bool is_ended() const { return m_endedIn != 0; }
     quint64 ended_in() const { return m_endedIn; }
-    // Step 3: the writer writes what it has, then emits fileFinished()
-    void finish_file();
+    // Step 3: the writer's input ends through writeScheduler, it writes
+    // what it has, then emits fileFinished()
+    void finish_file(TIOScheduler& writeScheduler);
     // Step 4: the written file opened by the source; false when it cannot be
     // read
     bool open_file();

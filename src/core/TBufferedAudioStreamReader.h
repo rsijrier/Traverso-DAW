@@ -141,6 +141,8 @@ private:
     // (it seeks then) and its fill does not count; otherwise it needs work
     // when it is out of sync or getting empty
     TIOStream::State disk_state(const TTimeRef& transportLocation) final;
+    // Only a writer's input ends: a reader is never given it
+    void input_ended() final { Q_ASSERT_X(false, "TBufferedAudioStreamReader::input_ended", "a reader has no input that ends"); }
     // The transport is near enough to fill the buffers: from about one to
     // four seconds before the stream's start (spread per reader) to its end
     bool transport_in_window(const TTimeRef& transportLocation) const;

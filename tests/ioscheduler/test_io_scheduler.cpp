@@ -7,7 +7,8 @@
 // songs (groups) that play and that do not, a new rate, a new resampler, and
 // the dispatcher: no step waits for a slower one, never more steps than
 // threads, idle work never on the last thread, a removal waits only for its
-// own stream.
+// own stream; the end of a writer's input (end_input()), told never while
+// a step of the stream runs.
 
 #include "TIOScheduler.h"
 #include "TIOStream.h"
@@ -41,6 +42,13 @@ public:
     TIOStream::State disk_state(const TTimeRef&) override { return {m_needsWork, true, m_fill}; }
     int step(const StepInfo& info) override
     {
+        m_inStep.store(true);
+        const int fill = step_body(info);
+        m_inStep.store(false);
+        return fill;
+    }
+    int step_body(const StepInfo& info)
+    {
         if (m_retired.load()) {
             m_stepsAfterRetire.fetch_add(1);
         }
@@ -68,6 +76,13 @@ public:
     uint get_channel_count() const T_REALTIME_SAFE override { return 1; }
     void prepare_ring_buffers(nframes_t) override { m_prepared.fetch_add(1); }
     void retire() override { m_retired.fetch_add(1); }
+    void input_ended() override
+    {
+        if (m_inStep.load()) {
+            m_inputEndedInStep.fetch_add(1);
+        }
+        m_inputsEnded.fetch_add(1);
+    }
 
     bool m_needsWork;
     int m_fill;
@@ -83,6 +98,9 @@ public:
     std::atomic<qint64> m_lastTransport{0};
     std::atomic<qint64> m_lastSeek{0};
     std::atomic<quint64> m_lastGeneration{0};
+    std::atomic<bool> m_inStep{false};
+    std::atomic<int> m_inputsEnded{0};
+    std::atomic<int> m_inputEndedInStep{0};
 };
 
 // How many steps run at the same time, and the most there were
@@ -608,6 +626,57 @@ int main()
         std::printf("%s\n", what);
         scheduler.remove_stream(&a);
         scheduler.remove_group(&song);
+    }
+
+    // end_input() without a scheduler thread: told at the next dispatch, to
+    // a stream it has; one never added or already removed is passed over
+    {
+        TIOScheduler scheduler;
+        scheduler.set_buffer_size(256);
+        FakeStream writer(false);
+        FakeStream neverAdded(false);
+        FakeStream removed(false);
+        scheduler.add_stream(&writer);
+        scheduler.add_stream(&removed);
+        scheduler.remove_stream(&removed);
+        scheduler.end_input(&writer);
+        check(writer.m_inputsEnded.load() == 0, "end_input(): not told before the scheduler's side takes it");
+        scheduler.end_input(&neverAdded);
+        scheduler.end_input(&removed);
+        scheduler.dispatch();
+        check(writer.m_inputsEnded.load() == 1, "end_input(): told at the next dispatch, once");
+        check(neverAdded.m_inputsEnded.load() == 0 && removed.m_inputsEnded.load() == 0,
+              "end_input(): a stream the scheduler does not have is passed over");
+        // In the same round as its add_stream()
+        FakeStream addedLate(false);
+        scheduler.add_stream(&addedLate);
+        scheduler.end_input(&addedLate);
+        scheduler.dispatch();
+        check(addedLate.m_inputsEnded.load() == 1, "end_input() in the round of its add_stream(): told");
+        scheduler.remove_stream(&writer);
+        scheduler.remove_stream(&addedLate);
+    }
+
+    // end_input() while the stream's steps run on the scheduler thread's
+    // pool: told once, never while a step of it runs
+    for (int run = 0; run < 20; ++run) {
+        TIOScheduler scheduler;
+        scheduler.set_buffer_size(256);
+        FakeStream writer(true, 50, 300);
+        scheduler.add_stream(&writer);
+        scheduler.start();
+        while (writer.m_steps.load() < 2) {
+            scheduler.tick();
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+        scheduler.end_input(&writer);
+        while (writer.m_inputsEnded.load() == 0) {
+            scheduler.tick();
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+        scheduler.remove_stream(&writer);
+        check(writer.m_inputsEnded.load() == 1, "end_input() while steps run: told once");
+        check(writer.m_inputEndedInStep.load() == 0, "end_input() while steps run: never during a step");
     }
 
     if (failures) {

@@ -58,12 +58,14 @@ public :
     void finish_file();
 
     void set_process_peaks(bool process);
-    void set_recording(bool rec);
+    // The owner's thread, before add_stream(): it records until its input
+    // ends (TIOScheduler::end_input()); its peaks are read while they are
+    // written
+    void start_recording();
     // Before add_stream(): the first frames are not written
     // (latency compensation, TRecordingLatency)
     void set_frames_to_drop(qint64 frames) { m_framesToDrop = frames; }
 
-    bool is_recording() const { return m_isRecording; }
     // The frames in the file, after the dropped ones. Written by the
     // writer's steps; read after fileFinished() (queued), when the writing
     // is over
@@ -76,6 +78,8 @@ private:
 
     nframes_t       m_sampleRate;
     bool            m_processPeaks;
+    // Set before add_stream(), then only on the scheduler's side
+    // (input_ended()): no other thread writes it
     bool            m_isRecording;
     // A recording: its peaks are read while they are written, and
     // post-processed in DiskIO's idle time (an import does it at once)
@@ -92,6 +96,9 @@ private:
     // Something to write (it is recorded audio: as soon as it is there), or
     // the recording stopped and the file is not finished yet
     TIOStream::State disk_state(const TTimeRef& transportLocation) final;
+    // The recording stopped: its next steps write what is left and finish
+    // the file. The scheduler thread, never while a step runs
+    void input_ended() final;
 
 signals:
     void fileFinished();

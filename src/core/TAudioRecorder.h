@@ -17,6 +17,7 @@
 
 class AudioBus;
 class TBufferedAudioStreamWriter;
+class TIOScheduler;
 class TPeakStream;
 struct TRecordingDevice;
 struct TRecordingSettings;
@@ -69,8 +70,10 @@ public:
     int process(TProcessContext& context) T_REALTIME_SAFE;
 
     // GUI thread, once the audio thread no longer calls process() (step 2):
-    // the writer writes what it has, then emits fileFinished()
-    void finish_file();
+    // the writer's input ends through the scheduler it is in
+    // (TIOScheduler::end_input(), so only DiskIO's side changes the writer);
+    // it writes what it has, then emits fileFinished()
+    void finish_file(TIOScheduler& writeScheduler);
 
     // GUI thread, all of the rest.
     // Its writer, the peaks the writer builds while it writes, its file name
