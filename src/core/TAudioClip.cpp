@@ -99,11 +99,8 @@ TAudioClip::TAudioClip(const QDomNode& node)
     m_readSourceId = TObjectFactory::read_reference<AudioSourceTag>(e, "audiosource").value_or(AudioSourceId());
     m_name = e.attribute( "clipname", "" ) ;
     m_audio.set_muted(e.attribute( "mute", "" ).toInt());
-    const TTimeRef length(e.attribute( "length", "0" ).toLongLong());
-    const TTimeRef sourceStart(e.attribute( "sourcestart", "" ).toLongLong());
-    const TTimeRef location(e.attribute( "trackstart", "" ).toLongLong());
     m_domNode = m_domDocument.importNode(node, true);
-    set_placement(TClipPlacement{location, sourceStart, length});
+    set_placement(placement_from(e));
 }
 
 TAudioClip::~TAudioClip()
@@ -139,9 +136,6 @@ int TAudioClip::set_state(const QDomNode& node)
     m_readSourceId = TObjectFactory::read_reference<AudioSourceTag>(e, "audiosource").value_or(AudioSourceId());
     m_audio.set_muted(e.attribute( "mute", "" ).toInt());
 
-    bool ok;
-    const TTimeRef sourceStart(e.attribute( "sourcestart", "" ).toLongLong(&ok));
-    const TTimeRef length(e.attribute( "length", "0" ).toLongLong(&ok));
 
     emit stateChanged();
 
@@ -183,10 +177,30 @@ int TAudioClip::set_state(const QDomNode& node)
     // Curves rely on our start position, so only set the start location
     // after curves (those created in plugins too!) are inited and having
     // their state set.
-    const TTimeRef location(e.attribute( "trackstart", "" ).toLongLong(&ok));
-    set_placement(TClipPlacement{location, sourceStart, length});
+    set_placement(placement_from(e));
 
     return 1;
+}
+
+TClipPlacement TAudioClip::placement_from(const QDomElement& e)
+{
+    // The project file's values, checked: a value that is not a number or
+    // below 0 gives length 0, which the track's load skips with its own
+    // line (TAudioTrack::set_state())
+    bool startOk = false;
+    bool sourceStartOk = false;
+    bool lengthOk = false;
+    const TClipPlacement read{TTimeRef(e.attribute("trackstart").toLongLong(&startOk)),
+                              TTimeRef(e.attribute("sourcestart").toLongLong(&sourceStartOk)),
+                              TTimeRef(e.attribute("length").toLongLong(&lengthOk))};
+    if (!startOk || !sourceStartOk || !lengthOk || read.start < TTimeRef::zero()
+        || read.sourceStart < TTimeRef::zero() || read.length < TTimeRef::zero()) {
+        TLOG_W("project", "clip {} ({}): trackstart \"{}\", sourcestart \"{}\", length \"{}\" in the project file are not valid",
+               e.attribute("clipname").toStdString(), e.attribute("objectid").toStdString(), e.attribute("trackstart").toStdString(),
+               e.attribute("sourcestart").toStdString(), e.attribute("length").toStdString());
+        return TClipPlacement{};
+    }
+    return read;
 }
 
 QDomNode TAudioClip::get_state( QDomDocument doc )
@@ -338,18 +352,16 @@ TClipPlacement::Limits TAudioClip::placement_limits() const
 void TAudioClip::set_placement(const TClipPlacement& to)
 {
     PENTER2;
-    // Not checked against the source's length: a file changed outside
-    // Traverso, or missing, is normal use. Length 0: a clip before its
-    // source, or a take that records
-    Q_ASSERT(to.length >= TTimeRef::zero() && to.sourceStart >= TTimeRef::zero());
+    // Internal callers only: the load checks the project file's values
+    // first (placement_from()). Not checked against the source's length: a
+    // file changed outside Traverso, or missing, is normal use. Length 0: a
+    // clip before its source, or a take that records
+    Q_ASSERT(to.start >= TTimeRef::zero() && to.sourceStart >= TTimeRef::zero() && to.length >= TTimeRef::zero());
 
-    // One event for the audio thread
-    TRtTransaction transaction;
     m_sourceStart = to.sourceStart;
     // Start and end at once: a reader of the length between the two would
     // see the old end with the new start
     m_location.set_range(to.start, to.end());
-    update_read_source_window();
 
     location_set();
 }
@@ -371,11 +383,13 @@ void TAudioClip::move_to_location(const TTimeRef& location)
 
 void TAudioClip::location_set()
 {
-    // Every position change ends here. The new position goes to the audio
-    // thread (publish_process_view()), during a drag only when the clip is
-    // heard while dragged (SyncDuringDrag). Otherwise the drop publishes it
-    // once (set_as_moving(false)).
+    // Every position change ends here. The new position goes to the
+    // playback side, the read source's window and the audio thread's view
+    // together, during a drag only when the clip is heard while dragged
+    // (SyncDuringDrag). Otherwise the drop gives both once
+    // (set_as_moving(false)).
     if (!m_isMoving || m_syncDuringDrag) {
+        update_read_source_window();
         publish_process_view();
     }
 
@@ -873,8 +887,9 @@ void TAudioClip::set_as_moving(bool moving)
     // this is the point where we have to emit locationChanged() to notify
     // AudioTrack and GUI of the changed clip position
     if (!moving) {
-        // The drop: the position to the audio thread once, with the track's
+        // The drop: the position to the playback side once, with the track's
         // order, in the same transaction
+        update_read_source_window();
         publish_process_view();
         if (m_track) {
             m_location.set_moving(false);

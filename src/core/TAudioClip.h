@@ -170,10 +170,10 @@ public:
     // Its place: where it is on the timeline and which part of its source
     // plays there (TClipPlacement.h); the ends are derived
     TClipPlacement placement() const { return TClipPlacement{m_location.get_start(), m_sourceStart, m_location.get_length()}; }
-    // The one way its position changes: the timeline range, the source
-    // start, its read source's source start, the fader's offset and the
-    // process view, in one transaction. The edges and a move compute the
-    // placement with TClipPlacement and call this
+    // The one way its position changes: the timeline range and the source
+    // start. The read source's window and the process view follow together
+    // (location_set()), during a drag only with SyncDuringDrag. The edges
+    // and a move compute the placement with TClipPlacement and call this
     void set_placement(const TClipPlacement& placement);
     // What its edges and a split keep to: the source's length, and 4 frames
     // at the source's rate
@@ -272,6 +272,9 @@ private:
     TFadeCurve* create_fade(int fadeType, TRtTransaction& transaction);
     void init();
     void location_set();
+    // The placement a project file gives, checked; an invalid one is
+    // logged and has length 0
+    static TClipPlacement placement_from(const QDomElement& e);
     // The read source's source start and stream window, from the placement
     void update_read_source_window();
     // Publishes the position as it is now to the audio thread, in the
