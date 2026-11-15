@@ -356,26 +356,6 @@ TAudioClip* TAudioTrack::get_clip_after(const TTimeRef& pos) const
     return m_clips.first_starting_after(pos);
 }
 
-TAudioClip *TAudioTrack::get_audio_clip_after(TAudioClip *audioClip) const
-{
-    const auto at = std::find(sorted_clips().begin(), sorted_clips().end(), audioClip);
-    if (at != sorted_clips().end() && at + 1 != sorted_clips().end()) {
-        return *(at + 1);
-    }
-
-    return nullptr;
-}
-
-TAudioClip *TAudioTrack::get_audio_clip_before(TAudioClip *audioClip) const
-{
-    const auto at = std::find(sorted_clips().begin(), sorted_clips().end(), audioClip);
-    if (at != sorted_clips().end() && at != sorted_clips().begin()) {
-        return *(at - 1);
-    }
-
-    return nullptr;
-}
-
 
 TAudioClip* TAudioTrack::get_clip_before(const TTimeRef& pos) const
 {
