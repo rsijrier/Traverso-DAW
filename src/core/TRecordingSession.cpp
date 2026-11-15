@@ -171,7 +171,13 @@ void TRecordingSession::finish_take(TAudioTake* finished)
 {
     auto it = std::find_if(m_running.begin(), m_running.end(),
                            [finished](const std::unique_ptr<TAudioTake>& take) { return take.get() == finished; });
-    Q_ASSERT(it != m_running.end());
+    if (it == m_running.end()) {
+        // Not one of its takes (any more): nothing to finish. A debug build
+        // stops here, a release build goes on without it
+        TLOG_E("recording", "a file finished for a take that does not run");
+        Q_ASSERT_X(false, "TRecordingSession::finish_take", "a take that does not run");
+        return;
+    }
     TAudioRecorder* recorder = finished->recorder();
     Q_ASSERT(recorder->is_finishing());
     TAudioClip* clip = finished->clip();
