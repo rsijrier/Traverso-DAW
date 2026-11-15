@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TProjectManager.h"
 #include "TResourcesManager.h"
 #include "TLocation.h"
+#include "TLog.h"
 #include "Debugger.h"
 
 
@@ -147,6 +148,14 @@ int TAudioTrack::set_state( const QDomNode & node )
                 // One missing clip loses only itself
                 tInformUser().critical(tr("Track: AudioClip with id %1 not "
                                    "found in Resources database!").arg(clipElement.attribute("clip")));
+                clipNode = clipNode.nextSibling();
+                continue;
+            }
+            // A clip saved with length 0 has nothing to play: skipped (Remon,
+            // 2026-11-15). It stays in the project's resources, on no track
+            if (clip->get_length() == TTimeRef::zero()) {
+                TLOG_W("project", "track {}: clip {} has length 0 in the project file, not loaded",
+                       m_name.toStdString(), clipElement.attribute("clip").toStdString());
                 clipNode = clipNode.nextSibling();
                 continue;
             }
