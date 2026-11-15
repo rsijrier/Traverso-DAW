@@ -28,6 +28,7 @@ Fable's review).
 | the pure function | `TClipPlacement::split_at(at, limits)` (`src/core/TClipPlacement.h`, built 2026-11-15 with the clip's placement): one position, the two parts (placement and source range), none when a part would be shorter than the minimum; the audio clip applies them to its copies. Tested headless (`tests/core/test_clip_placement.cpp`) |
 | `TSheet::create_command_mutate_clips()` | stays; takes the change. The one narrowing, `qobject_cast<TAudioClip*>` with an assert, sits here, the same form as the pool's `static_cast`; it goes when a track holds `TClip*` (for instance when text clips come) |
 | `create_command_split_entities()` | goes |
+| `TSplitableTimeLineEntity` | goes: every splittable entity is a `TClip` and every `TClip` is splittable, so `TClip` derives from `TTimeLineEntity` directly; the casts to it in `TSplitEntityController` go with it (Remon, 2026-11-15) |
 | `TUndoCommand` | stays; the name `THistoryStep` comes later, in one go |
 
 ## Why several positions

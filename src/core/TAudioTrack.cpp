@@ -21,7 +21,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include "TAudioTrack.h"
 #include "TObjectFactory.h"
-#include "TSplitableTimeLineEntity.h"
 
 #include <QDomElement>
 #include <QDomNode>

@@ -8,7 +8,8 @@ the same day.
 ## The design
 
 - `TAudioTrack::m_clips` is a plain `QList<TAudioClip*>`, sorted by
-  `TSplitableTimeLineEntity::starts_before` (stable), GUI thread only.
+  start (stable), GUI thread only. Since `timeline-index` it is a
+  `TTimeLineEntityIndex<TAudioClip>`.
   `TRtList` is no longer used by the track.
 - `TAudioTrack::m_processCallbacks`, a
   `TRtValue<std::vector<TProcessCallBack>>`, holds what the audio thread
