@@ -71,6 +71,16 @@ the base class's `TLocation`, the source start loose in the clip.
   view.
 - The signal stays `TLocation`'s `locationChanged()`: no new notifier, no
   virtual begin/end getters.
+- `TAudioClip::location()` is `final`, so `TTimeLineEntityIndex<TAudioClip>`
+  calls it directly and the real-time check of the shared
+  `TTimeLineSearch` walk sees no virtual call. Where an index holds a base
+  type, the implementation of `location()` is `T_REALTIME_SAFE` (Remon,
+  2026-11-15).
+- `TAudioClipGroup` goes with the controllers branch, so no design for its
+  range here: it keeps its `TLocation` exactly as it uses it today, only as
+  its own member instead of the base class's, and implements `location()`
+  from it. Its header says "goes with the controllers branch" (Remon,
+  2026-11-15).
 - `TLocation` keeps range and signal. Its moving flag goes if nothing sets
   it true (the inventory says nothing does for a clip; check the markers).
   Its snappable flag stays for now: the snap exclusion is planned for the
@@ -86,8 +96,9 @@ the base class's `TLocation`, the source start loose in the clip.
 
 ## Do mechanically (one commit per step; read ctest before every commit)
 
-1. `TTimeLineEntity`: `m_location` out, the contract in. `TTimeLineMarker`
-   and the test fakes own their `TLocation` and implement `location()`.
+1. `TTimeLineEntity`: `m_location` out, the contract in. `TTimeLineMarker`,
+   `TAudioClipGroup` and the test fakes own their `TLocation` and implement
+   `location()`.
 2. `TClipPosition`, with a headless test: `set()` changes both parts and
    fires `locationChanged()` once; `placement()` gives back what was set.
 3. `TAudioClip` uses `TClipPosition`; `m_sourceStart` and the base class's
@@ -103,13 +114,6 @@ the base class's `TLocation`, the source start loose in the clip.
    a marker; a clip's edges, move and split change `location()` and
    `ProcessView` together, `locationChanged()` once per change; an old
    project's render byte-identical.
-
-## Ask first (options, advice, consequence)
-
-1. `TAudioClipGroup`: its range follows from its clips. a) it owns a
-   `TLocation` it updates when one of its clips moves; b) something the
-   inventory suggests. Report how the group is used during a drag before
-   choosing: a stored range there is a copy of its clips.
 
 ## For Fable's review (one round, answer only these)
 
