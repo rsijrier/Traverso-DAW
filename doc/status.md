@@ -1833,6 +1833,18 @@ From the GPU waveform test program, clip edges in variant A (branch
   Remon 2026-11-08; on a branch of its own after `audio-recorder`, Remon
   2026-11-09). The fields and the design questions:
   `doc/design/transport-state.md`.
+  - Cross-thread plain fields, rechecked in the recording review
+    (2026-11-15, `recording-session` 7b346c4c). `TSheet`'s `m_isRecording`,
+    `m_readyToRecord` and `m_prepareRecording` (`TSheet.h:225-227`) are
+    plain bools written by the GUI and the audio thread:
+    `set_recording()` (`TSheet.cpp:949-956`; from the GUI, and from JACK's
+    `transport_control()`), `transport_control()` at Starting (`:811-825`,
+    the audio thread), `prepare_recording()` (`:1104`, the GUI). The table
+    in `transport-state.md` has them with the line numbers of
+    `audio-recorder-queue`. Found with them, each with its own task:
+    `TAudioClip`'s `m_isReadSourceValid` and `m_readSource`
+    (`set_audio_source()` on the GUI, `process()` on the audio thread:
+    T146), and the writer's `m_isRecording` (T166).
   - The problems, as on master. *Start race*: the controller's start sets
     rolling at once and the takes reach the audio thread through its queue,
     so the first cycle may miss them (`recording-session.md` section 5).
@@ -1996,6 +2008,18 @@ From the GPU waveform test program, clip edges in variant A (branch
   cycle, four jumps to find that the cycle is in no fade; with the fade
   ranges in the clip's ProcessView the clip decides it from its own view,
   and a fade's state is reached only when there is something to do.
+  A design note for step 5 (Remon, 2026-11-15): `TAudioRecorder::process()`
+  passes its bus through the context
+  (`context.set_ringbuffer_write_bus(m_inputBus)`), and the context keeps
+  it for the steps after. With the unified signatures:
+  `ringbuffer_write(context, bus)`.
+  Also for step 5 (Remon, 2026-11-15, recording review point 6): a clip
+  whose source cannot be read is in the clip schedule today; its
+  `process()` stops at once (`m_isReadSourceValid`), so that reader, which
+  is in no scheduler, is never read. But the schedule's rebuild calls
+  `set_active(true)` on it: a source that cannot be read is called active.
+  That ends when invalid sources leave `is_playable()` (the note of
+  2026-11-13 above).
   A design question for step 5 (Remon, 2026-11-14), for its design session:
   with one process signature for every step, how does a step know the bus
   it works on? Step 5 comes after TRecordingSession (T136); until then
