@@ -2284,7 +2284,14 @@ From the GPU waveform test program, clip edges in variant A (branch
   group. In branch 3 the drag action tells the snap list what is dragged:
   then the flag, those setters and `TAudioClipGroup` go. The work cursor's
   snap (`TSession::m_workSnap`, a `TLocation` of its own) uses the same
-  flag and needs its own answer then.
+  flag and needs its own answer then. Also then (Remon, 2026-11-15, moved
+  from step 7 of the timeline contract): the snap list gets its entities
+  passed in instead of fetching them itself
+  (`qobject_cast<TSheet*>(m_session)`, then
+  `get_all_active_timeline_entities()`), and the snap range instead of
+  reading `config()`, so it can be tested headless with the index's fakes.
+  The proposal of 2026-11-15: `TSession::get_snap_list()` rebuilds a dirty
+  list with the sheet's entities, since every caller goes through it.
 - **T170 Keyboard browsing between items, per domain** (branch 3; written
   2026-11-15 for Remon's note, the rewrite itself was planned without a
   number: `doc/design/input-and-viewport-flow.md` §5, the Navigation role;

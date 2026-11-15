@@ -136,7 +136,9 @@ the base class's `TLocation`, the source start loose in the clip.
      the base;
    - the snap list gets its entities passed in instead of fetching them
      from the sheet (the dependency points the right way, and the
-     controllers branch needs it), tested with the same fakes;
+     controllers branch needs it), tested with the same fakes: moved to
+     branch 3, where the drag action needs it (Remon, 2026-11-15; the note
+     for branch 3 in `doc/status.md`);
    - a clip's edges, move and split (`location()` and `ProcessView`
      together, `locationChanged()` once per change) and an old project's
      byte-identical render: on Remon's run-time list (a real clip needs a
