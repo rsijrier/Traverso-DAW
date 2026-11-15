@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of TClipPlacement (doc/design/clip-placement-work-order.md,
-// step 1): the ends, a move, the two edges at every limit, the split as the
-// clip computes it today and its minimum, and a source time on the
-// timeline for a clip trimmed on the left and a split's right part.
+// step 1): the ends, a move, the two edges at every limit, the split at one
+// position as the clip computes it today and its minimum, and a source time
+// on the timeline for a clip trimmed on the left and a split's right part.
 
 #include "TClipPlacement.h"
 
-#include <array>
 #include <cstdio>
+#include <optional>
 
 static int failures = 0;
 
@@ -66,31 +66,20 @@ int main()
 
     // The split: d = split - start; left {start, sourceStart, d}, right
     // {split, sourceStart + d, length - d}, as the clip computes it
-    const std::array<TTimeRef, 1> at34{s(34)};
-    const std::vector<TClipPlacement> halves = clip.split_at(at34, limits);
-    check(halves.size() == 2 && halves[0] == TClipPlacement{s(30), s(2), s(4)} && halves[1] == TClipPlacement{s(34), s(6), s(6)},
+    const std::optional<TClipPlacement::Split> halves = clip.split_at(s(34), limits);
+    check(halves && halves->left == TClipPlacement{s(30), s(2), s(4)} && halves->right == TClipPlacement{s(34), s(6), s(6)},
           "split: the values of today's split");
-    const std::array<TTimeRef, 2> at3236{s(32), s(36)};
-    const std::vector<TClipPlacement> thirds = clip.split_at(at3236, limits);
-    check(thirds.size() == 3 && thirds[1] == TClipPlacement{s(32), s(4), s(4)} && thirds[2] == TClipPlacement{s(36), s(8), s(4)},
-          "split at two positions: three parts");
 
-    // The minimum: a part shorter than 4 frames is refused, at either end
-    // and between two positions; a part of exactly the minimum is not
-    const std::array<TTimeRef, 1> nearStart{s(30) + frames(3)};
-    const std::array<TTimeRef, 1> nearEnd{s(40) - frames(3)};
-    const std::array<TTimeRef, 2> close{s(33), s(33) + frames(3)};
-    const std::array<TTimeRef, 1> atMinimum{s(30) + frames(4)};
-    check(clip.split_at(nearStart, limits).empty(), "split refused: the left part shorter than the minimum");
-    check(clip.split_at(nearEnd, limits).empty(), "split refused: the right part shorter than the minimum");
-    check(clip.split_at(close, limits).empty(), "split refused: a middle part shorter than the minimum");
-    check(clip.split_at(atMinimum, limits).size() == 2, "split allowed: a part of exactly the minimum");
-    const std::array<TTimeRef, 1> outside{s(45)};
-    check(clip.split_at(outside, limits).empty(), "split refused: a position outside the clip");
+    // The minimum: a part shorter than 4 frames is refused, at either end;
+    // a part of exactly the minimum is not
+    check(!clip.split_at(s(30) + frames(3), limits), "split refused: the left part shorter than the minimum");
+    check(!clip.split_at(s(40) - frames(3), limits), "split refused: the right part shorter than the minimum");
+    check(clip.split_at(s(30) + frames(4), limits).has_value(), "split allowed: a part of exactly the minimum");
+    check(!clip.split_at(s(45), limits), "split refused: a position outside the clip");
 
     // A source time on the timeline (a curve node's)
     check(clip.timeline_of(s(5)) == s(33), "timeline_of(): a clip trimmed on the left");
-    check(halves[1].timeline_of(s(8)) == s(36), "timeline_of(): the right part of a split");
+    check(halves && halves->right.timeline_of(s(8)) == s(36), "timeline_of(): the right part of a split");
     check(TClipPlacement{s(30), s(0), s(10)}.timeline_of(s(5)) == s(35), "timeline_of(): a clip that plays from the source's start");
 
     if (failures) {

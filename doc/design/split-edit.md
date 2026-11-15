@@ -24,11 +24,23 @@ Fable's review).
 |---|---|
 | `TSplitEdit::apply(ClipId[], TTimeRef[])` | GUI thread. Looks the ids up in the project's pool, validates every clip before any change is computed, collects the changes, has the sheet make one history step. Knows no kind of clip and no selection |
 | `TClipChange` | the clips that come and go, as `TClip*`, computed by the clip |
-| `TClip::calculate_split_change(positions)` | virtual, replaces `validate_split_boundary()` and `calculate_split_mutation()`; n positions inside the clip give n + 1 pieces |
-| a pure function | start, end, source start and positions → the n + 1 pieces (location, source range); the audio clip applies them to its copies; this is what the test compiles |
+| `TClip::calculate_split_change(positions)` | virtual, replaces `validate_split_boundary()` and `calculate_split_mutation()`; n positions inside the clip give n + 1 pieces: a loop that applies `split_at()` to the right part once per position |
+| the pure function | `TClipPlacement::split_at(at, limits)` (`src/core/TClipPlacement.h`, built 2026-11-15 with the clip's placement): one position, the two parts (placement and source range), none when a part would be shorter than the minimum; the audio clip applies them to its copies. Tested headless (`tests/core/test_clip_placement.cpp`) |
 | `TSheet::create_command_mutate_clips()` | stays; takes the change. The one narrowing, `qobject_cast<TAudioClip*>` with an assert, sits here, the same form as the pool's `static_cast`; it goes when a track holds `TClip*` (for instance when text clips come) |
 | `create_command_split_entities()` | goes |
 | `TUndoCommand` | stays; the name `THistoryStep` comes later, in one go |
+
+## Why several positions
+
+`TSplitEdit` with several positions stays planned (Remon, 2026-11-15);
+none of these has a user today:
+- cutting a range out of a clip: two positions, the range's start and end;
+- splitting at all markers;
+- one agent call (JSON) that splits at several times as one undo step.
+
+They need no other design: n positions are `split_at()` applied n times,
+each time to the right part of the previous split, a loop in `TSplitEdit`,
+and the whole result is one history step.
 
 ## Validation, before anything is computed
 
@@ -57,9 +69,10 @@ An error when nothing splits.
 
 ## The test
 
-The link cycle (T108) blocks a test with a real sheet. Now: the pure function
-of positions → pieces in a test (tests/curves pattern), the rest at run time
-by Remon.
+The link cycle (T108) blocks a test with a real sheet. The pure function,
+`split_at()`, has its headless test (`tests/core/test_clip_placement.cpp`);
+`TSplitEdit`'s loop gets one when it is built (positions → pieces, with
+several positions); the rest at run time by Remon.
 
 ## Recorded exceptions
 

@@ -129,9 +129,11 @@ struct TClipPlacement
     // ends, never shorter than the minimum
     TClipPlacement with_left_edge(const TTimeRef& at, const Limits& limits) const;
     TClipPlacement with_right_edge(const TTimeRef& at, const Limits& limits) const;
-    // The parts at the positions (n positions, n + 1 parts); empty when a
-    // part would be shorter than the minimum
-    std::vector<TClipPlacement> split_at(std::span<const TTimeRef> positions, const Limits& limits) const;
+    // The two parts at one position; none when a part would be shorter
+    // than the minimum. One position (Remon, 2026-11-15): several are a loop
+    // over it in TSplitEdit (split-edit.md)
+    struct Split { TClipPlacement left; TClipPlacement right; };
+    std::optional<Split> split_at(const TTimeRef& at, const Limits& limits) const;
 };
 ```
 
@@ -160,8 +162,7 @@ struct TClipPlacement
      timeline, at the source's start and end, at the minimum; an edge on a
      placement at the minimum does not move the other way;
    - `split_at()`: the same values as the split computes today; refused
-     (empty) when a part would be shorter than the minimum, at either end
-     and between two positions;
+     (none) when a part would be shorter than the minimum, at either end;
    - `timeline_of()` on a clip trimmed on the left and on a split's right
      part.
    A row in `doc/ahead-of-use.md` until step 2 gives it its caller.
@@ -207,8 +208,9 @@ struct TClipPlacement
 - The commands keep their form: `MoveEdge` and the dual trim still undo
   by replaying the edge (exact, the old position was valid); storing a
   placement before and after belongs to the edits pipeline (T123, T148).
-- `TSplitEdit`: its pure function is `split_at()`; `split-edit.md` names
-  the placement when that work starts.
+- `TSplitEdit`: several positions are `split_at()` applied to the right
+  part once per position, a loop in `TSplitEdit`, one history step
+  (`split-edit.md`).
 
 ## 7. Report
 

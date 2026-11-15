@@ -5,9 +5,8 @@
 
 #include "TTimeRef.h"
 
-#include <span>
+#include <optional>
 #include <type_traits>
-#include <vector>
 
 // TClipPlacement
 //
@@ -53,11 +52,11 @@ struct TClipPlacement
     // is: an end before 0 gives the minimum length
     TClipPlacement with_right_edge(const TTimeRef& at, const Limits& limits) const;
 
-    // The parts at positions (ascending; n positions give n + 1 parts), each
-    // playing its own part of the source. Empty when a part would be
-    // shorter than the minimum, which also refuses a position outside the
-    // placement
-    std::vector<TClipPlacement> split_at(std::span<const TTimeRef> positions, const Limits& limits) const;
+    // The two parts at at, each playing its own part of the source. None
+    // when a part would be shorter than the minimum, which also refuses a
+    // position outside the placement
+    struct Split;
+    std::optional<Split> split_at(const TTimeRef& at, const Limits& limits) const;
 
     friend bool operator==(const TClipPlacement& left, const TClipPlacement& right)
     {
@@ -65,3 +64,10 @@ struct TClipPlacement
     }
 };
 static_assert(std::is_trivially_copyable_v<TClipPlacement>);
+
+// The two parts of a split (split_at())
+struct TClipPlacement::Split
+{
+    TClipPlacement left;
+    TClipPlacement right;
+};

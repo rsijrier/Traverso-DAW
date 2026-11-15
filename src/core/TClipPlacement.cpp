@@ -39,18 +39,12 @@ TClipPlacement TClipPlacement::with_right_edge(const TTimeRef& at, const Limits&
     return *this;
 }
 
-std::vector<TClipPlacement> TClipPlacement::split_at(std::span<const TTimeRef> positions, const Limits& limits) const
+std::optional<TClipPlacement::Split> TClipPlacement::split_at(const TTimeRef& at, const Limits& limits) const
 {
-    Q_ASSERT(std::is_sorted(positions.begin(), positions.end()));
-    std::vector<TClipPlacement> parts;
-    parts.reserve(positions.size() + 1);
-    TTimeRef from = start;
-    for (const TTimeRef& at : positions) {
-        parts.push_back(TClipPlacement{from, sourceStart + (from - start), at - from});
-        from = at;
+    const Split split{TClipPlacement{start, sourceStart, at - start},
+                      TClipPlacement{at, sourceStart + (at - start), end() - at}};
+    if (split.left.length < limits.minimumLength || split.right.length < limits.minimumLength) {
+        return std::nullopt;
     }
-    parts.push_back(TClipPlacement{from, sourceStart + (from - start), end() - from});
-    const bool tooShort = std::any_of(parts.begin(), parts.end(),
-                                      [&limits](const TClipPlacement& part) { return part.length < limits.minimumLength; });
-    return tooShort ? std::vector<TClipPlacement>{} : parts;
+    return split;
 }

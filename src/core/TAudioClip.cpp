@@ -228,8 +228,7 @@ QDomNode TAudioClip::get_state( QDomDocument doc )
 bool TAudioClip::validate_split_boundary(const TTimeRef& splitLocation) const
 {
     // Both parts at least the minimum the edges keep to
-    const TTimeRef positions[] = {splitLocation};
-    return !placement().split_at(positions, placement_limits()).empty();
+    return placement().split_at(splitLocation, placement_limits()).has_value();
 }
 
 TSplitMutationResult TAudioClip::calculate_split_mutation(const TTimeRef& splitLocation)
@@ -251,14 +250,13 @@ TSplitMutationResult TAudioClip::calculate_split_mutation(const TTimeRef& splitL
         c->attach_to_sheet();
     }
 
-    const TTimeRef positions[] = {splitLocation};
-    const std::vector<TClipPlacement> parts = placement().split_at(positions, placement_limits());
-    Q_ASSERT(parts.size() == 2);
+    const std::optional<TClipPlacement::Split> split = placement().split_at(splitLocation, placement_limits());
+    Q_ASSERT(split);
 
-    leftClip->set_placement(parts[0]);
+    leftClip->set_placement(split->left);
     leftClip->reset_fade_out();
 
-    rightClip->set_placement(parts[1]);
+    rightClip->set_placement(split->right);
     rightClip->reset_fade_in();
 
     result.toRemove.append(this);
