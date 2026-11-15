@@ -100,6 +100,10 @@ public :
     TAudioClip* get_clip_after(const TTimeRef& pos) const;
     TAudioClip* get_clip_before(const TTimeRef& pos) const;
     TAudioClip* get_clip_at_location(const TTimeRef& location) const;
+    // The clip that ends exactly at t, or starts exactly at t, whatever lies
+    // between (the index's ending_at(), starting_at())
+    TAudioClip* get_clip_ending_at(const TTimeRef& t) const;
+    TAudioClip* get_clip_starting_at(const TTimeRef& t) const;
     // The neighbours in the order, not a time search
     TAudioClip* get_audio_clip_after(TAudioClip* audioClip) const;
     TAudioClip* get_audio_clip_before(TAudioClip* audioClip) const;

@@ -388,6 +388,16 @@ TAudioClip *TAudioTrack::get_clip_at_location(const TTimeRef &location) const
     return m_clips.first_covering(location);
 }
 
+TAudioClip* TAudioTrack::get_clip_ending_at(const TTimeRef& t) const
+{
+    return m_clips.ending_at(t);
+}
+
+TAudioClip* TAudioTrack::get_clip_starting_at(const TTimeRef& t) const
+{
+    return m_clips.starting_at(t);
+}
+
 void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transaction)
 {
     // The one gate for a clip whose track is set but which is not on it
