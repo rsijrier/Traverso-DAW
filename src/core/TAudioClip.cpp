@@ -152,7 +152,6 @@ int TAudioClip::set_state(const QDomNode& node)
         if (!fadeInNode.isNull()) {
             if (!m_fadeIn) {
                 TFadeCurve* fade = TObjectFactory::make_derived<FadeInCurveTag>(this, transaction);
-                fade->set_parent_timeline_entity(this);
                 add_fade(fade, transaction);
             }
             m_fadeIn->set_state( fadeInNode );
@@ -162,7 +161,6 @@ int TAudioClip::set_state(const QDomNode& node)
         if (!fadeOutNode.isNull()) {
             if (!m_fadeOut) {
                 TFadeCurve* fade = TObjectFactory::make_derived<FadeOutCurveTag>(this, transaction);
-                fade->set_parent_timeline_entity(this);
                 add_fade(fade, transaction);
             }
             m_fadeOut->set_state( fadeOutNode );
@@ -859,7 +857,6 @@ TFadeCurve* TAudioClip::create_fade(int fadeType, TRtTransaction& transaction)
     TFadeCurve* fadeCurve = fadeType == TFadeCurve::FadeIn ? TObjectFactory::make_derived<FadeInCurveTag>(this, transaction)
                                                            : TObjectFactory::make_derived<FadeOutCurveTag>(this, transaction);
     fadeCurve->set_history_stack(get_history_stack());
-    fadeCurve->set_parent_timeline_entity(this);
 
     add_fade(fadeCurve, transaction);
 

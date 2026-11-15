@@ -42,7 +42,6 @@ $Id: FadeCurve.h,v 1.19 2008/01/21 16:22:14 r_sijrier Exp $
 
 class TProcessContext;
 class AudioBus;
-class TTimeLineEntity;
 class TRtTransaction;
 
 // What the audio thread needs of a fade, published as one snapshot
@@ -113,10 +112,6 @@ public:
     // A length of 0 turns the fade off, a negative one counts as 0
     void set_length(const TTimeRef& length, TRtTransaction& transaction);
 
-    void set_parent_timeline_entity(TTimeLineEntity* entity) {
-        m_parentTimeLineEntity = entity;
-    }
-
     FadeType get_fade_type() const {return m_type;}
     QList<QPointF> get_control_points() const;
 
@@ -131,7 +126,6 @@ public:
 
 private:
     CurveId                               m_objectId;
-    TTimeLineEntity*                      m_parentTimeLineEntity{nullptr};
     float 		                          m_bendFactor{0.0f};
     float 		                          m_strenghtFactor{0.5f};
     bool		                          m_bypass{false};
