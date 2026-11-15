@@ -151,7 +151,6 @@ void TAudioClipManager::add_to_selection( TAudioClip * clip )
 {
     if ( ! m_clipselection.contains( clip ) ) {
         m_clipselection.append( clip );
-        clip->set_selected( true );
 
         if (m_sheet && m_sheet->get_selection_service()) {
             m_sheet->get_selection_service()->select(clip);
@@ -163,7 +162,6 @@ void TAudioClipManager::remove_from_selection( TAudioClip * clip )
 {
     if (m_clipselection.contains(clip)) {
         m_clipselection.removeAll(clip);
-        clip->set_selected( false );
 
         if (m_sheet && m_sheet->get_selection_service()) {
             m_sheet->get_selection_service()->deselect(clip);
@@ -176,7 +174,7 @@ void TAudioClipManager::toggle_selected( TAudioClip * clip )
 {
 	PENTER;
 	
-	if (clip->is_selected()) {
+	if (m_sheet->get_selection_service()->is_selected(clip->object_id())) {
 		remove_from_selection(clip);
 	} else {
 		add_to_selection(clip);

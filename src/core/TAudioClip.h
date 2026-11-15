@@ -94,7 +94,6 @@ public:
     void reset_fade_in();
     void reset_fade_out();
 
-    void set_selected(bool selected);
     void set_as_moving(bool moving);
     int set_state( const QDomNode& node );
 
@@ -131,7 +130,6 @@ public:
     QDomNode get_dom_node() const;
 
     bool is_take() const;
-    bool is_selected();
     bool is_locked() const {return m_isLocked;}
     bool has_track() const;
     bool is_readsource_invalid() const {return !m_isReadSourceValid;}

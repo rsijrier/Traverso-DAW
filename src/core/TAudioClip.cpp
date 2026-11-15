@@ -35,7 +35,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "AudioBus.h"
 #include "TAudioDevice.h"
 #include "TExportSpecification.h"
-#include "TAudioClipManager.h"
 #include "TResourcesManager.h"
 #include "TCurve.h"
 #include "TFadeCurve.h"
@@ -464,11 +463,6 @@ void TAudioClip::set_fade_out_length(const TTimeRef& length)
         create_fade(TFadeCurve::FadeOut, transaction);
     }
     m_fadeOut->set_length(length, transaction);
-}
-
-void TAudioClip::set_selected(bool /*selected*/)
-{
-    emit stateChanged();
 }
 
 //
@@ -921,12 +915,6 @@ void TAudioClip::set_track( TAudioTrack * track )
 
     connect(m_track, &TTrack::audibleStateChanged, this, &TAudioClip::track_audible_state_changed);
     set_sources_active_state();
-}
-
-bool TAudioClip::is_selected( )
-{
-    Q_ASSERT(m_track);
-    return get_sheet()->get_audioclip_manager()->is_clip_in_selection(this);
 }
 
 bool TAudioClip::is_take( ) const

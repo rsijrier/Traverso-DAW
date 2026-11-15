@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TInputEventDispatcher.h"
 #include "TSnapList.h"
 #include "TSheet.h"
+#include "TSelectionService.h"
 #include "TAudioTrack.h"
 #include "TTimeLineRuler.h"
 #include "TLocation.h"
@@ -151,7 +152,7 @@ MoveClip::MoveClip(TViewItem* view, const QVariantList& args)
         Q_ASSERT(cv);
         d->sv = cv->get_sheetview();
         TAudioClip* clip  = cv->get_clip();
-        if (clip->is_selected()) {
+        if (clip->get_sheet()->get_selection_service()->is_selected(clip->object_id())) {
             QList<TAudioClip*> selected;
             clip->get_sheet()->get_audioclip_manager()->get_selected_clips(selected);
             m_group.set_clips(selected);
