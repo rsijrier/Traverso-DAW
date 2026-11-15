@@ -638,6 +638,24 @@ Other open tasks:
     report, not reproduced).
   First step: the night run of 2026-11-15 (TSan on the merged stack) tells
   which still fail; then the cause of each, one by one.
+- **T169 Qt built with TSan** (Remon, 2026-11-15; rank: Remon to place).
+  The Qt the tests use is not built with ThreadSanitizer, so TSan does not
+  see Qt's own locks: two threads that post events to the GUI thread (a
+  queued signal from a DiskIO thread, a `deleteLater()` from the message
+  queue worker) are reported as a race on Qt's posted-event list, which
+  Qt guards with its mutex. `tests/tsan.supp` suppresses the variants whose
+  stacks name a function of that list (`QPostEventList::addEvent`,
+  `QObject::deleteLater`). One variant cannot be suppressed without hiding
+  races in our own code: when the list grows, TSan shows only Qt's general
+  array functions (`QArrayData::reallocateUnaligned`, `QArrayData::allocate`)
+  above our own frames, because it sees an uninstrumented Qt only at the
+  call into the allocator. It stays visible (seen in the session test,
+  T136 review point 1); Remon 2026-11-15: accepted as known until T169,
+  counted per run in the reports, apart from T166 and T161. Do (a night
+  run): build Qt 6.12 once with `-sanitize thread` in its own prefix (the
+  Qt in `~/Qt` stays), point a TSan build of Traverso at it, run the
+  session's TSan test 10 times. If it reports nothing but T166, the
+  suppressions marked for T169 and their comments go.
 - **T162 Per-clip channel mode as a user setting** (Remon, 2026-11-14;
   after Foundations; rank: Remon to place). `TClipChannelMode` (`Normal`,
   `Downmix`, `Left`, `Right`; `src/dsp/TClipChannelMix.h`) as a choice per

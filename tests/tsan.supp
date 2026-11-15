@@ -36,3 +36,15 @@ race:g_rw_lock_reader_lock
 # (doc/status.md).
 race_top:TIOScheduler::start_stream_step
 race_top:TIOScheduler::start_task_step
+
+# Qt: the GUI thread's posted-event list, appended to by every thread that
+# posts to it (a queued signal, deleteLater()) under Qt's own mutex. TSan
+# sees an uninstrumented Qt only at its calls into memmove, malloc and new,
+# so these match only those calls in the list's own functions, never Qt's
+# general array functions (they also grow our own lists) and never a frame
+# of ours. The variant where the list grows (QArrayData::reallocateUnaligned)
+# stays reported (T169).
+# Qt is not built with TSan; remove when T169 (Qt built with TSan) is done
+race:QPostEventList::addEvent
+# Qt is not built with TSan; remove when T169 (Qt built with TSan) is done
+race:QObject::deleteLater
