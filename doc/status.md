@@ -2254,6 +2254,16 @@ From the GPU waveform test program, clip edges in variant A (branch
   there is no undo or redo while a take records or finishes
   (`TProject::undo_refused()`, T136 step 4): the one refusal that exists
   happens before the stack.
+- **T170 Keyboard browsing between items, per domain** (branch 3; written
+  2026-11-15 for Remon's note, the rewrite itself was planned without a
+  number: `doc/design/input-and-viewport-flow.md` §5, the Navigation role;
+  `input-controllers.md` §3.4 on its branch). `TSheetView::browse_to_*`
+  was a quick prototype and is no reference for the design (Remon,
+  2026-10-14); it stays as it is until this task. Note for it (Remon,
+  2026-11-15): use the index's `after(entity)` / `before(entity)` for the
+  next and previous clip: the time search from the clip's start
+  (`get_clip_after(start)`, `get_clip_before(start)`,
+  `TSheetView.cpp:1280`, `:1337`) skips a clip with an equal start.
 - **T86 A fragmented MP4 cut before the open** (low; Fable, 2026-11-01): it reads as
   a shorter healthy file, no error: the file has no length of its own. Document the
   limit or find one.
