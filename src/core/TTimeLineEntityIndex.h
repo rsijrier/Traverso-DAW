@@ -44,8 +44,8 @@
  *     // found == {clipA}: the walk starts at 26 s - 30 s (the longest, A),
  *     // checks A, B and C, and stops at D, which starts after 26 s
  *
- * Users: TAudioTrack. Planned: the markers (TTimeLineMarker) and the snap
- * list (doc/ahead-of-use.md).
+ * Users: TAudioTrack. Planned: the markers, and video and text clips (with
+ * TClip) (doc/ahead-of-use.md).
  */
 template <class Entity>
 class TTimeLineEntityIndex
