@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioProcessingNode.h"
 #include "TClip.h"
 #include "TClipPlacement.h"
+#include "TClipPosition.h"
 #include "TProcessContext.h"
 #include "TRtList.h"
 #include "TRtValue.h"
@@ -61,7 +62,7 @@ class TRtTransaction;
 //
 // What the audio thread reads of it:
 //   - its position through m_processView (ProcessView, published per user
-//     action), never m_location;
+//     action), never m_position;
 //   - its fades (m_fades), its node (m_audio) and its read source.
 //     The last two are still plain GUI fields: T145 (the gain), T146 (the
 //     source), clip plan step 5 (m_track); doc/status.md.
@@ -165,13 +166,13 @@ public:
     // what the recorder has captured so far, minus the frames the latency
     // compensation drops at its start
     TTimeRef get_length() const;
-    TTimeRef get_source_start_location() const {return m_sourceStart;}
+    TTimeRef get_source_start_location() const { return m_position.placement().sourceStart; }
 
     // Its place: where it is on the timeline and which part of its source
     // plays there (TClipPlacement.h); the ends are derived
-    TClipPlacement placement() const { return TClipPlacement{m_location.get_start(), m_sourceStart, m_location.get_length()}; }
+    TClipPlacement placement() const { return m_position.placement(); }
     // Where it is on the timeline (the contract)
-    const TLocation& location() const T_REALTIME_SAFE override { return m_location; }
+    const TLocation& location() const T_REALTIME_SAFE override { return m_position.location(); }
     // Drag state, not the range: goes with the controllers branch (the drag
     // action tells the snap list what is dragged)
     void set_snappable(bool snappable);
@@ -253,10 +254,10 @@ private:
     QDomDocument                    m_domDocument;
     QDomNode                        m_domNode;
 
-    // The timeline range, with its signal; with m_sourceStart the stored
-    // truth of its placement. The source end is derived
-    TLocation m_location;
-    TTimeRef m_sourceStart;
+    // Its whole position, the one truth: the timeline range with its
+    // signal, and the source start (TClipPosition.h). The source end and
+    // the length are derived
+    TClipPosition m_position;
     // Audio thread. Its position as process() reads it (published by
     // publish_process_view())
     TRtValue<ProcessView> m_processView;

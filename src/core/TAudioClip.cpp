@@ -207,7 +207,7 @@ QDomNode TAudioClip::get_state( QDomDocument doc )
 {
     QDomElement node = doc.createElement("Clip");
     node.setAttribute("trackstart", get_location_start().universal_frame());
-    node.setAttribute("sourcestart", m_sourceStart.universal_frame());
+    node.setAttribute("sourcestart", placement().sourceStart.universal_frame());
     node.setAttribute("length", get_length().universal_frame());
     node.setAttribute("mute", m_audio.is_muted());
     node.setAttribute("take", m_isTake);
@@ -341,12 +341,12 @@ TTimeRef TAudioClip::extandable_length_right() const
 
 TTimeRef TAudioClip::extandable_lenght_left() const
 {
-    return m_sourceStart;
+    return placement().sourceStart;
 }
 
 void TAudioClip::set_snappable(bool snappable)
 {
-    m_location.set_snappable(snappable);
+    m_position.set_snappable(snappable);
 }
 
 TClipPlacement::Limits TAudioClip::placement_limits() const
@@ -363,10 +363,9 @@ void TAudioClip::set_placement(const TClipPlacement& to)
     // clip before its source, or a take that records
     Q_ASSERT(to.start >= TTimeRef::zero() && to.sourceStart >= TTimeRef::zero() && to.length >= TTimeRef::zero());
 
-    m_sourceStart = to.sourceStart;
-    // Start and end at once: a reader of the length between the two would
-    // see the old end with the new start
-    m_location.set_range(to.start, to.end());
+    // Both parts, the source start first: a receiver of locationChanged()
+    // reads the whole placement
+    m_position.set(to);
 
     location_set();
 }
@@ -376,8 +375,9 @@ void TAudioClip::update_read_source_window()
     // The reader's source start and window, read by the DiskIO thread
     // without synchronisation (T147)
     if (m_readSource) {
-        m_readSource->set_source_start_location(m_sourceStart);
-        m_readSource->set_stream_location_window(m_location.get_start(), m_location.get_end());
+        const TClipPlacement at = placement();
+        m_readSource->set_source_start_location(at.sourceStart);
+        m_readSource->set_stream_location_window(at.start, at.end());
     }
 }
 
@@ -654,7 +654,7 @@ TTimeRef TAudioClip::get_length() const
     if (m_recorder) {
         return m_recorder->captured_length();
     }
-    return m_location.get_length();
+    return placement().length;
 }
 
 void TAudioClip::become_take(const TAudioRecorder* recorder)
@@ -690,7 +690,7 @@ void TAudioClip::take_file_written(TBufferedAudioStreamReader* source)
     m_recorder = nullptr;
     set_audio_source(source);
     // The whole written file, at the clip's start
-    set_placement(TClipPlacement{m_location.get_start(), TTimeRef::zero(), source->get_length()});
+    set_placement(TClipPlacement{placement().start, TTimeRef::zero(), source->get_length()});
 }
 
 TSheet* TAudioClip::get_sheet( ) const
@@ -793,7 +793,7 @@ float TAudioClip::calculate_normalization_factor(float targetdB)
     // From the peak pyramid plus a few samples, at most 0.006 dB above the
     // real peak (the gain is never too high); -1 while the peak
     // file is still being built
-    audio_sample_t maxamp = m_waveform ? m_waveform->max_amplitude(m_sourceStart, placement().source_end()) : -1.0f;
+    audio_sample_t maxamp = m_waveform ? m_waveform->max_amplitude(placement().sourceStart, placement().source_end()) : -1.0f;
     if (maxamp < 0.0f) {
         PWARN("AudioClip::normalization: the waveform's peak data is not ready yet");
         return m_audio.get_gain();
@@ -885,20 +885,14 @@ void TAudioClip::set_as_moving(bool moving)
     // transaction.
     TRtTransaction transaction;
     m_isMoving = moving;
-    m_location.set_snappable(!m_isMoving);
+    m_position.set_snappable(!m_isMoving);
     playability_changed();
 
-    // if moving is false, then the user stopped moving this audioclip
-    // this is the point where we have to emit locationChanged() to notify
-    // AudioTrack and GUI of the changed clip position
     if (!moving) {
         // The drop: the position to the playback side once, with the track's
         // order, in the same transaction
         update_read_source_window();
         publish_process_view();
-        if (m_track) {
-            m_location.set_moving(false);
-        }
     }
 }
 

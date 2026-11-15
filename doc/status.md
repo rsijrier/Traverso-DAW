@@ -2345,6 +2345,24 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - To do: run ctest with `--output-on-failure` (or keep the test's
     output) so the next failure shows which check; then make that check
     independent of load, e.g. a count of reads instead of a time window.
+- **T172 The test `audio_recorder` aborted once under ASan** (low; seen
+  2026-11-15 on `recording-session`, step 3 of the timeline contract, full
+  `ctest -j6` of the ASan build). Its whole output:
+
+        24/59 Test #47: audio_recorder ...Subprocess aborted***Exception: 0.18 sec
+        ASSERT failure in TSMP::post_gui_event: "Adding event from other
+        than GUI thread!!", file .../TAudioThreadMessageQueue.cpp, line 111
+
+  The queue takes the thread of its first `tsmp()` call, and
+  `test_audio_recorder.cpp` (`main()`, `:243`) starts the Dummy driver
+  without calling `tsmp()` in the GUI thread first, so the driver's thread
+  can make the queue. The session test had the same race (it aborted once
+  under ASan, night 2026-11-14/15) and was fixed by a `tsmp()` call before
+  the device starts (0770d794, `test_recording_session.cpp:283`).
+  Alone, 20 runs under ASan: green. The change under test (the clip's
+  position) is not in this test.
+  - Proposal: the same line in `test_audio_recorder.cpp`, before the
+    device starts, and a check of the other tests that start a driver.
 
 ## Plans
 
