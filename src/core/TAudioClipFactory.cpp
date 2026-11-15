@@ -58,11 +58,11 @@ TAudioClip* TAudioClipFactory::create_for_source(TAudioTrack* track,
     resources_manager()->set_source_for_clip(clip, source);
     clip->set_track(track);
     clip->attach_to_sheet();
-    clip->move_to_location(location);
 
-    if (length > TTimeRef()) {
-        clip->set_right_edge(location + length);
-    }
+    // The whole file at location, or the given length of it (a silence
+    // clip's source has no end), as one placement
+    const TClipPlacement whole{location, TTimeRef::zero(), source->get_length()};
+    clip->set_placement(length > TTimeRef() ? whole.with_right_edge(location + length, clip->placement_limits()) : whole);
 
     return clip;
 }

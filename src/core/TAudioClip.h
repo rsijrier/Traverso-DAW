@@ -86,7 +86,9 @@ public:
     // Its id is TClip's; a copy is a new clip with an id of its own
     using IdTag = AudioClipTag;
 
-    // The file it reads, through a stream reader (the disk side of playback)
+    // The file it reads, through a stream reader (the disk side of playback).
+    // The placement stays as it is: the reader is given it. A caller that
+    // wants the whole file says so with set_placement()
     void set_audio_source(TBufferedAudioStreamReader* source);
     // Makes this the clip of a take that is being recorded
     // (doc/design/audio-recorder.md).

@@ -158,7 +158,8 @@ void TClipsViewPort::dropEvent(QDropEvent* event )
             resources_manager()->set_source_for_clip(clip, source);
 			clip->set_track(m_importTrack);
 			clip->attach_to_sheet();
-			clip->move_to_location(startpos);
+			// A source dropped: the whole file
+			clip->set_placement(TClipPlacement{startpos, TTimeRef::zero(), source->get_length()});
             startpos = clip->get_location_end();
             clips.append(clip);
         }

@@ -593,16 +593,6 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     sync_location_to_stream();
     connect(&m_location, &TLocation::locationChanged, this, &TAudioClip::sync_location_to_stream);
 
-    // An empty placement means we are importing stuff instead of reloading from project file.
-    // it's a bit weak this way, hopefull I'll get up something better in the future.
-    // The positioning-length-offset and such stuff is still a bit weak :(
-    // NOTE: don't change, a take's placement is empty while it records, so
-    // its written file is taken whole !!!
-    const TClipPlacement wholeOrOwn = m_location.get_length() == TTimeRef::zero()
-                                          ? TClipPlacement{m_location.get_start(), m_sourceStart,
-                                                           std::max(rs->get_length() - m_sourceStart, TTimeRef::zero())}
-                                          : placement();
-
     playability_changed();
 
     // A take that is recorded keeps the recording's waveform: its peak file is
@@ -623,8 +613,8 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
         }
     }
 
-    // This will also emit locationChanged() which is more or less what we want.
-    set_placement(wholeOrOwn);
+    // The placement stays as it is: a caller that wants the whole file says
+    // so with set_placement()
 }
 
 void TAudioClip::sync_location_to_stream()
@@ -682,10 +672,9 @@ void TAudioClip::take_file_written(TBufferedAudioStreamReader* source)
 {
     Q_ASSERT(m_recorder && source);
     m_recorder = nullptr;
-    // Its placement is empty while it records: set_audio_source() takes the
-    // whole file
-    Q_ASSERT(m_location.get_length() == TTimeRef::zero());
     set_audio_source(source);
+    // The whole written file, at the clip's start
+    set_placement(TClipPlacement{m_location.get_start(), TTimeRef::zero(), source->get_length()});
 }
 
 TSheet* TAudioClip::get_sheet( ) const

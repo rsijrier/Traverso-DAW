@@ -1059,6 +1059,9 @@ TRecordingServices TSheet::recording_services()
             .giveSource = [](TAudioClip* clip, const TAudioRecorder* recorder, TBufferedAudioStreamReader* source) {
                 clip->become_take(recorder);
                 resources_manager()->set_source_for_clip(clip, source);
+                // A take that records: length 0 until its file is written
+                // (its length meanwhile is the recorder's, get_length())
+                clip->set_placement(TClipPlacement{clip->get_location_start(), TTimeRef::zero(), TTimeRef::zero()});
             },
             .openFile = [](TBufferedAudioStreamReader* source, const QString& fileName) {
                 return source->set_file(fileName) >= 0;
