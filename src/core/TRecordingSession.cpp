@@ -105,24 +105,34 @@ int TRecordingSession::start_takes(const QList<TAudioTrack*>& armedTracks, const
     return count;
 }
 
-// The audio thread stopped rolling before it posted transportStopped(): the
-// takes leave their tracks (from the cycle that applies the transaction the
-// audio thread does not call their recorders), then the writers complete
-// their files, and finish_take() follows for each
+// The takes leave their tracks (from the cycle that applies the transaction
+// the audio thread does not call their recorders), then the writers complete
+// their files, and finish_take() follows for each. In split() the
+// transaction joins the outer one: the files finish after all of it
 void TRecordingSession::end_takes()
 {
-    {
-        TRtTransaction transaction;
-        for (const std::unique_ptr<TAudioTake>& take : m_running) {
-            if (!take->recorder()->is_finishing()) {
-                m_services.stopTake(take->track(), transaction);
-            }
+    TRtTransaction transaction;
+    std::vector<TAudioTake*> ended;
+    for (const std::unique_ptr<TAudioTake>& take : m_running) {
+        // A take ended before (a stop right after a seek) is left alone
+        if (!take->is_ended()) {
+            m_services.stopTake(take->track(), transaction);
+            take->set_ended();
+            ended.push_back(take.get());
         }
     }
-    for (const std::unique_ptr<TAudioTake>& take : m_running) {
-        if (!take->recorder()->is_finishing()) {
-            take->finish_file();
-        }
+    if (!ended.empty()) {
+        // After the audio thread no longer calls the recorder
+        transaction.after_applied(this, [this, ended]() {
+            for (TAudioTake* take : ended) {
+                // close() may have come first: only a take that still runs
+                const bool running = std::any_of(m_running.begin(), m_running.end(),
+                                                 [take](const std::unique_ptr<TAudioTake>& t) { return t.get() == take; });
+                if (running) {
+                    take->finish_file();
+                }
+            }
+        });
     }
 }
 

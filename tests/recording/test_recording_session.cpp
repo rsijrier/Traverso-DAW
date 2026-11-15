@@ -39,22 +39,26 @@
 #include "TProject.h"
 #include "TRecordingSession.h"
 #include "TRtTransaction.h"
+#include "TRtValue.h"
 #include "TSession.h"
 #include "TTimeLineRuler.h"
 #include "TWaveform.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUndoCommand>
 #include <QUndoStack>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <utility>
 #include <vector>
@@ -137,6 +141,45 @@ private:
     int& m_redos;
 };
 
+// The recorders whose files finish, as far as the GUI side has seen: the
+// audio side must not call them any more, the file finishes only after the
+// audio thread let go (end_takes())
+struct Finishing
+{
+    std::array<std::atomic<TAudioRecorder*>, 8> recorders{};
+    std::atomic<int> calls{0};
+
+    bool contains(const TAudioRecorder* recorder) const
+    {
+        for (const std::atomic<TAudioRecorder*>& slot : recorders) {
+            if (slot.load() == recorder) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void add(TAudioRecorder* recorder)
+    {
+        for (std::atomic<TAudioRecorder*>& slot : recorders) {
+            if (slot.load() == nullptr) {
+                slot.store(recorder);
+                return;
+            }
+        }
+        std::printf("FAIL: more recorders finish at once than the test holds\n");
+        std::abort();
+    }
+    // Before it is deleted: another recorder may get its address
+    void remove(const TAudioRecorder* recorder)
+    {
+        for (std::atomic<TAudioRecorder*>& slot : recorders) {
+            if (slot.load() == recorder) {
+                slot.store(nullptr);
+            }
+        }
+    }
+};
+
 // The audio thread's side, as the tracks' call graphs and the sheet's tick:
 // the buses filled, the recorders the tracks hold called
 struct Audio
@@ -145,8 +188,10 @@ struct Audio
     TIOScheduler& writeScheduler;
     AudioBus& busA;
     AudioBus& busB;
-    std::atomic<TAudioRecorder*> recorderA{nullptr};
-    std::atomic<TAudioRecorder*> recorderB{nullptr};
+    // Into and out of the "call graph" through the transaction, as a track's
+    TRtValue<TAudioRecorder*> recorderA{nullptr};
+    TRtValue<TAudioRecorder*> recorderB{nullptr};
+    Finishing finishing{};
     std::atomic<int> cycles{0};
 
     int process(TProcessContext& context) T_REALTIME_SAFE
@@ -162,11 +207,13 @@ struct Audio
                 }
             }
         }
-        if (TAudioRecorder* recorder = recorderA.load(std::memory_order_acquire)) {
-            recorder->process(context);
-        }
-        if (TAudioRecorder* recorder = recorderB.load(std::memory_order_acquire)) {
-            recorder->process(context);
+        for (TAudioRecorder* recorder : {recorderA.rt_value(), recorderB.rt_value()}) {
+            if (recorder) {
+                if (finishing.contains(recorder)) {
+                    finishing.calls.fetch_add(1);
+                }
+                recorder->process(context);
+            }
         }
         cycles.fetch_add(1);
         return 0;
@@ -189,6 +236,9 @@ struct Seen
     int recordersDestroyed{0};
 };
 
+// Called after each round of GUI events (the recorders seen finishing)
+static std::function<void()> s_afterEvents;
+
 // The GUI thread's event loop as far as the session needs it: queued
 // signals, and the deletes after the audio thread let go (deferred deletes,
 // which processEvents() leaves alone)
@@ -196,6 +246,9 @@ static void run_gui_events(QCoreApplication& app)
 {
     app.processEvents();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    if (s_afterEvents) {
+        s_afterEvents();
+    }
 }
 
 template <typename Done>
@@ -265,6 +318,20 @@ int main(int argc, char** argv)
 
     Seen seen;
     std::map<TAudioTrack*, int> takeNumbers;
+    // Every recorder of the test, and those seen finishing
+    std::vector<QPointer<TAudioRecorder>> recorders;
+    std::vector<const TAudioRecorder*> seenFinishing;
+    size_t finishingSeen = 0;
+    s_afterEvents = [&]() {
+        for (const QPointer<TAudioRecorder>& recorder : recorders) {
+            if (recorder && recorder->is_finishing()
+                && std::find(seenFinishing.begin(), seenFinishing.end(), recorder.data()) == seenFinishing.end()) {
+                seenFinishing.push_back(recorder.data());
+                audio.finishing.add(recorder.data());
+                ++finishingSeen;
+            }
+        }
+    };
     TRecordingServices services{
         .readScheduler = &readScheduler,
         .writeScheduler = &writeScheduler,
@@ -286,12 +353,17 @@ int main(int argc, char** argv)
         .startTake = [&](TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction) {
             seen.order << QStringLiteral("start %1").arg(track == TrackA ? "A" : "B");
             seen.startTransactions.push_back(&transaction);
-            QObject::connect(recorder, &QObject::destroyed, &app, [&seen]() { ++seen.recordersDestroyed; });
-            (track == TrackA ? audio.recorderA : audio.recorderB).store(recorder, std::memory_order_release);
+            recorders.emplace_back(recorder);
+            QObject::connect(recorder, &QObject::destroyed, &app, [&seen, &audio, &seenFinishing, recorder]() {
+                ++seen.recordersDestroyed;
+                audio.finishing.remove(recorder);
+                std::erase(seenFinishing, recorder);
+            });
+            (track == TrackA ? audio.recorderA : audio.recorderB).set(recorder, transaction);
         },
-        .stopTake = [&](TAudioTrack* track, TRtTransaction&) {
+        .stopTake = [&](TAudioTrack* track, TRtTransaction& transaction) {
             seen.order << QStringLiteral("stop %1").arg(track == TrackA ? "A" : "B");
-            (track == TrackA ? audio.recorderA : audio.recorderB).store(nullptr, std::memory_order_release);
+            (track == TrackA ? audio.recorderA : audio.recorderB).set(nullptr, transaction);
         },
         .addTakesStep = [&](const QList<TAudioClip*>& clips) {
             ++seen.addSteps;
@@ -352,7 +424,11 @@ int main(int argc, char** argv)
     seen.order.clear();
     TTakeContext later = context;
     later.location = TTimeRef::from_frames(nframes_t(Rate), Rate);
+    QPointer<TAudioRecorder> oldA = audio.recorderA.gui_value();
+    QPointer<TAudioRecorder> oldB = audio.recorderB.gui_value();
     check(session.split({TrackA, TrackB}, later) == 2, "seek: two new takes");
+    check(oldA && oldB && !oldA->is_finishing() && !oldB->is_finishing(),
+          "seek: the old files do not finish before the audio thread let go of their recorders");
     check(seen.order == QStringList({"stop A", "stop B", "start A", "start B"}), "seek: the old takes leave before the new ones come");
     check(seen.addSteps == 2, "seek: a second step adds the new clips");
     mark = audio.cycles.load();
@@ -360,8 +436,12 @@ int main(int argc, char** argv)
 
     // The stop: every file finished, one undo step, saved, the takes deleted
     seen.order.clear();
+    QPointer<TAudioRecorder> lastA = audio.recorderA.gui_value();
+    QPointer<TAudioRecorder> lastB = audio.recorderB.gui_value();
     session.end_takes();
     check(seen.order == QStringList({"stop A", "stop B"}), "stop: the running takes leave their tracks");
+    check(lastA && lastB && !lastA->is_finishing() && !lastB->is_finishing(),
+          "stop: the files do not finish before the audio thread let go of their recorders");
     check(wait_for(app, [&] { return !session.has_takes(); }), "stop: every file finished");
     check(undoStack.count() == 1 && undoStack.command(0)->text() == "Recording to 4 Clip(s)", "stop: one undo step with the four takes");
     check(takesSeen.size() == 6, "takesChanged(): for the two starts and the four files written");
@@ -397,11 +477,26 @@ int main(int argc, char** argv)
     session.discard_undone();
     check(seen.discarded == discardedBefore + 1, "discard_undone(): the undone take discarded");
 
+    // A stop right after a seek, before the audio thread applied the seek:
+    // each take leaves its track once, each file finishes once
+    check(session.start({TrackA, TrackB}, context) == 2, "seek and stop: two takes");
+    mark = audio.cycles.load();
+    check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "seek and stop: cycles record");
+    seen.order.clear();
+    check(session.split({TrackA, TrackB}, later) == 2, "seek and stop: two new takes");
+    session.end_takes();
+    check(seen.order == QStringList({"stop A", "stop B", "start A", "start B", "stop A", "stop B"}),
+          "seek and stop: every take leaves its track once");
+    check(wait_for(app, [&] { return !session.has_takes(); }), "seek and stop: every file finished");
+
     // close() with a take that runs. As in the application the project is
     // off the audio device first: here the audio side lets go of the
     // recorder and runs a cycle without it
     check(session.start({TrackA}, context) == 1, "close: one take");
-    audio.recorderA.store(nullptr, std::memory_order_release);
+    {
+        TRtTransaction transaction;
+        audio.recorderA.set(nullptr, transaction);
+    }
     mark = audio.cycles.load();
     check(wait_for(app, [&] { return audio.cycles.load() > mark + 1; }), "close: the audio side let go");
     const size_t seenBeforeClose = takesSeen.size();
@@ -409,8 +504,13 @@ int main(int argc, char** argv)
     check(!session.has_takes(), "close: no takes left");
     check(takesSeen.size() == seenBeforeClose, "close: no takesChanged(), the project closes");
 
+    check(audio.finishing.calls.load() == 0, "no recorder is called once its file finishes");
+    // finish_file() runs in a round of events, the recorder's delete rounds later
+    check(finishingSeen == recorders.size() - 1, "every file seen finishing, but the one close() ended");
+
     device.remove_client(&client);
     readScheduler.remove_group(&ioGroup);
+    s_afterEvents = nullptr;
     check(device.shutdown() != 0, "the device shuts down");
 
     if (failures) {
