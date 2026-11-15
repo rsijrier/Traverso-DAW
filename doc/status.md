@@ -619,6 +619,9 @@ Other open tasks:
     twice (`set_audio_source()` runs at the take's start and when its file
     is written; master did the same): `Qt::UniqueConnection`. Overlap:
     T147 reworks `sync_location_to_stream()`; with it.
+  - `TProjectManager.h:117` declares `static QUndoGroup m_undogroup`, never
+    defined or used: `pm().get_undogroup()` is `TContextItem`'s. It goes
+    (found 2026-11-15, T136 step 4).
 - **T161 TSan races in the tests** (Remon, 2026-11-14; seen on
   `pan-law` and `timeline-index`, so from before those branches; rank:
   Remon to place). Not investigated yet.
@@ -2199,6 +2202,14 @@ From the GPU waveform test program, clip edges in variant A (branch
   the controllers, another return form (a result with a reason, a
   controller's undo step) makes the architecture simpler, it is one more
   `if constexpr` branch there; keymaps and dispatcher stay as they are.
+- **T168 Undo can fail** (Remon, 2026-11-15; for the controllers, branch 3).
+  `TCommand::undo()` ignores `undo_action()`'s result today
+  (`TCommand.h:65`), and `TMainWindow::undo()` moves the stack on anyway,
+  so a failed undo leaves the stack wrong. The controllers must give undo
+  an outcome, and a refused undo keeps the stack where it was. Until then
+  there is no undo or redo while a take records or finishes
+  (`TProject::undo_refused()`, T136 step 4): the one refusal that exists
+  happens before the stack.
 - **T86 A fragmented MP4 cut before the open** (low; Fable, 2026-11-01): it reads as
   a shorter healthy file, no error: the file has no length of its own. Document the
   limit or find one.

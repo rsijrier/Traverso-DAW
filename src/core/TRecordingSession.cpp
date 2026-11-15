@@ -66,7 +66,8 @@ int TRecordingSession::start_takes(const QList<TAudioTrack*>& armedTracks, const
     std::vector<std::unique_ptr<TAudioTake>> started;
     QList<TAudioClip*> newClips;
     for (TAudioTrack* track : armedTracks) {
-        TTakeTarget target{.track = track};
+        TTakeTarget target;
+        target.track = track;
         if (!m_services.prepareTake(track, target)) {
             continue;
         }
@@ -100,6 +101,7 @@ int TRecordingSession::start_takes(const QList<TAudioTrack*>& armedTracks, const
     step->redo();
     m_sessionSteps.push_back(std::move(step));
     m_sessionTakes.append(newClips);
+    emit takesChanged();
     return count;
 }
 
@@ -191,6 +193,9 @@ void TRecordingSession::finish_take(TAudioTake* finished)
 
     // After the session's own handling (an empty take is out of its track)
     recorder->file_opened();
+
+    // After the session's undo step: what waited for the take sees it
+    emit takesChanged();
 }
 
 // A take that got no frames (stopped at once, or within the latency

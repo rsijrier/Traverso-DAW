@@ -120,6 +120,12 @@ public:
     // The recording sessions that are undone: discarded
     void discard_undone();
 
+signals:
+    // A take started or its file was written: has_takes() and has_take_on()
+    // may answer otherwise now. Not from close(): the project closes, its
+    // sheet goes
+    void takesChanged();
+
 private:
     int start_takes(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
     void finish_take(TAudioTake* take);

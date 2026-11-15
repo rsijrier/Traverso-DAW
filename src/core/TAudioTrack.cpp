@@ -184,8 +184,18 @@ int TAudioTrack::arm()
 int TAudioTrack::disarm()
 {
     PENTER;
+    if (has_take()) {
+        tInformUser().information(tr("Track %1 cannot be disarmed while it records or its recording is written")
+                                      .arg(get_name()));
+        return 0;
+    }
     set_armed(false);
     return 1;
+}
+
+bool TAudioTrack::has_take() const
+{
+    return m_sheet && m_sheet->has_take_on(this);
 }
 
 bool TAudioTrack::armed() T_REALTIME_SAFE
@@ -264,8 +274,13 @@ void TAudioTrack::set_armed( bool armed )
     emit armedChanged(m_isArmed);
 }
 
-void TAudioTrack::add_input_bus(AudioBus *bus)
+bool TAudioTrack::add_input_bus(AudioBus *bus)
 {
+    if (has_take()) {
+        tInformUser().information(tr("The input of track %1 cannot change while it records or its recording is written")
+                                      .arg(get_name()));
+        return false;
+    }
     //        if (m_inputBus/* && m_isArmed*/) {
     //                for (int i=0; i<m_inputBus->get_channel_count(); i++) {
     //                        m_inputBus->get_channel(i)->remove_monitor(m_vumonitors.at(i));
@@ -278,7 +293,7 @@ void TAudioTrack::add_input_bus(AudioBus *bus)
     //                        }
     //                }
     ////        }
-    TTrack::add_input_bus(bus);
+    return TTrack::add_input_bus(bus);
 }
 
 //

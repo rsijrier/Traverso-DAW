@@ -82,6 +82,8 @@ private slots:
         void post_sends_pan_value_changed(int value);
 
         void update_track_status_buttons(bool);
+        // An audio track's input cannot change during its take
+        void update_input_button();
 
 };
 

@@ -1192,6 +1192,13 @@ TCommand* TProject::add_sheet(TSheet* sheet, bool historable)
 
 TCommand* TProject::remove_sheet(TSheet* sheet, bool historable)
 {
+    // Its takes would no longer be processed (T163)
+    if (sheet->has_unfinished_takes()) {
+        tInformUser().information(tr("Sheet %1 cannot be removed while it records or its recording is written")
+                                      .arg(sheet->get_name()));
+        return nullptr;
+    }
+
     return new TAddRemoveCommand(
         this,
         sheet,
@@ -1617,6 +1624,9 @@ void TProject::private_add_sheet(TSheet* sheet, TRtTransaction& transaction)
 void TProject::private_remove_sheet(TSheet* sheet, TRtTransaction& transaction)
 {
     PENTER;
+    // remove_sheet() refuses it, and there is no undo or redo during a take
+    // (undo_refused())
+    Q_ASSERT_X(!sheet->has_unfinished_takes(), "TProject::private_remove_sheet", "a sheet removed during a take");
     m_sheets.remove(sheet, transaction);
 
     if (!m_sheets.gui_items().isEmpty()) {
@@ -1661,6 +1671,25 @@ bool TProject::is_recording() const
         }
     }
     return false;
+}
+
+bool TProject::has_recording_takes() const
+{
+    for (TSheet* sheet : m_sheets.gui_items()) {
+        if (sheet->has_unfinished_takes()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TProject::undo_refused() const
+{
+    if (!has_recording_takes()) {
+        return false;
+    }
+    tInformUser().information(tr("No undo or redo while a recording runs or its files are written"));
+    return true;
 }
 
 void TProject::set_work_at(const TTimeRef &worklocation, bool isFolder)

@@ -150,6 +150,8 @@ public:
     bool is_recording() const {return m_isRecording;}
     // Takes of the last recording whose files are still being written
     bool has_unfinished_takes() const;
+    // track has a take that records or finishes its file
+    bool has_take_on(const TAudioTrack* track) const;
     qreal minimum_hzoom() const override;
 
     QUndoCommand* create_command_mutate_clips(const QList<TAudioClip*>& clipsToAdd,
@@ -250,6 +252,8 @@ signals:
     void snapChanged();
     void setCursorAtEdge();
     void recordingStateChanged();
+    // A take started or its file was written (TRecordingSession::takesChanged())
+    void recordingTakesChanged();
     void prepareRecording();
     void stateChanged();
 

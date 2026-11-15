@@ -83,6 +83,7 @@ void ProjectManagerDialog::set_project(TProject* project)
         connect(m_project, &TProject::sheetRemoved, this, &ProjectManagerDialog::update_sheet_list);
         connect(m_project->get_history_stack(), &QUndoStack::redoTextChanged, this, &ProjectManagerDialog::redo_text_changed);
         connect(m_project->get_history_stack(), &QUndoStack::undoTextChanged, this, &ProjectManagerDialog::undo_text_changed);
+        connect(m_project, &TProject::recordingTakesChanged, this, &ProjectManagerDialog::update_undo_buttons);
         setWindowTitle("Manage Project - " + m_project->get_title());
 		descriptionTextEdit->setText(m_project->get_description());
         createdDateLabel->setText("Created on: " + m_project->get_created_on().toLocalTime().toString());
@@ -96,6 +97,7 @@ void ProjectManagerDialog::set_project(TProject* project)
 		comboBoxGenre->setCurrentIndex(m_project->get_genre());
 		redoButton->setText(m_project->get_history_stack()->redoText());
 		undoButton->setText(m_project->get_history_stack()->undoText());
+		update_undo_buttons();
 
                 sheetsAreTrackFolderCheckBox->setChecked(m_project->sheets_are_track_folder());
                 if (m_project->sheets_are_track_folder()) {
@@ -222,7 +224,10 @@ void ProjectManagerDialog::on_deleteSheetButton_clicked( )
 	TSheet* sheet = m_project->get_sheet(item->data(0, Qt::UserRole).value<SongId>());
 	Q_ASSERT(sheet);
 	
-	TCommand::process_command(m_project->remove_sheet(sheet));
+	// None while the sheet records (the user is told)
+	if (TCommand* command = m_project->remove_sheet(sheet)) {
+		TCommand::process_command(command);
+	}
 }
 
 void ProjectManagerDialog::on_createSheetButton_clicked( )
@@ -240,9 +245,16 @@ void ProjectManagerDialog::undo_text_changed(QString text)
 	undoButton->setText(text);
 }
 
+void ProjectManagerDialog::update_undo_buttons()
+{
+	const bool enabled = m_project && !m_project->has_recording_takes();
+	undoButton->setEnabled(enabled);
+	redoButton->setEnabled(enabled);
+}
+
 void ProjectManagerDialog::on_undoButton_clicked()
 {
-	if (! m_project ) {
+	if (! m_project || m_project->undo_refused()) {
 		return;
 	}
 	
@@ -251,7 +263,7 @@ void ProjectManagerDialog::on_undoButton_clicked()
 
 void ProjectManagerDialog::on_redoButton_clicked()
 {
-	if (! m_project ) {
+	if (! m_project || m_project->undo_refused()) {
 		return;
 	}
 	

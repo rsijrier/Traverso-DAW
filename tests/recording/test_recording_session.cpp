@@ -56,6 +56,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <utility>
+#include <vector>
 
 
 // What the writer needs of core. TExportSpecification's project export
@@ -320,6 +322,10 @@ int main(int argc, char** argv)
     };
 
     TRecordingSession session(services);
+    // Per takesChanged(): whether the session has takes then, and its undo steps
+    std::vector<std::pair<bool, int>> takesSeen;
+    QObject::connect(&session, &TRecordingSession::takesChanged, &app,
+                     [&]() { takesSeen.emplace_back(session.has_takes(), undoStack.count()); });
     const TTakeContext context{
         .sourcesDir = dir.path() + QLatin1Char('/'),
         .projectRate = Rate,
@@ -337,6 +343,7 @@ int main(int argc, char** argv)
     check(seen.addSteps == 1 && seen.addedClips == 2 && seen.stepRedos == 1, "start: one step adds both clips, applied");
     check(session.has_takes() && session.has_take_on(TrackA) && session.has_take_on(TrackB) && !session.has_take_on(Silent),
           "start: the session has takes on A and B");
+    check(takesSeen.size() == 1 && takesSeen.back().first, "start: takesChanged() once, with takes");
 
     int mark = audio.cycles.load();
     check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "cycles record");
@@ -357,6 +364,9 @@ int main(int argc, char** argv)
     check(seen.order == QStringList({"stop A", "stop B"}), "stop: the running takes leave their tracks");
     check(wait_for(app, [&] { return !session.has_takes(); }), "stop: every file finished");
     check(undoStack.count() == 1 && undoStack.command(0)->text() == "Recording to 4 Clip(s)", "stop: one undo step with the four takes");
+    check(takesSeen.size() == 6, "takesChanged(): for the two starts and the four files written");
+    check(!takesSeen.empty() && !takesSeen.back().first && takesSeen.back().second == 1,
+          "stop: the last takesChanged() has no takes, after the undo step");
     check(seen.saves == 1 && seen.dropped == 0, "stop: saved once, nothing dropped");
     check(wait_for(app, [&] { return seen.recordersDestroyed == 4; }), "stop: the four takes deleted after the audio thread let go");
 
@@ -394,8 +404,10 @@ int main(int argc, char** argv)
     audio.recorderA.store(nullptr, std::memory_order_release);
     mark = audio.cycles.load();
     check(wait_for(app, [&] { return audio.cycles.load() > mark + 1; }), "close: the audio side let go");
+    const size_t seenBeforeClose = takesSeen.size();
     session.close();
     check(!session.has_takes(), "close: no takes left");
+    check(takesSeen.size() == seenBeforeClose, "close: no takesChanged(), the project closes");
 
     device.remove_client(&client);
     readScheduler.remove_group(&ioGroup);

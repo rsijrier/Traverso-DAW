@@ -168,6 +168,9 @@ void TSheet::init()
     m_selectionService = new TSelectionService(this);
     create_history_stack();
     m_recordingSession = std::make_unique<TRecordingSession>(recording_services());
+    // To the project as well: no undo or redo in it while a take runs
+    connect(m_recordingSession.get(), &TRecordingSession::takesChanged, this, &TSheet::recordingTakesChanged);
+    connect(this, &TSheet::recordingTakesChanged, m_project, &TProject::recordingTakesChanged);
     m_timeLineRuler = TObjectFactory::make_derived<RulerTag>(this);
     m_timeLineRuler->set_history_stack(get_history_stack());
 
@@ -965,6 +968,11 @@ void TSheet::set_recording(bool recording, bool realtime) T_REALTIME_SAFE
 bool TSheet::has_unfinished_takes() const
 {
     return m_recordingSession->has_takes();
+}
+
+bool TSheet::has_take_on(const TAudioTrack* track) const
+{
+    return m_recordingSession->has_take_on(track);
 }
 
 TTakeContext TSheet::take_context() const
