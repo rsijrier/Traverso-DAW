@@ -54,9 +54,9 @@ public:
         // times
         void set_clip_placement(const TClipPlacement& placement);
         // The source time at the view's left edge
-        TTimeRef get_start_offset() const {return m_placement.sourceStart;}
+        TTimeRef source_start() const {return m_placement.sourceStart;}
         // Where a node of the curve lies on the timeline
-        TTimeRef timeline_of(const TCurveNode* node) const;
+        TTimeRef to_timeline_location(const TCurveNode* node) const;
         TCurveNodeView* get_node_view_after(TTimeRef location) const;
         TCurveNodeView* get_node_view_before(TTimeRef location) const;
         TCurve* get_curve() const {return m_curve;}

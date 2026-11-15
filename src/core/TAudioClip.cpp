@@ -303,7 +303,7 @@ void TAudioClip::removed_from_track()
 void TAudioClip::set_left_edge(const TTimeRef &location)
 {
     // The source start and the position change together, in one call
-    set_placement(placement().with_left_edge(location, placement_limits()));
+    set_placement(placement().with_left_edge_at(location, placement_limits()));
     emit edgeMoved(true);
 }
 
@@ -316,7 +316,7 @@ void TAudioClip::move_shared_edge(TAudioClip& left, TAudioClip& right, const TTi
 
 void TAudioClip::set_right_edge(const TTimeRef &location)
 {
-    set_placement(placement().with_right_edge(location, placement_limits()));
+    set_placement(placement().with_right_edge_at(location, placement_limits()));
     emit edgeMoved(false);
 }
 
@@ -349,12 +349,12 @@ void TAudioClip::set_placement(const TClipPlacement& to)
     // Start and end at once: a reader of the length between the two would
     // see the old end with the new start
     m_location.set_range(to.start, to.end());
-    give_reader_placement();
+    update_read_source_window();
 
     location_set();
 }
 
-void TAudioClip::give_reader_placement()
+void TAudioClip::update_read_source_window()
 {
     // The reader's source start and window, read by the DiskIO thread
     // without synchronisation (T147)
@@ -595,7 +595,7 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     m_readSourceId = rs->object_id();
     m_sourceLength = rs->get_length();
     // The new reader gets the clip's placement; set_placement() keeps it so
-    give_reader_placement();
+    update_read_source_window();
 
     playability_changed();
 

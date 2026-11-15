@@ -119,7 +119,7 @@ struct TClipPlacement
     TTimeRef end() const;
     TTimeRef source_end() const;
     // A time in the source (a curve node's) on the timeline
-    TTimeRef timeline_of(const TTimeRef& sourceTime) const;
+    TTimeRef to_timeline_location(const TTimeRef& sourceTime) const;
 
     // What a placement is clamped to; the clip gives them
     struct Limits { TTimeRef sourceLength; TTimeRef minimumLength; };
@@ -127,8 +127,8 @@ struct TClipPlacement
     TClipPlacement moved_to(const TTimeRef& start) const;
     // The edges: never before 0 on the timeline, never past the source's
     // ends, never shorter than the minimum
-    TClipPlacement with_left_edge(const TTimeRef& at, const Limits& limits) const;
-    TClipPlacement with_right_edge(const TTimeRef& at, const Limits& limits) const;
+    TClipPlacement with_left_edge_at(const TTimeRef& at, const Limits& limits) const;
+    TClipPlacement with_right_edge_at(const TTimeRef& at, const Limits& limits) const;
     // The two parts at one position; none when a part would be shorter
     // than the minimum. One position (Remon, 2026-11-15): several are a loop
     // over it in TSplitEdit (split-edit.md)
@@ -157,13 +157,13 @@ struct TClipPlacement
 
 1. **`TClipPlacement` and its test.** The value and its pure functions,
    headless test `clip_placement`:
-   - `moved_to()`; `end()`, `source_end()`, `timeline_of()`;
+   - `moved_to()`; `end()`, `source_end()`, `to_timeline_location()`;
    - the left and the right edge: the same rule mirrored; at 0 on the
      timeline, at the source's start and end, at the minimum; an edge on a
      placement at the minimum does not move the other way;
    - `split_at()`: the same values as the split computes today; refused
      (none) when a part would be shorter than the minimum, at either end;
-   - `timeline_of()` on a clip trimmed on the left and on a split's right
+   - `to_timeline_location()` on a clip trimmed on the left and on a split's right
      part.
    A row in `doc/ahead-of-use.md` until step 2 gives it its caller.
 2. **The clip stores the truth.** `m_sourceEndLocation` goes;
@@ -195,7 +195,7 @@ struct TClipPlacement
    setter and getter go; `set_placement()` no longer writes it.
    `get_node_view_before()`, `get_node_view_after()` and the canvas cursor
    on a node compute the timeline position with the clip's
-   `placement().timeline_of(node time)`; a track's curve (no clip) keeps
+   `placement().to_timeline_location(node time)`; a track's curve (no clip) keeps
    the node time. The headless test of step 1 covers the computation;
    Remon checks at run time: node navigation and the cursor on a node, on
    a clip trimmed on the left and on a split's right part.

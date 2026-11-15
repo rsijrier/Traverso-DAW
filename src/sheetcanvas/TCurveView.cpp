@@ -400,8 +400,8 @@ TCommand* TCurveView::drag_node()
         max = clipEnd;
     }
 
-    if ((min - get_start_offset()) < TTimeRef()) {
-        min = get_start_offset();
+    if ((min - source_start()) < TTimeRef()) {
+        min = source_start();
     }
 
     TTimeRef startLocation = TTimeRef(selectedNodes.first()->get_when());
@@ -500,9 +500,9 @@ void TCurveView::set_clip_placement(const TClipPlacement& placement)
     m_placement = placement;
 }
 
-TTimeRef TCurveView::timeline_of(const TCurveNode* node) const
+TTimeRef TCurveView::to_timeline_location(const TCurveNode* node) const
 {
-    return m_placement.timeline_of(TTimeRef(node->get_when()));
+    return m_placement.to_timeline_location(TTimeRef(node->get_when()));
 }
 
 bool TCurveView::has_nodes() const
@@ -565,7 +565,7 @@ TCurveNodeView* TCurveView::get_node_view_before(TTimeRef location) const
 {
     for (int i = m_nodeViews.size() - 1; i>=0; --i) {
         TCurveNodeView* nodeview = m_nodeViews.at(i);
-        TTimeRef absoluteLocation = timeline_of(nodeview->get_curve_node());
+        TTimeRef absoluteLocation = to_timeline_location(nodeview->get_curve_node());
         if (absoluteLocation < location) {
             return nodeview;
         }
@@ -577,7 +577,7 @@ TCurveNodeView* TCurveView::get_node_view_before(TTimeRef location) const
 TCurveNodeView* TCurveView::get_node_view_after(TTimeRef location) const
 {
     foreach(TCurveNodeView* nodeview, m_nodeViews) {
-        TTimeRef absoluteLocation = timeline_of(nodeview->get_curve_node());
+        TTimeRef absoluteLocation = to_timeline_location(nodeview->get_curve_node());
         if (absoluteLocation > location) {
             return nodeview;
         }

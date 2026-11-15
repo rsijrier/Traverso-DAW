@@ -20,7 +20,7 @@
 // the clip.
 //
 // Example: a clip of 10 s at 30 s that plays its source from 2 s. Its end()
-// is 40 s, its source_end() 12 s, and timeline_of(5 s) is 33 s: the
+// is 40 s, its source_end() 12 s, and to_timeline_location(5 s) is 33 s: the
 // source's 5 s plays there.
 struct TClipPlacement
 {
@@ -38,7 +38,7 @@ struct TClipPlacement
     TTimeRef end() const { return start + length; }
     TTimeRef source_end() const { return sourceStart + length; }
     // A time in the source (a curve node's) on the timeline
-    TTimeRef timeline_of(const TTimeRef& sourceTime) const { return start + (sourceTime - sourceStart); }
+    TTimeRef to_timeline_location(const TTimeRef& sourceTime) const { return start + (sourceTime - sourceStart); }
 
     TClipPlacement moved_to(const TTimeRef& to) const { return TClipPlacement{to, sourceStart, length}; }
 
@@ -46,11 +46,11 @@ struct TClipPlacement
     // source's start, never shorter than the minimum. A placement at or
     // below the minimum does not get shorter, and its edge does not move
     // the other way
-    TClipPlacement with_left_edge(const TTimeRef& at, const Limits& limits) const;
+    TClipPlacement with_left_edge_at(const TTimeRef& at, const Limits& limits) const;
     // The right edge to at, the same rule mirrored: never past the source's
     // end, never shorter than the minimum. Not bounded at 0 as the left edge
     // is: an end before 0 gives the minimum length
-    TClipPlacement with_right_edge(const TTimeRef& at, const Limits& limits) const;
+    TClipPlacement with_right_edge_at(const TTimeRef& at, const Limits& limits) const;
 
     // The two parts at at, each playing its own part of the source. None
     // when a part would be shorter than the minimum, which also refuses a

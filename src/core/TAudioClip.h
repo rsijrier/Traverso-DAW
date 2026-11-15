@@ -272,8 +272,8 @@ private:
     TFadeCurve* create_fade(int fadeType, TRtTransaction& transaction);
     void init();
     void location_set();
-    // The read source gets the placement: its source start and its window
-    void give_reader_placement();
+    // The read source's source start and stream window, from the placement
+    void update_read_source_window();
     // Publishes the position as it is now to the audio thread, in the
     // transaction of the user action. Called by location_set() and by the
     // drop (set_as_moving(false))

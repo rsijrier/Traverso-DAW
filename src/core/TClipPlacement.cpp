@@ -5,7 +5,7 @@
 
 #include <algorithm>
 
-TClipPlacement TClipPlacement::with_left_edge(const TTimeRef& at, const Limits& limits) const
+TClipPlacement TClipPlacement::with_left_edge_at(const TTimeRef& at, const Limits& limits) const
 {
     const TTimeRef to = std::max(at, TTimeRef::zero());
     if (to < start) {
@@ -22,7 +22,7 @@ TClipPlacement TClipPlacement::with_left_edge(const TTimeRef& at, const Limits& 
     return *this;
 }
 
-TClipPlacement TClipPlacement::with_right_edge(const TTimeRef& at, const Limits& limits) const
+TClipPlacement TClipPlacement::with_right_edge_at(const TTimeRef& at, const Limits& limits) const
 {
     const TTimeRef to = std::max(at, TTimeRef::zero());
     if (to > end()) {

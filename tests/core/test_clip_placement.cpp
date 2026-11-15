@@ -43,26 +43,26 @@ int main()
     check(clip.moved_to(s(5)) == TClipPlacement{s(5), s(2), s(10)}, "a move keeps the source part and the length");
 
     // The left edge
-    check(clip.with_left_edge(s(29), limits) == TClipPlacement{s(29), s(1), s(11)}, "left edge out: longer, from earlier in the source");
-    check(clip.with_left_edge(s(20), limits) == TClipPlacement{s(28), s(0), s(12)}, "left edge out: no further than the source's start");
-    check(clip.with_left_edge(s(31), limits) == TClipPlacement{s(31), s(3), s(9)}, "left edge in: shorter, later in the source");
-    check(clip.with_left_edge(s(45), limits) == TClipPlacement{s(40) - frames(4), s(12) - frames(4), frames(4)},
+    check(clip.with_left_edge_at(s(29), limits) == TClipPlacement{s(29), s(1), s(11)}, "left edge out: longer, from earlier in the source");
+    check(clip.with_left_edge_at(s(20), limits) == TClipPlacement{s(28), s(0), s(12)}, "left edge out: no further than the source's start");
+    check(clip.with_left_edge_at(s(31), limits) == TClipPlacement{s(31), s(3), s(9)}, "left edge in: shorter, later in the source");
+    check(clip.with_left_edge_at(s(45), limits) == TClipPlacement{s(40) - frames(4), s(12) - frames(4), frames(4)},
           "left edge in: down to the minimum");
     const TClipPlacement early{s(1), s(10), s(5)};
-    check(early.with_left_edge(s(-3), limits) == TClipPlacement{s(0), s(9), s(6)}, "left edge: never before 0 on the timeline");
+    check(early.with_left_edge_at(s(-3), limits) == TClipPlacement{s(0), s(9), s(6)}, "left edge: never before 0 on the timeline");
 
     // The right edge, the same rule mirrored
-    check(clip.with_right_edge(s(41), limits) == TClipPlacement{s(30), s(2), s(11)}, "right edge out: longer");
-    check(clip.with_right_edge(s(100), limits) == TClipPlacement{s(30), s(2), s(58)}, "right edge out: no further than the source's end");
-    check(clip.with_right_edge(s(39), limits) == TClipPlacement{s(30), s(2), s(9)}, "right edge in: shorter");
-    check(clip.with_right_edge(s(10), limits) == TClipPlacement{s(30), s(2), frames(4)}, "right edge in: down to the minimum");
-    check(clip.with_right_edge(s(-1), limits) == TClipPlacement{s(30), s(2), frames(4)}, "right edge before 0: the minimum");
+    check(clip.with_right_edge_at(s(41), limits) == TClipPlacement{s(30), s(2), s(11)}, "right edge out: longer");
+    check(clip.with_right_edge_at(s(100), limits) == TClipPlacement{s(30), s(2), s(58)}, "right edge out: no further than the source's end");
+    check(clip.with_right_edge_at(s(39), limits) == TClipPlacement{s(30), s(2), s(9)}, "right edge in: shorter");
+    check(clip.with_right_edge_at(s(10), limits) == TClipPlacement{s(30), s(2), frames(4)}, "right edge in: down to the minimum");
+    check(clip.with_right_edge_at(s(-1), limits) == TClipPlacement{s(30), s(2), frames(4)}, "right edge before 0: the minimum");
 
     // A placement shorter than the minimum: an edge moved in leaves it as
     // it is, never the other way (the clamp that turned negative)
     const TClipPlacement tiny{s(30), s(2), frames(2)};
-    check(tiny.with_left_edge(s(31), limits) == tiny, "short clip, left edge in: unchanged");
-    check(tiny.with_right_edge(s(29), limits) == tiny, "short clip, right edge in: unchanged");
+    check(tiny.with_left_edge_at(s(31), limits) == tiny, "short clip, left edge in: unchanged");
+    check(tiny.with_right_edge_at(s(29), limits) == tiny, "short clip, right edge in: unchanged");
 
     // The split: d = split - start; left {start, sourceStart, d}, right
     // {split, sourceStart + d, length - d}, as the clip computes it
@@ -78,9 +78,9 @@ int main()
     check(!clip.split_at(s(45), limits), "split refused: a position outside the clip");
 
     // A source time on the timeline (a curve node's)
-    check(clip.timeline_of(s(5)) == s(33), "timeline_of(): a clip trimmed on the left");
-    check(halves && halves->right.timeline_of(s(8)) == s(36), "timeline_of(): the right part of a split");
-    check(TClipPlacement{s(30), s(0), s(10)}.timeline_of(s(5)) == s(35), "timeline_of(): a clip that plays from the source's start");
+    check(clip.to_timeline_location(s(5)) == s(33), "to_timeline_location(): a clip trimmed on the left");
+    check(halves && halves->right.to_timeline_location(s(8)) == s(36), "to_timeline_location(): the right part of a split");
+    check(TClipPlacement{s(30), s(0), s(10)}.to_timeline_location(s(5)) == s(35), "to_timeline_location(): a clip that plays from the source's start");
 
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
