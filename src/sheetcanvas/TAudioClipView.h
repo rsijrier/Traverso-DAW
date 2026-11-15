@@ -33,7 +33,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 class TFrameClock;
 class TAudioClip;
-class TAudioRecorder;
 class TSheet;
 class TFadeCurve;
 class TCurveView;
@@ -91,8 +90,6 @@ private:
     int m_lineVOffset{};
     TTimeRef m_recordingDrawn;         // how far a recording is drawn: up to the play head
     QPointer<TFrameClock> m_recordingClock;   // held while recording
-    // The take's recorder while it records or finishes (TAudioClip::recorder())
-    const TAudioRecorder* m_recorder{nullptr};
     TTimeRef m_paintedRecordingPos;    // how far the waveform was painted
 
     // theme data

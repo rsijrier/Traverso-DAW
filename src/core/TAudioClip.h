@@ -101,8 +101,10 @@ public:
     //     source.
     //   - TAudioTrack::take_file_written() then puts it in the clip schedule.
     void take_file_written(TBufferedAudioStreamReader* source);
-    // GUI thread. The recorder while the take records or finishes, else nullptr
-    const TAudioRecorder* recorder() const { return m_recorder; }
+    // GUI thread. Its take records: the recorder runs
+    bool is_recording() const;
+    // GUI thread. Its take stopped recording and its file is being completed
+    bool is_take_finishing() const;
     // GUI thread. Whether the clip belongs in the clip schedule: yes, unless
     // it is being recorded or dragged without SyncDuringDrag. Mute does not
     // count: a muted clip stays in, at gain 0, so its mute ramp can fade it.
@@ -279,6 +281,9 @@ signals:
     void fadeAdded(TFadeCurve*);
     void fadeRemoved(TFadeCurve*);
     void edgeMoved(bool);
+    // Its take is done: the clip reads the take's file (the recorder's
+    // finished(), passed on)
+    void takeFinished();
 
 public slots:
     void set_left_edge(const TTimeRef &location);

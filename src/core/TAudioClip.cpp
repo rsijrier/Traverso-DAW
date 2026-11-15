@@ -721,9 +721,20 @@ void TAudioClip::start_take(const TAudioRecorder* recorder)
     Q_ASSERT(recorder && !m_recorder);
     m_isTake = true;
     m_recorder = recorder;
+    connect(recorder, &TAudioRecorder::finished, this, &TAudioClip::takeFinished);
     // Painted from level 0 of its peak file until the take is finished
     delete m_waveform;
     m_waveform = new TWaveform(recorder->peaks());
+}
+
+bool TAudioClip::is_recording() const
+{
+    return m_recorder && !m_recorder->is_finishing();
+}
+
+bool TAudioClip::is_take_finishing() const
+{
+    return m_recorder && m_recorder->is_finishing();
 }
 
 void TAudioClip::take_file_written(TBufferedAudioStreamReader* source)

@@ -11,6 +11,7 @@
 
 #include "TAudioDevice.h"
 #include "TAudioDeviceSetup.h"
+#include "TAudioThreadMessageQueue.h"
 #include "TRtTransaction.h"
 
 #include <QCoreApplication>
@@ -90,6 +91,9 @@ static std::function<void()> recording(Seen& seen)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The message queue first, in the GUI thread, as the application makes
+    // it (Traverso.cpp): the first call decides its thread
+    tsmp();
     TAudioDevice device;
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");
