@@ -720,6 +720,9 @@ Other open tasks:
   thread (`TBufferedAudioStreamWriter.cpp:243`, `:251`, `:286`). TSan reports
   it in the `audio_recorder` test (T161). Proposal: an atomic with
   release/acquire, or the finish as a message the DiskIO thread takes.
+  **Remon, 2026-11-15:** the finish as a request through the io-scheduler,
+  given by the return of the batch that detached the take; the GUI no longer
+  writes the flag.
 - **T167 The writer's channel-count check also in a release build**
   (Remon, 2026-11-14; Fable, same research). `ringbuffer_write()`
   (`TBufferedAudioStreamWriter.cpp:187`) asserts that the input bus has
