@@ -6,106 +6,127 @@ SPDX-License-Identifier: GPL-2.0-or-later
 # Work order: a slimmer TRecordingSession
 
 Written 2026-11-15 by the agent from Remon's decisions of that evening,
-branch `recording-slim` off `recording-session` (a62becf5). Fable reviews
-it once before code; Remon reviews the branch on 2026-11-16. Nothing
-merges without him.
+branch `recording-slim` off `recording-session` (a62becf5). Second
+version, after Fable's review of the first (same evening): what is
+Remon's to decide is under "Ask first" and is not built. Remon reviews
+the branch on 2026-11-16. Nothing merges without him.
 
 ## Why
 
 `TRecordingSession` does more than a take's life: it splits takes at a
-seek, builds and pushes the recording's undo step from steps it collects,
-discards recordings, and tells the user why a track does not record. For
-most of that Traverso already has, or has planned, the mechanism
-(Remon, 2026-11-15: "bestaande code en geplande logica gaan voor").
+seek, builds the recording's undo step from steps it collects, discards
+recordings, and tells the user why a track does not record. For part of
+that Traverso already has, or has planned, the mechanism (Remon,
+2026-11-15: existing code and planned logic come first).
 
 ## Remon's decisions (2026-11-15)
 
 1. A seek while recording is refused for now. Recording in a loop (a
    take per pass) is its own feature later, not a seek.
 2. The take's end is one transaction whose batch ends the writers'
-   inputs (built on `recording-session`, a62becf5); the session keeps
-   that.
-3. The recording's undo step uses the existing clip mutation
+   inputs (built on `recording-session`, a62becf5); unchanged here.
+3. The recording's undo step is the existing clip mutation
    (`TSheet::create_command_mutate_clips()`, a `TUndoCommand`), as the
    controllers plan a live edit: the model already holds the takes, the
-   commit gives one undo command whose first redo changes nothing
-   (`input-controllers.md` on branch `input-controllers`, section 2 and
-   section 6, the one undo owner).
-4. The session's own undo bookkeeping goes where the existing or planned
-   logic has a place for it; Remon is not keen on `TRecordingCommand`.
+   commit gives one undo command (`input-controllers.md` on branch
+   `input-controllers`, sections 2 and 6). The mutation itself always runs
+   its action (`TUndoCommand::redo()` is final, `TUndoCommand.h:41-45`):
+   "the first redo changes nothing" does not come with it, see Q2.
+4. Remon is not keen on `TRecordingCommand`.
 
-## End design
+## Built in this order
 
-- `TRecordingSession`: the takes' life only.
-  - `start(tracks, context)`: a take per track that can record; the writers
-    into the write scheduler; in one transaction the recorders into the call
-    graphs and the takes into their tracks. Returns what started and, per
-    track that does not record, why (`TAudioTake::Failure`); it tells the
-    user nothing itself.
-  - `end_takes()`: one transaction, the recorders out, the writers' inputs
-    end (unchanged).
-  - `finish_take()` at `fileFinished`: peaks, the file opened, the writer
-    out, `take_written()`, the take deleted; an empty take out of its track
-    at once, with no undo step. When the last take is written:
-    `recordingFinished(takes)`, the written takes that are not empty.
-  - `has_takes()`, `has_take_on()`, `close()`.
-- `TSheet`, the owner:
-  - refuses a seek while it records and the transport rolls
-    (`set_transport_location()`), with a message to the user;
-  - tells the user why a track did not record (from `start()`'s result);
-  - at `recordingFinished(takes)`: one undo step "Recording to N Clip(s)",
-    the clip mutation of those takes, whose first redo changes nothing, onto
-    its history stack; then the autosave.
-- Gone from the session: `split()`, `tell_failure()`, `push_session()`,
-  `drop_empty_take()`'s undo step, `m_sessionSteps`, `m_sessionTakes`, and
-  the services `addTakesStep`, `inform`, `save` (and `dropEmptyTake` becomes
-  a plain "out of the track and the resources manager").
+### Step 1: the seek refused while recording
 
-## Ask first (Remon)
+- `TSheet::seek_refused()`: it records and the transport rolls (the same
+  condition as `TProject::is_recording()`).
+- `TSheet::set_transport_location()` refuses then, with a message to the
+  user, and logs it. Every seek the user asks for goes through it
+  (`PlayHeadMove`, `TTransport`, the ruler, a click in the sheet, work
+  sheets through `TSession::set_transport_location()`, JACK as master).
+- `audiodevice_params_changed()` seeks itself (`TSheet.cpp:623-638`): it
+  uses the locate without the refusal (a private `locate_transport()`), so
+  a rate change during a recording splits the takes as `recording-session.md`
+  section 4 says.
+- `PlayHeadMove` does not hide the play cursor when the sheet refuses
+  (`PlayHeadMove.cpp:49-56`; the cursor shows again only at
+  `transportStarted`).
+- `split()` and the split branch of `seek_finished()` stay: an external
+  locate (JACK as a slave) and the rate change still reach them (Q1).
 
-- **Q1, an external locate while recording** (JACK transport as a slave,
-  `TSheet::rt_inititate_seek()` → `seek_finished()`): Traverso cannot
-  refuse it. Proposal: it ends the recording (`end_takes()`, the transport
-  does not resume recording), so nothing is lost and no take spans a jump.
-  Built that way, marked pending.
-- **Q2, the files of a recording that can never come back and "discard the
-  last recording"**: today `TRecordingCommand` deletes or keeps the takes'
-  files (the user's Recording > DiscardedTakes preference) when its undone
-  step leaves the stack, and `discard_last()`/`discard_undone()` find it on
-  the stack. Neither the clip mutation nor the controllers' plan has this.
-  Until Remon decides: `TRecordingCommand` stays as the wrapper of the one
-  clip mutation step (no list of steps), and `discard_last()`/
-  `discard_undone()` stay in the session. Options for him: a rule in
-  `TResourcesManager` for files Traverso made itself (a recording's file
-  goes when no clip and no undo step uses it), or the undo owner of the
-  controllers branch.
+### Step 2: the undo step from the written takes
 
-## Steps (one commit each; GCC build and the changed code's own headless
-tests by day, the full runs at night)
+- At start the takes go into their tracks through the clip mutation:
+  `create_command_mutate_clips(clips, {})`, `redo()`, and the command goes
+  (its transaction joins the open one). The session no longer keeps it.
+- An empty take leaves its track at once through the mutation as well,
+  with no undo step.
+- The session keeps the written takes that are not empty (`m_written`).
+  When the last take is written (`m_running` empty): the sheet's service
+  gets them, also an empty list. The sheet makes one undo step "Recording
+  to N Clip(s)" for a list that is not empty: the clip mutation of those
+  takes inside `TRecordingCommand` (one step, no list, Q2), whose first
+  redo changes nothing; then the autosave, also for an empty list (the save
+  deletes the empty takes' files, `TProject.cpp:638-640`).
+- Kept as they are: `ioGroup->set_recording()`, `recorder->file_opened()`
+  after an empty take left its track, `takesChanged()` after the undo step
+  is on the stack (the undo controls, `TMainWindow::update_undo_enabled()`).
+- A second recording that starts while the first's takes still finish
+  (T130): its takes join the same `m_written`, so one undo step holds both,
+  as today (Q3).
+- Tests: `test_recording_session.cpp` (the service gets the written takes
+  once, an empty take is not among them, an all-empty recording still
+  saves); `test_recording_command.cpp` reduced to one step (first redo,
+  undo and redo, the discard cases).
 
-1. The seek refused while recording (`TSheet::set_transport_location()`,
-   a message); the split path in `seek_finished()` goes, an external locate
-   while recording ends the takes (Q1); `TRecordingSession::split()` goes.
-   The session test's seek case becomes "a second start while takes finish"
-   (T130), which stays possible.
-2. `start()` returns the failures; `tell_failure()` moves to `TSheet`;
-   the service `inform` goes. Test: the result names the failing tracks and
-   their reasons.
-3. The undo step from the written takes: the session no longer collects
-   steps; it emits `recordingFinished(takes)` with the non-empty written
-   takes; the sheet makes the step (clip mutation inside
-   `TRecordingCommand`, Q2) and saves. An empty take leaves its track at
-   once without an undo step. The services `addTakesStep`'s keeping and
-   `save` go. Test: the session's stand-ins see the finished takes once, and
-   an empty one is not among them.
-4. Documents: `recording-session.md`, `audio-recorder.md`, the session's
-   header comment; decisions rows; ahead-of-use if anything waits.
+### Step 3: documents
+
+`recording-session.md` (decisions 2 and 3 of 2026-10-18 and section 4,
+superseded where step 1 and 2 change them), `audio-recorder.md`
+(section 5), the session's header comment, `TSheet.h`'s comments,
+decisions rows.
+
+## Ask first (Remon, 2026-11-16)
+
+- **Q1, an external locate while recording** (JACK transport as a slave:
+  `TJackDriver.cpp:310-322` → `transport_control()` →
+  `initiate_seek_start()`; and the rate change). Traverso cannot refuse it.
+  Until Remon answers, it splits the takes as today. Options:
+  a. it ends the takes and leaves record mode: after `end_takes()` closed its
+     transaction, `set_recording(false, false)`, and the resume goes behind it
+     through the queue (`post_rt_task(start_transport_rolling(...))`, as
+     `TSheet.cpp:907` does now; a direct resume rolls with the recorders still
+     attached, the T134 race);
+  b. it ends the takes and keeps record mode without takes (the transport
+     rolls, `transport_control()` must then not answer "ready" with no takes);
+  c. it splits as today; `split()` stays.
+- **Q2, the wrapper `TRecordingCommand`**: it gives the first redo that
+  changes nothing and deletes or keeps the files of a recording that can
+  never come back (Recording > DiscardedTakes) when its undone step leaves
+  the stack; `discard_last()`/`discard_undone()` find it on the stack.
+  Options:
+  a. the wrapper stays, slimmed to one step (what step 2 builds);
+  b. `TUndoCommand` gets an "already applied" form (a change to a shared
+     class), and the discard goes to T131 (`doc/status.md`: free what leaves
+     the project for good, the planned home in `TResourcesManager`);
+  c. an idempotent clip mutation (a special case in generic code; not
+     advised).
+- **Q3, T130's undo**: one step for two recordings that overlap (today, kept
+  in step 2), or one step per `start()` (the session then keeps a small
+  record per start).
+- **Q4, the failure messages to the sheet**: Remon decided "one failure
+  type and one place for the messages, the session's inform"
+  (`doc/decisions.md`, 2026-11-14). Moving `tell_failure()` to the sheet
+  reverses that; not built. If he wants it: `start()` returns the failures,
+  `TTakeTarget::trackName`/`inputName` become unused, and the sheet's
+  "no track could create its file" (`TSheet.cpp:1098-1100`) can name the
+  reasons.
 
 ## Done when
 
-- The session holds only the takes' life (the list above); no undo steps
-  of its own, no messages to the user, no split.
+- Step 1 and 2 built; the questions answered or listed for Remon.
 - GCC and Clang without new warnings; ctest green; ASan, UBSan clean; TSan
   only the known (night run).
-- Remon's run-time list: record, stop, the undo and redo of a recording, a
-  refused seek, an empty take, discard the last recording.
+- Remon's run-time list: record, stop, undo and redo of a recording, a
+  refused seek (the play cursor stays), a rate change while recording, an
+  empty take, discard the last recording.
