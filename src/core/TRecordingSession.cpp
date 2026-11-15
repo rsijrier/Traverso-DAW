@@ -97,10 +97,10 @@ int TRecordingSession::start_takes(const QList<TAudioTrack*>& armedTracks, const
         m_services.startTake(take->track(), take->recorder(), transaction);
         m_running.push_back(std::move(take));
     }
-    std::unique_ptr<QUndoCommand> step = m_services.addTakesStep(newClips);
-    step->redo();
-    m_sessionSteps.push_back(std::move(step));
-    m_sessionTakes.append(newClips);
+    // Into their tracks now, through the clip mutation (its transaction
+    // joins this one); the recording's undo step comes at its end
+    // (push_session())
+    m_services.addTakesStep(newClips)->redo();
     emit takesChanged();
     return count;
 }
@@ -248,6 +248,8 @@ void TRecordingSession::finish_take(TAudioTake* finished)
 
     if (empty) {
         drop_empty_take(clip);
+    } else {
+        m_written.append(clip);
     }
 
     if (m_running.empty()) {
@@ -266,28 +268,27 @@ void TRecordingSession::finish_take(TAudioTake* finished)
 }
 
 // A take that got no frames (stopped at once, or within the latency
-// compensation): nothing to keep and nothing to ask. Out of its track and
-// the session's takes; the removal joins the session's steps, so its undo
-// and redo leave the take out as well. Its empty file goes at the next save.
+// compensation): nothing to keep and nothing to ask. Out of its track at
+// once, with no undo step: the recording's step holds only the written
+// takes. Its empty file goes at the next save.
 void TRecordingSession::drop_empty_take(TAudioClip* clip)
 {
     // Applied by the service: out of the track, then out of the resources
     // manager
-    m_sessionSteps.push_back(m_services.dropEmptyTake(clip));
-    m_sessionTakes.removeAll(clip);
+    m_services.dropEmptyTake(clip);
 }
 
 void TRecordingSession::push_session()
 {
-    if (m_sessionTakes.isEmpty()) {
+    if (m_written.isEmpty()) {
         // Nothing recorded (every take was empty): no undo step
-        m_sessionSteps.clear();
         return;
     }
-    const QString description = tr("Recording to %n Clip(s)", "", int(m_sessionTakes.size()));
-    auto* command = new TRecordingCommand(m_services.discardTakes, std::move(m_sessionSteps), m_sessionTakes, description);
-    m_sessionSteps.clear();
-    m_sessionTakes.clear();
+    // One step, the clip mutation of the written takes; its first redo does
+    // nothing (TRecordingCommand), the takes are in their tracks
+    const QString description = tr("Recording to %n Clip(s)", "", int(m_written.size()));
+    auto* command = new TRecordingCommand(m_services.discardTakes, m_services.addTakesStep(m_written), m_written, description);
+    m_written.clear();
     if (QUndoStack* undoStack = m_services.historyStack()) {
         // Its first redo does nothing: the takes are in their tracks
         undoStack->push(command);

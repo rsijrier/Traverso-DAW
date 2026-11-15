@@ -53,11 +53,13 @@ struct TRecordingServices
     std::function<void(TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction)> startTake;
     std::function<void(TAudioTrack* track, TRtTransaction& transaction)> stopTake;
 
-    // The session's undo steps: the takes into their tracks (not applied
-    // yet); an empty take out of its track and out of the resources manager
-    // (applied)
+    // The clip mutation that adds clips to their tracks, not applied: the
+    // session applies it at the start (the takes show as they record) and
+    // lets it go; at the end the written takes' one is the recording's undo
+    // step. An empty take out of its track and out of the resources manager,
+    // applied, with no undo step
     std::function<std::unique_ptr<QUndoCommand>(const QList<TAudioClip*>& clips)> addTakesStep;
-    std::function<std::unique_ptr<QUndoCommand>(TAudioClip* clip)> dropEmptyTake;
+    std::function<void(TAudioClip* clip)> dropEmptyTake;
     // Takes that can never come back, queued to the resources manager
     std::function<void(const QList<TAudioClip*>& takes)> discardTakes;
     // The autosave at the session's end
@@ -78,8 +80,8 @@ struct TRecordingServices
 // undo step, the disk records meanwhile.
 //
 // What is in it: the takes that record or finish (TAudioTake, owned), the
-// writers whose input ends with the open transaction, the session's takes
-// and steps for its undo step, the settings of the running recording.
+// writers whose input ends with the open transaction, the written takes
+// for the recording's undo step, the settings of the running recording.
 //
 // Who calls it: TSheet, its owner, on the GUI thread; the writers'
 // fileFinished comes queued from the DiskIO thread. The audio thread only
@@ -166,7 +168,8 @@ private:
         std::vector<TIOStream*> m_writers;
     };
     InputsToEnd m_inputsToEnd;
-    // The session's takes and the steps that put them in their tracks
-    QList<TAudioClip*>                        m_sessionTakes;
-    std::vector<std::unique_ptr<QUndoCommand>> m_sessionSteps;
+    // The written takes that are not empty, until the recording's undo step
+    // (push_session()). A recording that starts while the takes of the one
+    // before still finish joins them: one undo step for both (T130)
+    QList<TAudioClip*> m_written;
 };

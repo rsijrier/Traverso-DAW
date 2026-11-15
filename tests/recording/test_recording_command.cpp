@@ -52,26 +52,23 @@ static TAudioClip* const TakeB = reinterpret_cast<TAudioClip*>(&takeB);
 
 static TRecordingCommand* make_session(Session& session)
 {
-    std::vector<std::unique_ptr<QUndoCommand>> steps;
-    steps.push_back(std::make_unique<Step>(session.log, 'a'));
-    steps.push_back(std::make_unique<Step>(session.log, 'b'));
     return new TRecordingCommand([&session](const QList<TAudioClip*>& takes) { session.discarded.append(takes); },
-                                 std::move(steps), {TakeA, TakeB}, QStringLiteral("Recording"));
+                                 std::make_unique<Step>(session.log, 'a'), {TakeA, TakeB}, QStringLiteral("Recording"));
 }
 
 int main()
 {
     {
         // Pushed after the recording: the takes are there, the first redo
-        // runs nothing; undo runs the steps backwards, redo forwards
+        // runs nothing; undo and redo run its step
         Session session;
         QUndoStack stack;
         stack.push(make_session(session));
         check(session.log.isEmpty(), "first redo does nothing");
         stack.undo();
-        check(session.log == QList<char>({'B', 'A'}), "undo runs the steps backwards");
+        check(session.log == QList<char>({'A'}), "undo runs the step's undo");
         stack.redo();
-        check(session.log == QList<char>({'B', 'A', 'a', 'b'}), "redo runs them forwards");
+        check(session.log == QList<char>({'A', 'a'}), "redo runs the step's redo");
         check(session.discarded.isEmpty(), "nothing discarded while on the stack");
     }
     {
@@ -128,7 +125,7 @@ int main()
             last->discard_on_undo();
             stack.undo();
         }
-        check(session.log == QList<char>({'B', 'A'}), "undone before it goes");
+        check(session.log == QList<char>({'A'}), "undone before it goes");
         check(stack.count() == 1 && stack.index() == 1, "the stack deleted it, the edit before it stays");
         check(session.discarded.size() == 1, "its takes discarded");
         check(!stack.canRedo(), "nothing to redo");

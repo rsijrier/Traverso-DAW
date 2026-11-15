@@ -1027,11 +1027,10 @@ TRecordingServices TSheet::recording_services()
         },
         .dropEmptyTake = [this](TAudioClip* clip) {
             TLOG_I("recording", "take {} got no frames, dropped", clip->get_name().toStdString());
-            // Applied here, then out of the resources manager, in this order
-            std::unique_ptr<QUndoCommand> step(create_command_mutate_clips({}, {clip}, QString()));
-            step->redo();
+            // Out of its track through the clip mutation, then out of the
+            // resources manager, in this order; no undo step
+            std::unique_ptr<QUndoCommand>(create_command_mutate_clips({}, {clip}, QString()))->redo();
             resources_manager()->drop_empty_take(clip);
-            return step;
         },
         // Queued on the resources manager: the stack is in the middle of a
         // push or an undo when it drops the session, and the call is dropped

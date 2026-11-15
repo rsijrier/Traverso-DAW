@@ -8,7 +8,6 @@
 
 #include <functional>
 #include <memory>
-#include <vector>
 
 class QUndoStack;
 class TAudioClip;
@@ -20,7 +19,8 @@ class TAudioClip;
  *
  * The takes are in their tracks already when it is pushed (they appear as
  * they are recorded), so its first redo does nothing; later ones run the
- * steps that added them again. When it is destroyed undone (a new edit
+ * step, the clip mutation that adds the written takes
+ * (TSheet::create_command_mutate_clips()), again. When it is destroyed undone (a new edit
  * dropped it, the explicit discard), its takes can never come back: it
  * hands them to the discard function (the sheet's queues them to
  * TResourcesManager::discard_takes(), since the undo stack is in the middle
@@ -34,8 +34,8 @@ class TRecordingCommand : public QUndoCommand
 public:
     using Discard = std::function<void(const QList<TAudioClip*>& takes)>;
 
-    TRecordingCommand(Discard discard, std::vector<std::unique_ptr<QUndoCommand>> steps,
-                      QList<TAudioClip*> takes, const QString& text);
+    TRecordingCommand(Discard discard, std::unique_ptr<QUndoCommand> step, QList<TAudioClip*> takes,
+                      const QString& text);
     ~TRecordingCommand() override;
 
     void redo() override;
@@ -55,7 +55,7 @@ public:
 
 private:
     Discard m_discard;
-    std::vector<std::unique_ptr<QUndoCommand>> m_steps;
+    std::unique_ptr<QUndoCommand> m_step;
     QList<TAudioClip*> m_takes;
     bool m_applied{true};
     bool m_firstRedo{true};

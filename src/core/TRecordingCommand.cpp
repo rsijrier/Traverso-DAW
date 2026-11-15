@@ -5,13 +5,14 @@
 
 #include <QUndoStack>
 
-TRecordingCommand::TRecordingCommand(Discard discard, std::vector<std::unique_ptr<QUndoCommand>> steps,
-                                     QList<TAudioClip*> takes, const QString& text)
+TRecordingCommand::TRecordingCommand(Discard discard, std::unique_ptr<QUndoCommand> step, QList<TAudioClip*> takes,
+                                     const QString& text)
     : QUndoCommand(text)
     , m_discard(std::move(discard))
-    , m_steps(std::move(steps))
+    , m_step(std::move(step))
     , m_takes(std::move(takes))
 {
+    Q_ASSERT(m_step);
 }
 
 TRecordingCommand::~TRecordingCommand()
@@ -30,17 +31,13 @@ void TRecordingCommand::redo()
         m_firstRedo = false;
         return;
     }
-    for (const std::unique_ptr<QUndoCommand>& step : m_steps) {
-        step->redo();
-    }
+    m_step->redo();
     m_applied = true;
 }
 
 void TRecordingCommand::undo()
 {
-    for (auto step = m_steps.rbegin(); step != m_steps.rend(); ++step) {
-        (*step)->undo();
-    }
+    m_step->undo();
     m_applied = false;
     if (m_discardOnUndo) {
         setObsolete(true);

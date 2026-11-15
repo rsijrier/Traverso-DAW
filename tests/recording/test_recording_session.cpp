@@ -373,12 +373,7 @@ int main(int argc, char** argv)
             seen.addedClips += int(clips.size());
             return std::unique_ptr<QUndoCommand>(new CountingStep(seen.stepRedos));
         },
-        .dropEmptyTake = [&](TAudioClip*) {
-            ++seen.dropped;
-            auto step = std::make_unique<CountingStep>(seen.stepRedos);
-            step->redo();
-            return std::unique_ptr<QUndoCommand>(std::move(step));
-        },
+        .dropEmptyTake = [&](TAudioClip*) { ++seen.dropped; },
         .discardTakes = [&](const QList<TAudioClip*>& takes) { seen.discarded += int(takes.size()); },
         .save = [&]() { ++seen.saves; },
         .inform = [&](const QString& message) { seen.messages << message; },
@@ -445,6 +440,8 @@ int main(int argc, char** argv)
     check(lastA && lastB && lastA->is_finishing() && lastB->is_finishing(), "stop: the takes ended, their recorders finish");
     check(wait_for(app, [&] { return !session.has_takes(); }), "stop: every file finished");
     check(undoStack.count() == 1 && undoStack.command(0)->text() == "Recording to 4 Clip(s)", "stop: one undo step with the four takes");
+    check(seen.addSteps == 3 && seen.addedClips == 8 && seen.stepRedos == 2,
+          "stop: the undo step is one clip mutation of the four written takes, not applied again");
     check(takesSeen.size() == 6, "takesChanged(): for the two starts and the four files written");
     check(!takesSeen.empty() && !takesSeen.back().first && takesSeen.back().second == 1,
           "stop: the last takesChanged() has no takes, after the undo step");
