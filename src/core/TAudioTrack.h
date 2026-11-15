@@ -86,10 +86,6 @@ public :
     // GUI thread. The recording stops: the recorder leaves the call graph,
     // from the cycle that applies the transaction
     void stop_take(TRtTransaction& transaction);
-    // GUI thread. The take of clip is written: the clip reads it through
-    // source, and is in the clip schedule from the cycle that applies the
-    // transaction
-    void take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction);
     // GUI thread. Clips leave and join the track in one transaction (a split,
     // an undo, a move between tracks): the index, the sources and one new clip
     // schedule

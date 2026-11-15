@@ -31,8 +31,8 @@ the same day.
   starts or stops playing republishes the snapshot, once per transaction,
   through one path (`TAudioTrack::clips_changed()`; a move:
   `clip_position_changed()`): (`apply_clip_mutation()`, `TAudioClip::publish_process_view()` through
-  `clip_position_changed()`, `clip_playability_changed()`,
-  `take_file_written()`). Mute and solo change nothing in it (the mute
+  `clip_position_changed()`, `clip_playability_changed()`, also when a
+  take's file is written). Mute and solo change nothing in it (the mute
   gain, below).
 - The source of a clip reads from disk exactly while the clip plays: the
   track sets it on every change (`TAudioTrack::set_sources_active()`,
@@ -50,9 +50,11 @@ the same day.
   deleted at the project's close, after the takes; tracks are not
   deleted).
 - A take ends in two transactions, as before: the recorder leaves the
-  process callbacks at the stop (`detach_recorder()`), the clip enters
-  the clip schedule when its file is written (`TSheet::finish_take()` calls
-  `TAudioTrack::take_file_written()`; later `TRecordingSession`, T136).
+  process callbacks at the stop (`TAudioTrack::stop_take()`), the clip
+  enters the clip schedule when its file is written
+  (`TRecordingSession::finish_take()`, through the take's clip creator:
+  `TAudioClip::take_file_written()`, then
+  `TAudioTrack::clip_playability_changed()`).
 - A clip outlives every snapshot that holds it, but nothing in the clip
   list makes that so: a snapshot's entry points to its clip, and releasing
   the snapshot frees only the entry. It holds because a clip that was ever

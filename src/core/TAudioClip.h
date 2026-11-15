@@ -99,7 +99,8 @@ public:
     // The take's file is written.
     //   - The clip lets go of its recorder and reads the whole file through
     //     source.
-    //   - TAudioTrack::take_file_written() then puts it in the clip schedule.
+    //   - Its track's clip schedule takes it in after this, in the same
+    //     transaction (the take's clip creator, TSheet::recording_services()).
     void take_file_written(TBufferedAudioStreamReader* source);
     // GUI thread. Its take records: the recorder runs
     bool is_recording() const;

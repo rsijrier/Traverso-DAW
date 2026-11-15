@@ -394,7 +394,7 @@ int main(int argc, char** argv)
             .giveSource = [](TAudioClip*, const TAudioRecorder*, TBufferedAudioStreamReader*) {},
             // The source is a stand-in: nothing to open
             .openFile = [](TBufferedAudioStreamReader*, const QString&) { return false; },
-            .takeWritten = [](TAudioTrack*, TAudioClip*, TBufferedAudioStreamReader*, TRtTransaction&) {},
+            .takeWritten = [](TAudioClip*, TBufferedAudioStreamReader*, TRtTransaction&) {},
         },
     };
 

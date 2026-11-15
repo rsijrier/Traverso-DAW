@@ -1063,8 +1063,12 @@ TRecordingServices TSheet::recording_services()
             .openFile = [](TBufferedAudioStreamReader* source, const QString& fileName) {
                 return source->set_file(fileName) >= 0;
             },
-            .takeWritten = [](TAudioTrack* track, TAudioClip* clip, TBufferedAudioStreamReader* source,
-                              TRtTransaction& transaction) { track->take_file_written(clip, source, transaction); },
+            .takeWritten = [](TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction) {
+                // The finished take plays: the clip reads its file, and its
+                // track's clip schedule takes it in
+                clip->take_file_written(source);
+                clip->get_track()->clip_playability_changed(transaction);
+            },
         },
     };
 }

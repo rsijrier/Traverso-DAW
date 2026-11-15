@@ -59,5 +59,5 @@ bool TAudioTake::open_file()
 
 void TAudioTake::take_written(TRtTransaction& transaction)
 {
-    m_creator.takeWritten(m_target.track, m_clip, m_source, transaction);
+    m_creator.takeWritten(m_clip, m_source, transaction);
 }

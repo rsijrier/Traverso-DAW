@@ -170,7 +170,6 @@ int TAudioTrack::set_state( const QDomNode & node )
 }
 
 
-
 int TAudioTrack::arm()
 {
     PENTER;
@@ -216,14 +215,6 @@ void TAudioTrack::stop_take(TRtTransaction& transaction)
     emit recordingTakeChanged();
 }
 
-void TAudioTrack::take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction)
-{
-    Q_ASSERT(clip->get_track() == this);
-    // The finished take plays: into the clip schedule, in the transaction that
-    // also detaches the recorder
-    clip->take_file_written(source);
-    clip_playability_changed(transaction);
-}
 
 void TAudioTrack::set_armed( bool armed )
 {

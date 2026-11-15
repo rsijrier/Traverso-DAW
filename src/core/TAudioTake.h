@@ -65,9 +65,9 @@ struct TTakeClipCreator
     // The written file opened by the take's source; false when it cannot be
     // read
     std::function<bool(TBufferedAudioStreamReader* source, const QString& fileName)> openFile;
-    // The finished take into its track's clip schedule
-    // (TAudioTrack::take_file_written()); the clip lets go of its recorder
-    std::function<void(TAudioTrack* track, TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction)> takeWritten;
+    // The finished take plays: the clip lets go of its recorder and reads
+    // its file through source, and its track's clip schedule takes it in
+    std::function<void(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction)> takeWritten;
 };
 
 // TAudioTake

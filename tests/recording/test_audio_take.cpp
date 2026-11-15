@@ -127,11 +127,9 @@ static TTakeClipCreator creator_for(Calls& calls)
             calls.fileOpened = fileName;
             return calls.openResult;
         },
-        .takeWritten = [&calls](TAudioTrack* track, TAudioClip* clip, TBufferedAudioStreamReader* source,
-                                TRtTransaction& transaction) {
-            calls.log << QStringLiteral("written %1 %2 %3")
-                             .arg(track == Track ? "track" : "other", clip == Clip ? "clip" : "other",
-                                  source == Source ? "source" : "other");
+        .takeWritten = [&calls](TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction) {
+            calls.log << QStringLiteral("written %1 %2")
+                             .arg(clip == Clip ? "clip" : "other", source == Source ? "source" : "other");
             calls.transaction = &transaction;
         },
     };
@@ -213,7 +211,7 @@ int main(int argc, char** argv)
                 take->take_written(transaction);
                 check(calls.transaction == &transaction, "take_written(): in the caller's transaction");
             }
-            check(calls.log == QStringList{QStringLiteral("open source"), QStringLiteral("written track clip source")},
+            check(calls.log == QStringList{QStringLiteral("open source"), QStringLiteral("written clip source")},
                   "take_written() runs after an open that failed");
         }
     }
