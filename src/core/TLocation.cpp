@@ -57,11 +57,4 @@ void TLocation::set_end(const TTimeRef &end)
     emit locationChanged();
 }
 
-void TLocation::set_moving(bool moving)
-{
-    if (m_isMoving == moving) return;
-    m_isMoving = moving;
-    emit locationChanged();
-}
-
 /* EOF */

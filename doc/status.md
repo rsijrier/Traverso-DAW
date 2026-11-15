@@ -2274,6 +2274,17 @@ From the GPU waveform test program, clip edges in variant A (branch
   there is no undo or redo while a take records or finishes
   (`TProject::undo_refused()`, T136 step 4): the one refusal that exists
   happens before the stack.
+- **Note for branch 3** (Remon, 2026-11-15, the timeline contract work
+  order): the snap exclusion. `TLocation`'s snappable flag is drag state
+  ("leave me out of snapping while I am dragged"), read only by the snap
+  list (`TSnapList::update_snaplist_algorithm()`). It is set through the
+  temporary `TAudioClip::set_snappable()` (and
+  `TClipPosition::set_snappable()` under it) and `TTimeLineMarker::set_snappable()` by `MoveEdge` and
+  `MoveMarker`, and by `TAudioClip::set_as_moving()` for a dragged clip or
+  group. In branch 3 the drag action tells the snap list what is dragged:
+  then the flag, those setters and `TAudioClipGroup` go. The work cursor's
+  snap (`TSession::m_workSnap`, a `TLocation` of its own) uses the same
+  flag and needs its own answer then.
 - **T170 Keyboard browsing between items, per domain** (branch 3; written
   2026-11-15 for Remon's note, the rewrite itself was planned without a
   number: `doc/design/input-and-viewport-flow.md` §5, the Navigation role;
