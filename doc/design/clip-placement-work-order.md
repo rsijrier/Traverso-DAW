@@ -118,7 +118,7 @@ struct TClipPlacement
 
     TTimeRef end() const;
     TTimeRef source_end() const;
-    // A time in the source (a curve node's) on the timeline, and back
+    // A time in the source (a curve node's) on the timeline
     TTimeRef timeline_of(const TTimeRef& sourceTime) const;
 
     // What a placement is clamped to; the clip gives them

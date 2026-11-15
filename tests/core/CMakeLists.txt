@@ -41,3 +41,11 @@ add_executable(traverso_clip_schedule_test test_clip_schedule.cpp
 target_include_directories(traverso_clip_schedule_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
 target_link_libraries(traverso_clip_schedule_test PRIVATE traverso_compiler_settings traverso_test_common traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME clip_schedule COMMAND traverso_clip_schedule_test)
+
+# Headless test of TClipPlacement: the edges, the split and its minimum, a
+# source time on the timeline (clip placement work order, step 1)
+add_executable(traverso_clip_placement_test test_clip_placement.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TClipPlacement.h ${CMAKE_SOURCE_DIR}/src/core/TClipPlacement.cpp)
+target_include_directories(traverso_clip_placement_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
+target_link_libraries(traverso_clip_placement_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME clip_placement COMMAND traverso_clip_placement_test)
