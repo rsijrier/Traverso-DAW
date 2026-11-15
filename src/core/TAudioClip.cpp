@@ -34,7 +34,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "AudioBus.h"
 #include "TClipChannelMix.h"
 #include "TAudioDevice.h"
-#include "TAudioClipManager.h"
 #include "TResourcesManager.h"
 #include "TCurve.h"
 #include "TFadeCurve.h"
@@ -434,11 +433,6 @@ void TAudioClip::set_fade_out_length(const TTimeRef& length)
     m_fadeOut->set_length(length, transaction);
 }
 
-void TAudioClip::set_selected(bool /*selected*/)
-{
-    emit stateChanged();
-}
-
 //
 //  Function called in RealTime AudioThread processing path
 //
@@ -735,12 +729,6 @@ void TAudioClip::set_track( TAudioTrack * track )
     // (TAudioTrack::apply_clip_mutation()). Mute and solo change no list:
     // they set the node's gain target.
     m_track = track;
-}
-
-bool TAudioClip::is_selected( )
-{
-    Q_ASSERT(m_track);
-    return get_sheet()->get_audioclip_manager()->is_clip_in_selection(this);
 }
 
 bool TAudioClip::is_take( ) const

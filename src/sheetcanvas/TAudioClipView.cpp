@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioClip.h"
 #include "TInputEventDispatcher.h"
 #include "TSheet.h"
+#include "TSelectionService.h"
 #include "TResourcesManager.h"
 #include "TProjectManager.h"
 #include "TWaveform.h"
@@ -99,6 +100,10 @@ TAudioClipView::TAudioClipView(TSheetView* sv, TAudioTrackView* parent, TAudioCl
     connect(m_clip->audio(), &TAudioProcessingNode::muteChanged, this, &TAudioClipView::repaint_clip);
     connect(m_clip, &TAudioClip::edgeMoved, this, &TAudioClipView::repaint_edge);
     connect(m_clip, &TAudioClip::stateChanged, this, &TAudioClipView::clip_state_changed);
+    // The selection is the sheet's: a change of any clip's selection reaches
+    // every clip view, which repaints only when its own clip's changed
+    m_selected = m_sheet->get_selection_service()->is_selected(m_clip->object_id());
+    connect(m_sheet->get_selection_service(), &TSelectionService::selectionChanged, this, &TAudioClipView::selection_changed);
     connect(m_clip, &TAudioClip::activeContextChanged, this, &TAudioClipView::active_context_changed);
     connect(m_clip, &TAudioClip::lockChanged, this, [this](){update();});
     connect(m_clip, &TAudioClip::fadeAdded, this, &TAudioClipView::add_new_fade_curve_view);
@@ -172,7 +177,7 @@ void TAudioClipView::paint(QPainter* painter, const QStyleOptionGraphicsItem *op
         if (recording) {
             painter->fillRect(fillRect, m_brushBgRecording);
         } else {
-            if (m_clip->is_selected()) {
+            if (m_selected) {
                 if (mousehover) painter->fillRect(fillRect, m_brushBgSelectedHover);
                 else            painter->fillRect(fillRect, m_brushBgSelected);
             } else if (m_clip->audio()->is_muted()) {
@@ -669,6 +674,15 @@ void TAudioClipView::clip_state_changed()
 {
     repaint_clip();
     update();
+}
+
+void TAudioClipView::selection_changed()
+{
+    const bool selected = m_sheet->get_selection_service()->is_selected(m_clip->object_id());
+    if (selected != m_selected) {
+        m_selected = selected;
+        update();
+    }
 }
 
 void TAudioClipView::connect_interaction_controller(TSplitEntityController* controller)

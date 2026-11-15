@@ -31,21 +31,16 @@ ClipSelection::ClipSelection(TAudioClip* clip, QVariantList args)
 	: TCommand("")
 {
     m_slotName = args.at(0).toString();; // Kept only for error logging text
+    m_methodPointer = method_for_slot(m_slotName);
 
     if (m_slotName == "remove_from_selection") {
         setText(tr("Selection: Remove Clip"));
-        m_methodPointer = &TAudioClipManager::remove_from_selection;
     } else if (m_slotName == "add_to_selection") {
         setText(tr("Selection: Add Clip"));
-        m_methodPointer = &TAudioClipManager::add_to_selection;
     } else if (m_slotName == "select_clip") {
         setText(tr("Select Clip"));
-        m_methodPointer = &TAudioClipManager::select_clip;
     } else if (m_slotName == "toggle_selected") {
         setText(tr("Toggle Selected Clip"));
-        m_methodPointer = &TAudioClipManager::toggle_selected;
-    } else {
-        PERROR(QString("Unknown slot action passed to ClipSelection: %1").arg(m_slotName));
     }
 	
 	m_clips.append( clip );
@@ -57,7 +52,28 @@ ClipSelection::ClipSelection( QList< TAudioClip * > clips, TAudioClipManager * m
 {
 	m_clips = clips;
     m_slotName = slot;
+    m_methodPointer = method_for_slot(m_slotName);
 	m_acmanager = manager;
+}
+
+// The manager's function for a slot name; for a name it does not know an
+// error and nullptr, which do_action() asserts on
+ClipSelection::TAudioClipManagerMethod ClipSelection::method_for_slot(const QString& slotName)
+{
+    if (slotName == "remove_from_selection") {
+        return &TAudioClipManager::remove_from_selection;
+    }
+    if (slotName == "add_to_selection") {
+        return &TAudioClipManager::add_to_selection;
+    }
+    if (slotName == "select_clip") {
+        return &TAudioClipManager::select_clip;
+    }
+    if (slotName == "toggle_selected") {
+        return &TAudioClipManager::toggle_selected;
+    }
+    PERROR(QString("Unknown slot action passed to ClipSelection: %1").arg(slotName));
+    return nullptr;
 }
 
 ClipSelection::~ClipSelection()
