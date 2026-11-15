@@ -721,6 +721,12 @@ void TAudioClip::become_take(const TAudioRecorder* recorder)
     Q_ASSERT(recorder && !m_recorder);
     m_isTake = true;
     m_recorder = recorder;
+    // The clip hears of the end twice, on purpose: take_file_written() lets
+    // go of the recorder when the file is written, and takeFinished() comes
+    // later, from the recorder's finished(). The session lets the recorder
+    // emit that (file_opened()) only after an empty take left its track. One
+    // signal at the first moment would show the views an empty take that
+    // finishes before it goes
     connect(recorder, &TAudioRecorder::finished, this, &TAudioClip::takeFinished);
     // Painted from level 0 of its peak file until the take is finished
     delete m_waveform;
