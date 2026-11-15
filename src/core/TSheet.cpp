@@ -634,7 +634,7 @@ void TSheet::audiodevice_params_changed()
     m_readScheduler->set_buffer_size(audio_device().get_buffer_size());
     m_writeScheduler->set_buffer_size(audio_device().get_buffer_size());
     m_readScheduler->set_output_sample_rate(outputRate);
-    set_transport_location(m_transportLocation + TTimeRef(audio_device().get_buffer_size(), outputRate));
+    locate_transport(m_transportLocation + TTimeRef(audio_device().get_buffer_size(), outputRate));
 }
 
 TAudioClipManager * TSheet::get_audioclip_manager( ) const
@@ -1155,8 +1155,23 @@ void TSheet::set_transport_location(TTimeRef location)
         return;
     }
 
+    if (seek_refused()) {
+        TLOG_I("transport", "locate to {} refused: recording", TTimeRef::timeref_to_ms_3(location));
+        tInformUser().information(tr("No seek while recording: stop the recording first"));
+        return;
+    }
+    locate_transport(location);
+}
+
+void TSheet::locate_transport(TTimeRef location)
+{
     TLOG_I("transport", "locate to {}", TTimeRef::timeref_to_ms_3(location));
     audio_device().transport_locate(m_audiodeviceClient, location);
+}
+
+bool TSheet::seek_refused() const
+{
+    return is_recording() && is_transport_rolling();
 }
 
 

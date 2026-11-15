@@ -87,6 +87,9 @@ public:
 	TTrack* get_track(TrackId id) const;
 	TTimeLineRuler* get_timeline_ruler() const;
 	TSession* get_parent_session() const {return m_parentSession;}
+    // A seek the user asks for is refused now (a sheet that records while the
+    // transport rolls); a work sheet asks its parent
+    virtual bool seek_refused() const { return m_parentSession && m_parentSession->seek_refused(); }
 	QString get_name() const {return m_name;}
 	int get_track_height(TrackId trackId) const {return m_trackHeights.value(trackId, 150);}
 
