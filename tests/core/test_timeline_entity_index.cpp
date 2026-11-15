@@ -263,6 +263,50 @@ static FakeEntity* old_clip_at_location(const TTimeLineEntityIndex<FakeEntity>& 
     return nullptr;
 }
 
+// after(), before(), ending_at(), starting_at()
+static void test_neighbours_and_edges()
+{
+    // In the order: A 0..10, F 5..10, B 10..20, C 10..15 (B's start, after
+    // it), E 15..25, D 20..30
+    FakeEntity a(seconds(0), seconds(10));
+    FakeEntity f(seconds(5), seconds(10));
+    FakeEntity b(seconds(10), seconds(20));
+    FakeEntity c(seconds(10), seconds(15));
+    FakeEntity e(seconds(15), seconds(25));
+    FakeEntity d(seconds(20), seconds(30));
+    TTimeLineEntityIndex<FakeEntity> index;
+    for (FakeEntity* entity : {&a, &b, &c, &d, &e, &f}) {
+        index.insert(entity);
+    }
+
+    check(index.after(&a) == &f && index.after(&f) == &b, "after(): the next in the order");
+    check(index.after(&b) == &c, "after(): also at an equal start");
+    check(index.after(&d) == nullptr, "after(): none after the last");
+    check(index.before(&c) == &b, "before(): also at an equal start");
+    check(index.before(&e) == &c && index.before(&b) == &f, "before(): the previous in the order");
+    check(index.before(&a) == nullptr, "before(): none before the first");
+
+    check(index.ending_at(seconds(10)) == &a, "ending_at(): of two that end there the first in the order");
+    check(index.ending_at(seconds(15)) == &c && index.ending_at(seconds(30)) == &d, "ending_at(): the one that ends there");
+    check(index.ending_at(seconds(12)) == nullptr, "ending_at(): none ends there");
+    check(index.starting_at(seconds(10)) == &b, "starting_at(): of two that start there the first in the order");
+    check(index.starting_at(seconds(20)) == &d && index.starting_at(seconds(0)) == &a, "starting_at(): the one that starts there");
+    check(index.starting_at(seconds(12)) == nullptr, "starting_at(): none starts there");
+
+    // Two touching clips with a short one over their cut: the neighbour in
+    // the order is the short one, the edges are the touching ones
+    FakeEntity left(seconds(100), seconds(110));
+    FakeEntity right(seconds(110), seconds(120));
+    FakeEntity over(seconds(109), seconds(111));
+    TTimeLineEntityIndex<FakeEntity> cut;
+    for (FakeEntity* entity : {&left, &right, &over}) {
+        cut.insert(entity);
+    }
+    check(cut.after(&left) == &over && cut.before(&right) == &over, "a short clip over the cut is the neighbour in the order");
+    check(cut.starting_at(left.get_location_end()) == &right, "starting_at(the left one's end): the right one, past the short one");
+    check(cut.ending_at(right.get_location_start()) == &left, "ending_at(the right one's start): the left one, past the short one");
+}
+
 static void test_searches_against_old(unsigned seed)
 {
     std::mt19937_64 random(seed + 1);
@@ -329,6 +373,7 @@ int main(int argc, char** argv)
 
     test_fixed_cases();
     test_search();
+    test_neighbours_and_edges();
     test_searches_against_old(seed);
     test_randomised(seed);
 
