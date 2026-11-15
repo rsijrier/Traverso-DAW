@@ -348,15 +348,23 @@ void TAudioClip::set_placement(const TClipPlacement& to)
     // One event for the audio thread
     TRtTransaction transaction;
     m_sourceStart = to.sourceStart;
-    if (m_readSource) {
-        m_readSource->set_source_start_location(to.sourceStart);
-    }
     m_audio.get_fader()->get_curve()->set_start_offset(to.start);
     // Start and end at once: a reader of the length between the two would
     // see the old end with the new start
     m_location.set_range(to.start, to.end());
+    give_reader_placement();
 
     location_set();
+}
+
+void TAudioClip::give_reader_placement()
+{
+    // The reader's source start and window, read by the DiskIO thread
+    // without synchronisation (T147)
+    if (m_readSource) {
+        m_readSource->set_source_start_location(m_sourceStart);
+        m_readSource->set_stream_location_window(m_location.get_start(), m_location.get_end());
+    }
 }
 
 void TAudioClip::move_to_location(const TTimeRef& location)
@@ -587,11 +595,10 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     }
 
     m_readSource = rs;    
-    m_readSource->set_source_start_location(get_source_start_location());
     m_readSourceId = rs->object_id();
     m_sourceLength = rs->get_length();
-    sync_location_to_stream();
-    connect(&m_location, &TLocation::locationChanged, this, &TAudioClip::sync_location_to_stream);
+    // The new reader gets the clip's placement; set_placement() keeps it so
+    give_reader_placement();
 
     playability_changed();
 
@@ -615,13 +622,6 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
 
     // The placement stays as it is: a caller that wants the whole file says
     // so with set_placement()
-}
-
-void TAudioClip::sync_location_to_stream()
-{
-    Q_ASSERT(m_readSource);
-
-    m_readSource->set_stream_location_window(get_location_start(), get_location_end());
 }
 
 uint TAudioClip::get_channel_count( ) const T_REALTIME_SAFE

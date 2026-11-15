@@ -616,10 +616,10 @@ Other open tasks:
     (`TAudioTrack::process_clips()`'s `result |=`,
     `TTimeLineEntityIndex.h`'s `[&found, &t]`): `window()` could return
     the OR of the callbacks, or a small named visitor. Readability.
-  - A take's clip connects `locationChanged` to `sync_location_to_stream()`
-    twice (`set_audio_source()` runs at the take's start and when its file
-    is written; master did the same): `Qt::UniqueConnection`. Overlap:
-    T147 reworks `sync_location_to_stream()`; with it.
+  - (Done 2026-11-15, clip placement step 4: the connect and
+    `sync_location_to_stream()` are gone; `set_placement()` writes the
+    reader's window.) A take's clip connected `locationChanged` to
+    `sync_location_to_stream()` twice.
   - `TProjectManager.h:117` declares `static QUndoGroup m_undogroup`, never
     defined or used: `pm().get_undogroup()` is `TContextItem`'s. It goes
     (found 2026-11-15, T136 step 4).
@@ -1985,9 +1985,10 @@ From the GPU waveform test program, clip edges in variant A (branch
 - **T147 The stream reader's window as a snapshot for the DiskIO thread**
   (Remon, 2026-11-12; milestone: the DiskIO work after `timeline-index`).
   An existing race, so a silent error: `TBufferedAudioStreamReader`'s
-  `m_streamStart`, `m_streamEnd` (`set_stream_location_window()`, from
-  `TAudioClip::sync_location_to_stream()` on every `locationChanged`) and
-  `m_sourceStartLocation` (`set_source_start_location()`) are written by
+  `m_streamStart`, `m_streamEnd` (`set_stream_location_window()`) and
+  `m_sourceStartLocation` (`set_source_start_location()`), since
+  2026-11-15 both from `TAudioClip::give_reader_placement()` (in
+  `set_placement()` and `set_audio_source()`), are written by
   the GUI and read by the DiskIO thread (`rb_seek_to_transport_location()`,
   `transport_in_window()`, `disk_state()`, `process_realtime_buffers()`).
   Not the audio thread's `ProcessView`: another reader, another owner.

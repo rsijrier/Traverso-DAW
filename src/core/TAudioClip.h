@@ -272,6 +272,8 @@ private:
     TFadeCurve* create_fade(int fadeType, TRtTransaction& transaction);
     void init();
     void location_set();
+    // The read source gets the placement: its source start and its window
+    void give_reader_placement();
     // Publishes the position as it is now to the audio thread, in the
     // transaction of the user action. Called by location_set() and by the
     // drop (set_as_moving(false))
@@ -304,6 +306,5 @@ public slots:
 private slots:
     void add_fade(TFadeCurve* fade, TRtTransaction& transaction);
     void update_global_configuration();
-    void sync_location_to_stream();
 };
 
