@@ -87,8 +87,7 @@ public :
     // from the cycle that applies the transaction
     void stop_take(TRtTransaction& transaction);
     // GUI thread. Clips leave and join the track in one transaction (a split,
-    // an undo, a move between tracks): the index, the sources and one new clip
-    // schedule
+    // an undo, a move between tracks): the index and one new clip schedule
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRtTransaction& transaction);
 
@@ -156,7 +155,7 @@ public :
     // before it adds them) changes nothing.
     void clip_position_changed(TAudioClip* clip, TRtTransaction& transaction);
     // Which of its clips play changed (a take finished, a drag began or
-    // ended): their sources and a new clip schedule
+    // ended): a new clip schedule
     void clip_playability_changed(TRtTransaction& transaction);
     // Audio thread. The call graph's callback for the clips: finds the clips
     // that are due in this cycle (the clip schedule's window) and calls their
@@ -209,13 +208,9 @@ private:
     // GUI thread, when the transaction commits: the new clip schedule
     std::shared_ptr<const TClipSchedule> build_rt_clip_schedule() const;
     // The one path for a clip that comes, goes, or starts or stops playing:
-    // the sources, and a new clip schedule in the transaction of the user
-    // action. (A move goes through clip_position_changed().)
+    // a new clip schedule in the transaction of the user action. (A move
+    // goes through clip_position_changed().)
     void clips_changed(TRtTransaction& transaction);
-    // A clip's source reads from disk exactly while the clip can play.
-    // Interim: this moves to the I/O scheduler's active sources later
-    // (doc/decisions.md).
-    void set_sources_active();
 
     // How many takes were recorded on it: the number in a new take's name
     int             m_numtakes{};

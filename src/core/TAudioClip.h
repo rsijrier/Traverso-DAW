@@ -113,9 +113,6 @@ public:
     // it is being recorded or dragged without SyncDuringDrag. Mute does not
     // count: a muted clip stays in, at gain 0, so its mute ramp can fade it.
     bool is_playable() const;
-    // GUI thread. Set by the track: the clip's source reads from disk exactly
-    // while the clip can play.
-    void set_source_active(bool active);
     // Audio thread, called by the track's clip schedule when the cycle meets
     // the clip: reads its frames, applies its fades, gain and mute ramp, and
     // mixes them into the track's process bus. Returns 0 when it gave no sound
@@ -225,8 +222,6 @@ public:
     static_assert(std::is_trivially_copyable_v<ProcessView>);
 
     float calculate_normalization_factor(float targetdB = 0.0);
-
-    void removed_from_track();
 
 private:
     TAudioProcessingNode            m_audio;

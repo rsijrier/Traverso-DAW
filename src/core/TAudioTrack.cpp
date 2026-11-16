@@ -404,7 +404,6 @@ void TAudioTrack::clip_playability_changed(TRtTransaction& transaction)
 
 void TAudioTrack::clips_changed(TRtTransaction& transaction)
 {
-    set_sources_active();
     m_rtClipSchedule.mark_changed(transaction);
 }
 
@@ -429,13 +428,6 @@ std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clip_schedule() const
     return TClipSchedule::build(std::move(entries));
 }
 
-void TAudioTrack::set_sources_active()
-{
-    for (TAudioClip* clip : m_clips.entities()) {
-        clip->set_source_active(clip->is_playable());
-    }
-}
-
 int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
 {
     const TClipSchedule* schedule = m_rtClipSchedule.rt_snapshot();
@@ -456,7 +448,6 @@ void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, cons
 {
     for (auto* clip : clipsToRemove) {
         m_clips.remove(clip);
-        clip->removed_from_track();
         emit audioClipRemoved(clip);
     }
 
@@ -466,8 +457,7 @@ void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, cons
         emit audioClipAdded(clip);
     }
 
-    // Once for the whole mutation: set_sources_active() walks every clip,
-    // so once per clip is quadratic when a track loads
+    // Once for the whole mutation: one new clip schedule
     if (!clipsToRemove.isEmpty() || !clipsToAdd.isEmpty()) {
         clips_changed(transaction);
     }

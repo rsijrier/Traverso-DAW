@@ -209,7 +209,6 @@ int main(int argc, char** argv)
     TResourcesManager::use(stream);
     check(stream.init() == 1, "the stream opens its file");
     stream.set_stream_location_window(TTimeRef(), at_frame(Frames));
-    stream.set_active(true);
     TIOStream& io = stream;
     io.prepare_ring_buffers(BufferSize);
 

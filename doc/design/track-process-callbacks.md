@@ -35,15 +35,16 @@ the same day.
   `clip_position_changed()`, `clip_playability_changed()`, also when a
   take's file is written). Mute and solo change nothing in it (the mute
   gain, below).
-- The source of a clip reads from disk exactly while the clip plays: the
-  track sets it on every change (`TAudioTrack::set_sources_active()`,
-  `TAudioClip::set_source_active()`; interim, it moves to the I/O
-  scheduler's active sources later).
-  The existing active flag of `TBufferedAudioStreamReader` stays (Remon,
-  option a); `removed_from_track()` still turns it off.
+- A clip's source has no active flag any more (Remon, 2026-11-16). The
+  flag kept a clip out of the audio before the clip schedule did; since
+  then a clip that cannot play is not in the schedule, so its `process()`
+  is never called. For the disk I/O the flag only meant "report a full
+  buffer": without it a source that leaves the schedule half empty is
+  refilled once. A seek reaches every stream of the song, with or without
+  the flag.
 - Nothing before the walk. Stays inside a clip's `process()`: the time of
   the cycle, its file not valid (returns 0 now, was -1), no channels,
-  gain 0, its source not active.
+  gain 0.
 - The recorder gets the track's input bus at its creation
   (`TAudioRecorder::create()`) and puts it in the context itself; its
   `process()` returns 0. An input change during a take does not reach that

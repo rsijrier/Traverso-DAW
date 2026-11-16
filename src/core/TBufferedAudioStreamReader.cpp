@@ -173,7 +173,6 @@ int TBufferedAudioStreamReader::init( )
     Q_ASSERT(m_refcount);
 
     TProject* project = pm().get_project();
-    m_active.store(false);
 
     // Fake the samplerate, until it's set by an AudioReader!
     if (project) {
@@ -631,7 +630,6 @@ TQueueBufferSlot* TBufferedAudioStreamReader::dequeue_from_rt_queue(TProcessCont
 {
     Q_ASSERT(m_bufferstatus.get_sync_status() != TBufferedAudioStreamStatus::QUEUE_SEEKING_TO_NEW_LOCATION);
     Q_ASSERT(m_bufferstatus.get_sync_status() != TBufferedAudioStreamStatus::QUEUE_ABOUT_TO_BE_DELETED);
-    Q_ASSERT(is_active()); // A non active read source won't process it's buffer queues so we can't ever enter this function in this state
 
     TQueueBufferSlot* slot = nullptr;
 
@@ -661,18 +659,9 @@ TBufferedAudioStreamStatus& TBufferedAudioStreamReader::get_buffer_status()
 {
     Q_ASSERT(m_channelCount > 0);
 
-    if (!is_active()) {
-        m_bufferstatus.set_fill_status(100);
-	} else {
-        m_bufferstatus.set_fill_status(100 - ((m_freeBufferSlotsQueue->size_approx() * 100) / m_slotcount));
-	}
+    m_bufferstatus.set_fill_status(100 - ((m_freeBufferSlotsQueue->size_approx() * 100) / m_slotcount));
 
     return m_bufferstatus;
-}
-
-void TBufferedAudioStreamReader::set_active(bool active)
-{
-    m_active.store(active);
 }
 
 uint TBufferedAudioStreamReader::get_file_rate() const

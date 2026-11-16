@@ -287,18 +287,6 @@ bool TAudioClip::is_playable() const
     return !m_recorder && !stopSyncDueMove;
 }
 
-void TAudioClip::set_source_active(bool active)
-{
-    if (m_readSource) {
-        m_readSource->set_active(active);
-    }
-}
-
-void TAudioClip::removed_from_track()
-{
-    m_readSource->set_active(false);
-}
-
 void TAudioClip::set_left_edge(const TTimeRef &location)
 {
     // The source start and the position change together, in one call
@@ -436,10 +424,6 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     AudioBus* bus = context.get_ringbuffer_read_bus();
 
     if (!m_isReadSourceValid) {
-        return 0;
-    }
-
-    if (!m_readSource->is_active()) {
         return 0;
     }
 

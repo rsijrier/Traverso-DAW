@@ -88,8 +88,6 @@ public :
 	int get_error() const {return m_errorCode;}
 	QString get_error_string() const;
 	int set_file(const QString& filename);
-    void set_active(bool active);
-    bool is_active() const {return m_active.load();}
 	
 	nframes_t get_nframes() const;
     uint get_file_rate() const;
@@ -115,7 +113,6 @@ private:
     int                 m_refcount;
     int                 m_errorCode;
     bool                m_silent;
-    std::atomic<bool>   m_active;
 
     TTimeRef            m_streamStart;
     TTimeRef            m_streamEnd;
