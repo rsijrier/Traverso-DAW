@@ -1842,6 +1842,21 @@ From the GPU waveform test program, clip edges in variant A (branch
   `prepare_recording()` tests whether any take runs, so takes of the
   previous recording that still write their files hide a new recording
   whose takes all failed. Count what `start_takes()` started.
+- **T173 The files of a recording that can never come back, and Discard
+  Last Recording** (Remon, 2026-11-16: its own task; the popup of Discard
+  Last Recording is very annoying). Today `TRecordingCommand` (since
+  f95a33a3, 2026-10-18) wraps the recording's undo step for three reasons:
+  one step over the starts a seek made (gone: no locate or rate change while
+  recording), the first redo that changes nothing, and the discard: when its
+  undone step leaves the stack, and with Edit > Discard Last Recording, it
+  hands the takes to `TResourcesManager::discard_takes()`, which deletes or
+  keeps the files as Recording > DiscardedTakes says, by default asking
+  (`TResourcesManager.cpp:109`, the question installed in
+  `TMainWindow.cpp:160`). Before f95a33a3 the recording's step was the plain
+  clip mutation pushed at the start (`create_command_mutate_clips()`).
+  - To decide: where the discard lives (T131, freeing what leaves the
+    project for good, is the planned home), whether the question goes, and
+    whether Discard Last Recording stays as an action.
 - **T131 Free what leaves the project for good, not at its close**
   (2026-10-13 decision, written down 2026-11-08): a clip removed from its
   track stays alive on the undo stack and in `TResourcesManager`, discarded
