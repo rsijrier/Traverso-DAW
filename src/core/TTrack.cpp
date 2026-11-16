@@ -247,10 +247,12 @@ int TTrack::get_sort_index( ) const
     return m_sortIndex;
 }
 
-void TTrack::add_input_bus(AudioBus *bus)
+// The base always sets it; TAudioTrack refuses during its take
+bool TTrack::add_input_bus(AudioBus *bus)
 {
     TRtTransaction transaction;
     set_input_bus(bus, transaction);
+    return true;
 }
 
 // The audio thread sees the new bus when the transaction is applied, at the
@@ -511,12 +513,11 @@ void TTrack::private_add_pre_send(TSend* preSend, TRtTransaction& transaction)
 
 void TTrack::add_input_bus(const QString &name)
 {
-    m_busInName = name;
-
-    AudioBus* inBus = pm().get_project()->get_capture_bus(m_busInName);
-    if (inBus) {
-        add_input_bus(inBus);
+    AudioBus* inBus = pm().get_project()->get_capture_bus(name);
+    if (inBus && !add_input_bus(inBus)) {
+        return;
     }
+    m_busInName = name;
 }
 
 void TTrack::process_post_sends(nframes_t nframes) T_REALTIME_SAFE

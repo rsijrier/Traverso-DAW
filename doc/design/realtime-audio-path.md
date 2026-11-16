@@ -112,20 +112,21 @@ published in the transaction of the user action. The audio thread reads it
 once per cycle and nothing else of that state; the GUI keeps its own
 fields (a `TLocation`, signals) as before.
 
-The example, `TAudioClip`:
+The example, `TAudioClip` (its position as one value since 2026-11-15,
+`TClipPlacement`: start, source start and length, the ends derived;
+`doc/design/clip-placement-work-order.md`):
 
 ```cpp
 struct ProcessView
 {
-    TTimeRef start;        // on the timeline
-    TTimeRef end;
-    TTimeRef sourceStart;  // where start lies in the source
+    TClipPlacement placement;  // T146: the source and the fade ranges
 };
 TRtValue<ProcessView> m_processView;
 ```
 
 - One publish path: `TAudioClip::publish_process_view()`, called by
-  `location_set()` (which every position setter ends in) and by the drop
+  `location_set()` (which `set_placement()`, the one position setter, ends
+  in) and by the drop
   (`set_as_moving(false)`). It opens a `TRtTransaction`, which joins the
   one of the user action, so an edit of several values (both edges of a cut,
   `TAudioClip::move_shared_edge()`; the source start and the start at a left edge)
@@ -145,6 +146,28 @@ TRtValue<ProcessView> m_processView;
   (T147).
 - Copying the view inline into the clip instead of a snapshot: only after
   a measurement (Remon, work order of 2026-11-12).
+
+### 2.3 Cross-thread events after a transaction (Remon, 2026-11-15)
+
+The message queue is already event-driven: what must follow once the
+audio thread applied a transaction is a plain event posted after the
+transaction closed. The queues are first in, first out, so the event's
+task runs after the batch's steps and its worker callback after the
+batch's callback; the callback only emits a signal, and a queued slot in
+the GUI thread continues (request, signal, continue, as `TSheet`'s
+`transportStopped`).
+
+The rule: never post an event of your own while a `TRtTransaction` is
+open; only the outermost commit posts then. An event posted inside an
+open transaction overtakes that transaction's batch, which the commit
+posts later. The object whose signal a callback emits outlives the audio
+thread's use of the project (the recording session goes with its sheet,
+after the project left the device). Tested in
+`tests/audioruntime/test_rt_event_order.cpp`. What needs "after the audio
+thread applied it" first looks for a step in the batch itself: a step is
+deleted in the worker after the batch was applied, so its destructor can
+hand work on (`TRecordingSession::InputsToEnd`: the writers' end of input
+to the write scheduler).
 
 ## 3. Markers
 

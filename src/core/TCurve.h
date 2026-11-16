@@ -74,9 +74,6 @@ public:
     // Set functions
     void set_sheet(TSession* sheet);
 
-    void set_start_offset(TTimeRef offset) {m_startoffset = offset;}
-    TTimeRef get_start_offset() const {return m_startoffset;}
-
 private :
     TSession* m_session{};
     QList<TCurveNode*>          m_nodes;
@@ -84,7 +81,6 @@ private :
     TCurveLookupCache           m_guiLookupCache;
     TCurveLookupCache           m_rtLookupCache;
     double          m_defaultValue{};
-    TTimeRef		m_startoffset;
 
     std::shared_ptr<const TCurveSnapshot> create_snapshot() const;
     void private_add_node(TCurveNode* node, TRtTransaction& transaction);

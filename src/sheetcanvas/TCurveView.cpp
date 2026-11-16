@@ -55,7 +55,6 @@ TCurveView::TCurveView(TSheetView* sv, TViewItem *parentViewItem, TCurve* curve)
 
     m_blinkColorDirection = 1;
     m_blinkingNode = nullptr;
-    m_startoffset = TTimeRef();
 
     for (TCurveNode* node : m_curve->get_nodes()) {
         add_curvenode_view(node);
@@ -140,7 +139,7 @@ void TCurveView::paint( QPainter * painter, const QStyleOptionGraphicsItem * opt
     // it, so nodes closer together than a pixel stay visible.
     const double scale = double(m_sv->timeref_scalefactor);
     std::vector<TCurveColumn> columns(static_cast<size_t>(pixelcount));
-    m_curve->get_columns(xstart * scale + double(m_startoffset.universal_frame()), scale, pixelcount, columns.data());
+    m_curve->get_columns(xstart * scale + double(m_placement.sourceStart.universal_frame()), scale, pixelcount, columns.data());
 
     // Not reduced: the time to paint a line depends on the pixels it covers,
     // not on its number of points
@@ -329,7 +328,7 @@ TCommand* TCurveView::add_node()
 
     emit curveModified();
 
-    double when = point.x() * double(m_sv->timeref_scalefactor) + m_startoffset.universal_frame();
+    double when = point.x() * double(m_sv->timeref_scalefactor) + m_placement.sourceStart.universal_frame();
     double value = (m_boundingRect.height() - point.y()) / m_boundingRect.height();
 
     TCurveNode* node = new TCurveNode(m_curve, when, value);
@@ -396,13 +395,13 @@ TCommand* TCurveView::drag_node()
     }
 
     // The nodes are in source time, the clip's length is relative to its start
-    const TTimeRef clipEnd = TTimeRef(boundingRect().width() * m_sv->timeref_scalefactor) + m_startoffset;
+    const TTimeRef clipEnd = TTimeRef(boundingRect().width() * m_sv->timeref_scalefactor) + m_placement.sourceStart;
     if (clipEnd < max) {
         max = clipEnd;
     }
 
-    if ((min - get_start_offset()) < TTimeRef()) {
-        min = get_start_offset();
+    if ((min - source_start()) < TTimeRef()) {
+        min = source_start();
     }
 
     TTimeRef startLocation = TTimeRef(selectedNodes.first()->get_when());
@@ -496,9 +495,14 @@ void TCurveView::load_theme_data()
     TCurveView::calculate_bounding_rect();
 }
 
-void TCurveView::set_start_offset(const TTimeRef &offset)
+void TCurveView::set_clip_placement(const TClipPlacement& placement)
 {
-    m_startoffset = offset;
+    m_placement = placement;
+}
+
+TTimeRef TCurveView::to_timeline_location(const TCurveNode* node) const
+{
+    return m_placement.to_timeline_location(TTimeRef(node->get_when()));
 }
 
 bool TCurveView::has_nodes() const
@@ -559,11 +563,9 @@ TCommand* TCurveView::toggle_select_all_nodes()
 
 TCurveNodeView* TCurveView::get_node_view_before(TTimeRef location) const
 {
-    TTimeRef curveStartOffset = m_curve->get_start_offset();
-
     for (int i = m_nodeViews.size() - 1; i>=0; --i) {
         TCurveNodeView* nodeview = m_nodeViews.at(i);
-        TTimeRef absoluteLocation = TTimeRef(nodeview->get_curve_node()->get_when()) + curveStartOffset;
+        TTimeRef absoluteLocation = to_timeline_location(nodeview->get_curve_node());
         if (absoluteLocation < location) {
             return nodeview;
         }
@@ -574,10 +576,8 @@ TCurveNodeView* TCurveView::get_node_view_before(TTimeRef location) const
 
 TCurveNodeView* TCurveView::get_node_view_after(TTimeRef location) const
 {
-    TTimeRef curveStartOffset = m_curve->get_start_offset();
-
     foreach(TCurveNodeView* nodeview, m_nodeViews) {
-        TTimeRef absoluteLocation = TTimeRef(nodeview->get_curve_node()->get_when()) + curveStartOffset;
+        TTimeRef absoluteLocation = to_timeline_location(nodeview->get_curve_node());
         if (absoluteLocation > location) {
             return nodeview;
         }

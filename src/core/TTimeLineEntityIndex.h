@@ -44,8 +44,8 @@
  *     // found == {clipA}: the walk starts at 26 s - 30 s (the longest, A),
  *     // checks A, B and C, and stops at D, which starts after 26 s
  *
- * Users: TAudioTrack. Planned: the markers (TTimeLineMarker) and the snap
- * list (doc/ahead-of-use.md).
+ * Users: TAudioTrack. Planned: the markers, and video and text clips (with
+ * TClip) (doc/ahead-of-use.md).
  */
 template <class Entity>
 class TTimeLineEntityIndex
@@ -135,6 +135,45 @@ public:
                             }
                         });
         return found;
+    }
+
+    // Navigation: the next or previous one in timeline order, also at an
+    // equal start (equal starts in the order they came). The entity is in
+    // the index
+    Entity* after(const Entity* entity) const
+    {
+        const auto at = std::find(m_entities.begin(), m_entities.end(), entity);
+        Q_ASSERT(at != m_entities.end());
+        return at + 1 != m_entities.end() ? *(at + 1) : nullptr;
+    }
+    Entity* before(const Entity* entity) const
+    {
+        const auto at = std::find(m_entities.begin(), m_entities.end(), entity);
+        Q_ASSERT(at != m_entities.end());
+        return at != m_entities.begin() ? *(at - 1) : nullptr;
+    }
+
+    // Edges: the entity that ends exactly at t, or starts exactly at t,
+    // whatever lies between; of several the first in the order
+    Entity* ending_at(const TTimeRef& t) const
+    {
+        Entity* found = nullptr;
+        // The window at t holds every entity that ends at t (its edges are
+        // in)
+        TTimeLineSearch::window(m_entities.data(), m_entities.size(), t, t, m_longest,
+                        [](const Entity* entity) { return entity->location().get_start(); },
+                        [](const Entity* entity) { return entity->location().get_end(); },
+                        [&found, &t](Entity* entity) T_REALTIME_SAFE {
+                            if (!found && entity->location().get_end() == t) {
+                                found = entity;
+                            }
+                        });
+        return found;
+    }
+    Entity* starting_at(const TTimeRef& t) const
+    {
+        const std::size_t i = first_at_or_after(t);
+        return i < m_entities.size() && start_of(m_entities[i]) == t ? m_entities[i] : nullptr;
     }
 
     // The latest end of all entities, zero when there is none. Not the end

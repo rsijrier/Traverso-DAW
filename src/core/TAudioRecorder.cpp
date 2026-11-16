@@ -50,7 +50,7 @@ std::unique_ptr<TAudioRecorder> TAudioRecorder::create(const QString& dir, const
     // It builds the peaks while it writes, so the take shows its waveform as
     // it records
     writer->set_process_peaks(true);
-    writer->set_recording(true);
+    writer->start_recording();
     writer->set_frames_to_drop(compensation);
 
     return std::unique_ptr<TAudioRecorder>(new TAudioRecorder(std::move(writer), inputBus, compensation, device.rate));
@@ -85,10 +85,9 @@ int TAudioRecorder::process(TProcessContext& context) T_REALTIME_SAFE
     return 0;
 }
 
-void TAudioRecorder::finish_file()
+void TAudioRecorder::set_finishing()
 {
     Q_ASSERT(!m_finishing);
-    m_writer->set_recording(false);
     m_finishing = true;
 }
 

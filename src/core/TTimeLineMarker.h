@@ -27,7 +27,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QDomNode>
 
 class TTimeLineRuler;
-class TLocation;
 
 class TTimeLineMarker final : public TContextItem, public TTimeLineEntity
 {
@@ -82,12 +81,18 @@ public:
     int get_index() {return m_index;}
 
     void move_to_location(const TTimeRef& newStartLocation) final;
+    const TLocation& location() const T_REALTIME_SAFE override { return m_location; }
+    // Drag state, not the range: goes with the controllers branch (the drag
+    // action tells the snap list what is dragged)
+    void set_snappable(bool snappable);
 
 public slots:
     void set_when (const TTimeRef& when);
 
 private:
     friend class TObjectFactory;
+    // Where it is: a point, start = end (the contract)
+    TLocation m_location;
     MarkerId m_objectId;
     TTimeLineRuler* m_timeline;
     QString	m_description,

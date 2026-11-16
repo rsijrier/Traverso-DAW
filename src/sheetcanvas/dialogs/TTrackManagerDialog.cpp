@@ -101,6 +101,8 @@ TTrackManagerDialog::TTrackManagerDialog(TTrack *track, QWidget *parent)
     TAudioTrack* audiotrack = qobject_cast<TAudioTrack*>(m_track);
     if (audiotrack) {
         connect(audiotrack, &TAudioTrack::armedChanged, this, &TTrackManagerDialog::update_track_status_buttons);
+        connect(audiotrack, &TAudioTrack::recordingTakeChanged, this, &TTrackManagerDialog::update_input_button);
+        update_input_button();
     } else {
         recordButton->hide();
     }
@@ -124,6 +126,12 @@ TTrackManagerDialog::~TTrackManagerDialog()
     delete m_routingOutputMenu;
     delete m_preSendsMenu;
 
+}
+
+void TTrackManagerDialog::update_input_button()
+{
+    auto* audioTrack = qobject_cast<TAudioTrack*>(m_track);
+    routingInputButton->setEnabled(!audioTrack || !audioTrack->is_recording_take());
 }
 
 void TTrackManagerDialog::create_routing_input_menu()

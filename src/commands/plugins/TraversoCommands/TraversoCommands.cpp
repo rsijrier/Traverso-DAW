@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TProject.h"
 #include "TProjectManager.h"
 #include "TSheet.h"
+#include "TSelectionService.h"
 #include "TBusTrack.h"
 #include "TInputEventDispatcher.h"
 #include "TShortCutFunction.h"
@@ -531,7 +532,7 @@ TCommand* TraversoCommands::create(QObject* obj, TActionId action, QVariantList 
 
         auto group = new TFaderGroupCommand(contextItem, audioProcessingNode, name);
 
-        if (clip && clip->is_selected()) {
+        if (clip && clip->get_sheet()->get_selection_service()->is_selected(clip->object_id())) {
 
             QList<TAudioClip* > selection;
             clip->get_sheet()->get_audioclip_manager()->get_selected_clips(selection);
@@ -752,8 +753,9 @@ TCommand* TraversoCommands::create(QObject* obj, TActionId action, QVariantList 
             return nullptr;
         }
 
+        const bool selected = audioClip->get_sheet()->get_selection_service()->is_selected(audioClip->object_id());
         QList<TAudioClip* > clips;
-        if (audioClip->is_selected()) {
+        if (selected) {
             audioClip->get_sheet()->get_audioclip_manager()->get_selected_clips(clips);
         } else {
             clips.append(audioClip);
@@ -763,7 +765,7 @@ TCommand* TraversoCommands::create(QObject* obj, TActionId action, QVariantList 
         // its own (it is a hold's part). A clip whose gain does not change,
         // also after clamping, stays out: its prepare_actions() would make the
         // group refuse
-        CommandGroup* group = new CommandGroup(audioClip, audioClip->is_selected() ? tr("Normalize Selected Clips") : tr("AudioClip: Normalize"));
+        CommandGroup* group = new CommandGroup(audioClip, selected ? tr("Normalize Selected Clips") : tr("AudioClip: Normalize"));
         int changed = 0;
         for (TAudioClip* clip : std::as_const(clips)) {
             auto command = new TFaderCommand(clip, clip->audio(), QVariantList());

@@ -415,7 +415,7 @@ void ClipTreeItem::clip_state_changed()
 	}
 	
 	QString start = TTimeRef::timeref_to_ms(m_clip->get_source_start_location());
-	QString end = TTimeRef::timeref_to_ms(m_clip->get_source_end_location());
+	QString end = TTimeRef::timeref_to_ms(m_clip->placement().source_end());
 		
 	setText(0, m_clip->get_name());
 	setText(1, TTimeRef::timeref_to_ms(m_clip->get_length()));

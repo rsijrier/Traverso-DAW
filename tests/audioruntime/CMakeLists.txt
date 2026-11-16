@@ -39,3 +39,10 @@ add_test(NAME audio_device COMMAND traverso_audio_device_test)
 add_executable(traverso_rt_transaction_test test_rt_transaction.cpp)
 target_link_libraries(traverso_rt_transaction_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME rt_transaction COMMAND traverso_rt_transaction_test)
+
+# Headless test of the event order through the message queue: an event
+# posted after a transaction closed comes after its batch, in the audio
+# thread and in the worker, and its signal reaches the GUI queued, in order
+add_executable(traverso_rt_event_order_test test_rt_event_order.cpp)
+target_link_libraries(traverso_rt_event_order_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME rt_event_order COMMAND traverso_rt_event_order_test)

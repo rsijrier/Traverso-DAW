@@ -68,7 +68,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *   add_group(), remove_group(), add_stream(), remove_stream(), the meters.
  *   remove_stream() waits until the scheduler thread let go of the stream:
  *   at once, or after the step it has running.
- * - any thread: add_idle_task() and the setters (atomics, or the request
+ * - any thread: add_idle_task(), end_input() and the setters (atomics, or the request
  *   lock for a moment).
  * - scheduler thread: dispatch(); it alone has the streams, the tasks, the
  *   groups' seeks, the planner and what runs, in plain variables. It blocks
@@ -146,6 +146,14 @@ public:
     // driver: its next step starts once its step before reported.
     void add_idle_task(std::unique_ptr<TIOIdleTask> task);
 
+    // Any thread. The stream's input ends: a writer gets nothing more to
+    // write and completes its file. Handed to the stream on the scheduler
+    // thread (TIOStream::input_ended()), at the next dispatch or once its
+    // step that runs is done, so only the scheduler's side changes the
+    // stream's state. A stream the scheduler no longer has is passed over:
+    // its owner took it out first (a project's close)
+    void end_input(TIOStream* stream);
+
     // Any thread. The output rate takes effect at a stream's next seek (the
     // owner seeks after changing it), the resampler at the next dispatch (or
     // after the step that runs), for every stream at the rate it reads at.
@@ -220,6 +228,7 @@ private:
         bool seek{false};               // its seek step is to come
         bool inFlight{false};           // a step of it runs
         bool resamplerPending{false};   // a new resampler, for after the step that runs
+        bool inputEndPending{false};    // its input ended, for after the step that runs
         quint64 stepTick{~quint64(0)};  // the tick of its last refill step
         Removal* removal{nullptr};      // removed once the step that runs is done
     };
@@ -267,6 +276,7 @@ private:
     std::vector<StreamWork> m_streamsToAdd;
     std::vector<Removal*> m_removals;
     std::vector<std::unique_ptr<TIOIdleTask>> m_tasksToAdd;
+    std::vector<TIOStream*> m_inputsToEnd;
 
     // The steps that are done
     std::mutex m_reportsMutex;

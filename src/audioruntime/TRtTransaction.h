@@ -9,7 +9,11 @@
 
 #include "TRealTime.h"
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <vector>
+
+class QObject;
 
 class TRtTransaction;
 
@@ -79,6 +83,13 @@ private:
  * A publishable destroyed before the commit leaves the transaction
  * (~TRtPublishable()): what it changed is not published.
  *
+ * What must follow once the audio thread applied a transaction (freeing what
+ * it let go of, finishing a file) is a plain event posted after the
+ * transaction closed: the queue is first in, first out, so its task and its
+ * callback come after the batch's (TAudioThreadMessageQueue). Never post an
+ * event of your own while a transaction is open: it would overtake that
+ * transaction's batch, which the outermost commit posts later.
+ *
  * The event is always posted, never applied in the GUI thread: the audio
  * thread runs from the start of the application until its end (Traverso
  * starts the dummy driver, TAudioDevice falls back to it), and while the
@@ -110,6 +121,8 @@ private:
     static void withdraw(TRtPublishable* publishable);
     void commit();
 
-    TRtTransaction*         m_outer{nullptr};
-    QList<TRtPublishable*>  m_toPublish;
+    TRtTransaction* outermost();
+
+    TRtTransaction*            m_outer{nullptr};
+    QList<TRtPublishable*>     m_toPublish;
 };

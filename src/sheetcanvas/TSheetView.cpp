@@ -1057,7 +1057,7 @@ void TSheetView::browse_to_curve_node_view(TCurveNodeView *nodeView)
 	activeList.append(acv->get_audio_track_view());
 	activeList.append(this);
 
-    set_canvas_cursor_location(TTimeRef(nodeView->get_curve_node()->get_when()) + curveView->get_curve()->get_start_offset(),
+    set_canvas_cursor_location(curveView->to_timeline_location(nodeView->get_curve_node()),
 			   nodeView->scenePos().y() + nodeView->boundingRect().height() / 2);
 
     m_contextPointer->set_active_context_items_by_keyboard_input(activeList);

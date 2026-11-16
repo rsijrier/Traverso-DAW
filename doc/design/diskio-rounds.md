@@ -64,7 +64,7 @@ thread (`run()`):
 |---|---|---|---|
 | Audio thread | `tick()`; a group's `set_transport_location()`, `request_seek()`, `set_playing()`; it reads or writes the rings of the streams it processes | nothing of the scheduler | never: atomics, the wake's `signal()`, the streams' lock-free slot queues |
 | Owner thread (GUI) | the constructor, `start()`, the destructor; `add_group()`, `remove_group()`, `add_stream()`, `remove_stream()`; a group's `set_recording()`, `set_idle_limit()`; the meters | a stream before `add_stream()` and after `remove_stream()` returned; its group | on the request lock for a moment; `remove_stream()` until the scheduler let go of the stream (at once, or once its step that runs is done) |
-| Any thread | `add_idle_task()`; the setters (rate, resampler, buffer size, idle limit) | — | on the request lock for a moment |
+| Any thread | `add_idle_task()`; `end_input()` (a writer's input ended: told to the stream on the scheduler thread, never while its step runs); the setters (rate, resampler, buffer size, idle limit) | — | on the request lock for a moment |
 | Scheduler thread | `dispatch()`: the requests, the reports, the plan, starting steps; `disk_state()`, `set_output_rate_and_resampler()` and `retire()` of streams whose step does not run; `retire()` of tasks | the records of the streams, tasks and groups' seeks, the planner, what runs | on the wake only |
 | Worker threads (the scheduler's pool) | `step()` of one stream or one task, then the report | that stream or task during its step | on disk IO |
 

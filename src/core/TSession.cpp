@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include "Debugger.h"
 #include "TFloatCompare.h"
+#include "TInformUser.h"
 #include <qpoint.h>
 
 TSession::TSession(TAudioDevice& device)
@@ -452,6 +453,18 @@ TCommand* TSession::toggle_arm()
 		if (track->armed()) hasArmed = true;
 	}
 
+	// Disarming every track: refused as a whole while one of them records,
+	// with one message. The check is disarm()'s (is_recording_take(), the
+	// same thread), so a track that gets here does not refuse a second time
+	if (hasArmed) {
+		for (TAudioTrack* track : m_audioTracks.gui_items()) {
+			if (track->is_recording_take()) {
+				tInformUser().information(tr("The tracks cannot be disarmed while %1 records").arg(track->get_name()));
+				return nullptr;
+			}
+		}
+	}
+
 	foreach(TAudioTrack* track, m_audioTracks.gui_items()) {
 		if (hasArmed) {
 			track->disarm();
@@ -493,6 +506,17 @@ TCommand* TSession::add_track(TTrack* track, bool historable)
 
 TCommand* TSession::remove_track(TTrack* track, bool historable)
 {
+    // Its take would lose its track (T163), also while the take finishes its
+    // file (the clip and the take's end need the track): the sheet's
+    // recording session knows. Also from a work sheet, which shares the
+    // sheet's tracks
+    if (auto* audioTrack = qobject_cast<TAudioTrack*>(track);
+        audioTrack && audioTrack->get_sheet()->has_take_on(audioTrack)) {
+        tInformUser().information(tr("Track %1 cannot be removed while it records or its recording is written")
+                                      .arg(track->get_name()));
+        return nullptr;
+    }
+
     if (m_parentSession) {
         TRtTransaction transaction;
         private_remove_track(track, transaction);
@@ -533,6 +557,12 @@ void TSession::private_add_track(TTrack* track, TRtTransaction& transaction)
 
 void TSession::private_remove_track(TTrack* track, TRtTransaction& transaction)
 {
+	// Every path here is closed during a take: remove_track() refuses, and
+	// there is no undo or redo then (TProject::undo_refused())
+	Q_ASSERT_X(!(track->get_type() == TTrack::AUDIO
+	             && qobject_cast<TAudioTrack*>(track)->get_sheet()->has_take_on(qobject_cast<TAudioTrack*>(track))),
+	           "TSession::private_remove_track", "a track removed during its take");
+
 	switch(track->get_type()) {
     case TTrack::AUDIO:
         m_audioTracks.remove(qobject_cast<TAudioTrack*>(track), transaction);

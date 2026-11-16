@@ -55,6 +55,11 @@ TTimeLineMarker::TTimeLineMarker(TTimeLineRuler * tl, const QDomNode& node)
     set_state(node);
 }
 
+void TTimeLineMarker::set_snappable(bool snappable)
+{
+    m_location.set_snappable(snappable);
+}
+
 void TTimeLineMarker::move_to_location(const TTimeRef& newStartLocation)
 {
     m_location.set_range(newStartLocation, newStartLocation);

@@ -37,7 +37,9 @@ add_library(traversocore STATIC
     TRecordingLatency.h
     TRecordingSettings.h TRecordingSettings.cpp
     TAudioRecorder.h TAudioRecorder.cpp
-    TRecordingCommand.h TRecordingCommand.cpp
+    TAudioTake.h TAudioTake.cpp
+    TTakeName.h TTakeName.cpp
+    TRecordingSession.h TRecordingSession.cpp
     TBusTrack.cpp
     TSend.cpp
     TRoutingGraph.h
@@ -66,7 +68,9 @@ add_library(traversocore STATIC
     TActions.h
     TUndoCommand.h
     TViewPortScroller.h TViewPortScroller.cpp
-    TTimeLineEntity.h TTimeLineEntity.cpp
+    TTimeLineEntity.h
+    TClipPlacement.h TClipPlacement.cpp
+    TClipPosition.h TClipPosition.cpp
     TTimeLineEntityIndex.h
     TTimeLineSearch.h
     TSelectionService.h TSelectionService.cpp

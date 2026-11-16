@@ -178,6 +178,9 @@ private:
     QToolBar*               m_sessionTabsToolbar;
     QAction*		m_snapAction{};
     QAction*		m_followAction{};
+    // Disabled while a take records or finishes its file (update_undo_enabled())
+    QAction*		m_undoAction{};
+    QAction*		m_redoAction{};
     QMenu*			m_encodingMenu{};
     QMenu*			m_resampleQualityMenu{};
     QList<QAction*>         m_projectMenuToolbarActions;
@@ -265,7 +268,9 @@ private slots:
 
     TCommand* undo();
     TCommand* redo();
-    void discard_last_recording();
+    // No undo or redo while a take records or finishes its file: the undo
+    // controls are disabled then (TProject::undo_refused())
+    void update_undo_enabled();
 
 };
 

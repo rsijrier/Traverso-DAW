@@ -271,12 +271,15 @@ void TBufferedAudioStreamWriter::set_process_peaks(bool process)
     m_peakChannels.assign(m_channelCount, nullptr);
 }
 
-void TBufferedAudioStreamWriter::set_recording(bool rec)
+void TBufferedAudioStreamWriter::start_recording()
 {
-    m_isRecording = rec;
-    if (rec) {
-        m_peaksAreRead = true;
-    }
+    m_isRecording = true;
+    m_peaksAreRead = true;
+}
+
+void TBufferedAudioStreamWriter::input_ended()
+{
+    m_isRecording = false;
 }
 
 TBufferedAudioStreamStatus& TBufferedAudioStreamWriter::get_buffer_status()

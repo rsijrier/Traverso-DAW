@@ -21,16 +21,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include "TAudioTrack.h"
 #include "TObjectFactory.h"
-#include "TSplitableTimeLineEntity.h"
 
 #include <QDomElement>
 #include <QDomNode>
 
 #include <algorithm>
-#include <QUuid>
 
 #include "TSheet.h"
-#include "TProject.h"
 #include "TAudioClip.h"
 #include "TAudioRecorder.h"
 #include "TAudioClipManager.h"
@@ -41,6 +38,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TProjectManager.h"
 #include "TResourcesManager.h"
 #include "TLocation.h"
+#include "TLog.h"
 #include "Debugger.h"
 
 
@@ -152,6 +150,14 @@ int TAudioTrack::set_state( const QDomNode & node )
                 clipNode = clipNode.nextSibling();
                 continue;
             }
+            // A clip saved with length 0 has nothing to play: skipped (Remon,
+            // 2026-11-15). It stays in the project's resources, on no track
+            if (clip->get_length() == TTimeRef::zero()) {
+                TLOG_W("project", "track {}: clip {} has length 0 in the project file, not loaded",
+                       m_name.toStdString(), clipElement.attribute("clip").toStdString());
+                clipNode = clipNode.nextSibling();
+                continue;
+            }
 
             clip->set_track(this);
             clip->attach_to_sheet();
@@ -172,7 +178,6 @@ int TAudioTrack::set_state( const QDomNode & node )
 }
 
 
-
 int TAudioTrack::arm()
 {
     PENTER;
@@ -184,72 +189,40 @@ int TAudioTrack::arm()
 int TAudioTrack::disarm()
 {
     PENTER;
+    if (is_recording_take()) {
+        tInformUser().information(tr("Track %1 cannot be disarmed while it records").arg(get_name()));
+        return 0;
+    }
     set_armed(false);
     return 1;
 }
+
 
 bool TAudioTrack::armed() T_REALTIME_SAFE
 {
     return m_isArmed;
 }
 
-TAudioClip* TAudioTrack::new_take(QString& fileName)
+int TAudioTrack::next_take_number()
 {
-    PENTER2;
-
-    if(!m_isArmed) {
-        return nullptr;
-    }
-
-    if (!get_input_bus()) {
-        tInformUser().critical(tr("Unable to Record to AudioTrack"));
-        tInformUser().warning(tr("AudioDevice doesn't have this Capture Bus: %1 (Track %2)").
-                       arg(m_busInName, QString::fromStdString(object_id().to_string())) );
-        return nullptr;
-    }
-
-    const int take = ++m_numtakes;
-    const QString name = m_sheet->get_name() + "-" + m_name + "-take-" + QString::number(take);
-
-    // <12 hex of the project's UUID>-<song 5 hex>-<track 5 hex>-<take 4 digits>
-    // (doc/design/object-ids.md); the writer adds the extension of the format
-    const QUuid uuid = m_sheet->get_project()->get_uuid();
-    Q_ASSERT(!uuid.isNull());
-    fileName = QString("%1-%2-%3-%4")
-                   .arg(uuid.toString(QUuid::Id128).left(12))
-                   .arg(m_sheet->object_id().sequence(), 5, 16, QChar('0'))
-                   .arg(object_id().sequence(), 5, 16, QChar('0'))
-                   .arg(take, 4, 10, QChar('0'));
-
-    TAudioClip* clip = resources_manager()->new_audio_clip(name);
-    clip->set_track(this);
-    clip->attach_to_sheet();
-    clip->move_to_location(m_sheet->get_transport_location());
-
-    return clip;
+    return ++m_numtakes;
 }
 
-void TAudioTrack::attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction)
+void TAudioTrack::start_take(TAudioRecorder* recorder, TRtTransaction& transaction)
 {
     Q_ASSERT(recorder && !m_recorder);
     m_recorder = recorder;
     build_process_callbacks(transaction);
+    emit recordingTakeChanged();
 }
 
-void TAudioTrack::detach_recorder(TRtTransaction& transaction)
+void TAudioTrack::stop_take(TRtTransaction& transaction)
 {
     m_recorder = nullptr;
     build_process_callbacks(transaction);
+    emit recordingTakeChanged();
 }
 
-void TAudioTrack::take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction)
-{
-    Q_ASSERT(clip->get_track() == this);
-    // The finished take plays: into the clip schedule, in the transaction that
-    // also detaches the recorder
-    clip->take_file_written(source);
-    clip_playability_changed(transaction);
-}
 
 void TAudioTrack::set_armed( bool armed )
 {
@@ -269,8 +242,12 @@ void TAudioTrack::set_armed( bool armed )
     emit armedChanged(m_isArmed);
 }
 
-void TAudioTrack::add_input_bus(AudioBus *bus)
+bool TAudioTrack::add_input_bus(AudioBus *bus)
 {
+    if (is_recording_take()) {
+        tInformUser().information(tr("The input of track %1 cannot change while it records").arg(get_name()));
+        return false;
+    }
     //        if (m_inputBus/* && m_isArmed*/) {
     //                for (int i=0; i<m_inputBus->get_channel_count(); i++) {
     //                        m_inputBus->get_channel(i)->remove_monitor(m_vumonitors.at(i));
@@ -283,7 +260,7 @@ void TAudioTrack::add_input_bus(AudioBus *bus)
     //                        }
     //                }
     ////        }
-    TTrack::add_input_bus(bus);
+    return TTrack::add_input_bus(bus);
 }
 
 //
@@ -387,26 +364,6 @@ TAudioClip* TAudioTrack::get_clip_after(const TTimeRef& pos) const
     return m_clips.first_starting_after(pos);
 }
 
-TAudioClip *TAudioTrack::get_audio_clip_after(TAudioClip *audioClip) const
-{
-    const auto at = std::find(sorted_clips().begin(), sorted_clips().end(), audioClip);
-    if (at != sorted_clips().end() && at + 1 != sorted_clips().end()) {
-        return *(at + 1);
-    }
-
-    return nullptr;
-}
-
-TAudioClip *TAudioTrack::get_audio_clip_before(TAudioClip *audioClip) const
-{
-    const auto at = std::find(sorted_clips().begin(), sorted_clips().end(), audioClip);
-    if (at != sorted_clips().end() && at != sorted_clips().begin()) {
-        return *(at - 1);
-    }
-
-    return nullptr;
-}
-
 
 TAudioClip* TAudioTrack::get_clip_before(const TTimeRef& pos) const
 {
@@ -417,6 +374,16 @@ TAudioClip* TAudioTrack::get_clip_before(const TTimeRef& pos) const
 TAudioClip *TAudioTrack::get_clip_at_location(const TTimeRef &location) const
 {
     return m_clips.first_covering(location);
+}
+
+TAudioClip* TAudioTrack::get_clip_ending_at(const TTimeRef& t) const
+{
+    return m_clips.ending_at(t);
+}
+
+TAudioClip* TAudioTrack::get_clip_starting_at(const TTimeRef& t) const
+{
+    return m_clips.starting_at(t);
 }
 
 void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transaction)

@@ -155,13 +155,6 @@ TMainWindow::TMainWindow()
 
     m_instance = this;
 
-    // Core asks through this whether the files of undone recording takes
-    // may go (TResourcesManager::discard_takes())
-    pm().set_discard_question([this](const QString& question) {
-        return QMessageBox::question(this, tr("Discarded Recording"), question, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-               == QMessageBox::Yes;
-    });
-
     setWindowTitle("Traverso");
     setMinimumSize(400, 300);
     setWindowIcon(QPixmap(":/ui/app/app-logo.svg"));
@@ -430,9 +423,11 @@ void TMainWindow::set_project(TProject* project)
     if ( m_project ) {
         connect(m_project, &TProject::projectLoadFinished, this, &TMainWindow::project_load_finished);
         connect(m_project, &TProject::projectLoadStarted, this, &TMainWindow::project_load_started);
+        connect(m_project, &TProject::recordingTakesChanged, this, &TMainWindow::update_undo_enabled);
 
         setWindowTitle(project->get_title() + " - Traverso");
         set_project_actions_enabled(true);
+        update_undo_enabled();
 
     } else {
         m_welcomeWidget->setFocus(Qt::MouseFocusReason);
@@ -848,6 +843,7 @@ void TMainWindow::create_menus()
 
     // Undo
     action = editMenu->addAction(tr("Undo"));
+    m_undoAction = action;
     m_projectMenuToolbarActions.append(action);
     action->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::EditUndo, QIcon(QStringLiteral(":/undo"))));
     action->setShortcut(QKeySequence::Undo);
@@ -856,16 +852,12 @@ void TMainWindow::create_menus()
 
     // Redo
     action = editMenu->addAction(tr("Redo"));
+    m_redoAction = action;
     m_projectMenuToolbarActions.append(action);
     action->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::EditRedo, QIcon(QStringLiteral(":/redo"))));
     action->setShortcut(QKeySequence::Redo);
     m_editToolBar->addAction(action);
     connect(action, &QAction::triggered, this, &TMainWindow::redo);
-
-    // Undo the last recording for good, its takes discarded
-    action = editMenu->addAction(tr("Discard Last Recording"));
-    m_projectMenuToolbarActions.append(action);
-    connect(action, &QAction::triggered, this, &TMainWindow::discard_last_recording);
 
     editMenu->addSeparator();
     m_editToolBar->addSeparator();
@@ -2008,21 +2000,28 @@ void TMainWindow::reset_vu_levels_peak_hold_value()
 
 TCommand* TMainWindow::undo()
 {
+    if (m_project && m_project->undo_refused()) {
+        return nullptr;
+    }
     TContextItem::get_undogroup()->undo();
-    return 0;
+    return nullptr;
 }
 
 TCommand* TMainWindow::redo()
 {
+    if (m_project && m_project->undo_refused()) {
+        return nullptr;
+    }
     TContextItem::get_undogroup()->redo();
-    return 0;
+    return nullptr;
 }
 
-void TMainWindow::discard_last_recording()
+void TMainWindow::update_undo_enabled()
 {
-    auto* sheet = m_project ? dynamic_cast<TSheet*>(m_project->get_current_session()) : nullptr;
-    if (!sheet || !sheet->discard_last_recording()) {
-        tInformUser().information(tr("Nothing to discard: the last edit is not a recording"));
-    }
+    // The history view sets the stack's index itself: disabled as well
+    const bool enabled = m_project && !m_project->has_recording_takes();
+    m_undoAction->setEnabled(enabled);
+    m_redoAction->setEnabled(enabled);
+    m_historyWidget->setEnabled(enabled);
 }
 

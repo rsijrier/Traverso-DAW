@@ -25,11 +25,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QDomDocument>
 #include <QDomNode>
 
-#include <memory>
 #include <type_traits>
 
 #include "TAudioProcessingNode.h"
 #include "TClip.h"
+#include "TClipPlacement.h"
+#include "TClipPosition.h"
 #include "TProcessContext.h"
 #include "TRtList.h"
 #include "TRtValue.h"
@@ -60,7 +61,7 @@ class TRtTransaction;
 //
 // What the audio thread reads of it:
 //   - its position through m_processView (ProcessView, published per user
-//     action), never m_location;
+//     action), never m_position;
 //   - its fades (m_fades), its node (m_audio) and its read source.
 //     The last two are still plain GUI fields: T145 (the gain), T146 (the
 //     source), clip plan step 5 (m_track); doc/status.md.
@@ -85,7 +86,9 @@ public:
     // Its id is TClip's; a copy is a new clip with an id of its own
     using IdTag = AudioClipTag;
 
-    // The file it reads, through a stream reader (the disk side of playback)
+    // The file it reads, through a stream reader (the disk side of playback).
+    // The placement stays as it is: the reader is given it. A caller that
+    // wants the whole file says so with set_placement()
     void set_audio_source(TBufferedAudioStreamReader* source);
     // Makes this the clip of a take that is being recorded
     // (doc/design/audio-recorder.md).
@@ -95,14 +98,17 @@ public:
     //   - It is not in the clip schedule while it has the recorder.
     // Called before its source is set: the source has no file until
     // take_file_written(), so there is no file waveform meanwhile.
-    void start_take(const TAudioRecorder* recorder);
+    void become_take(const TAudioRecorder* recorder);
     // The take's file is written.
     //   - The clip lets go of its recorder and reads the whole file through
     //     source.
-    //   - TAudioTrack::take_file_written() then puts it in the clip schedule.
+    //   - Its track's clip schedule takes it in after this, in the same
+    //     transaction (the take's clip creator, TSheet::recording_services()).
     void take_file_written(TBufferedAudioStreamReader* source);
-    // GUI thread. The recorder while the take records or finishes, else nullptr
-    const TAudioRecorder* recorder() const { return m_recorder; }
+    // GUI thread. Its take records: the recorder runs
+    bool is_recording() const;
+    // GUI thread. Its take stopped recording and its file is being completed
+    bool is_take_finishing() const;
     // GUI thread. Whether the clip belongs in the clip schedule: yes, unless
     // it is being recorded or dragged without SyncDuringDrag. Mute does not
     // count: a muted clip stays in, at gain 0, so its mute ramp can fade it.
@@ -135,7 +141,6 @@ public:
     void reset_fade_in();
     void reset_fade_out();
 
-    void set_selected(bool selected);
     void set_as_moving(bool moving);
     int set_state( const QDomNode& node );
 
@@ -159,8 +164,24 @@ public:
     // what the recorder has captured so far, minus the frames the latency
     // compensation drops at its start
     TTimeRef get_length() const;
-    TTimeRef get_source_start_location() const {return m_sourceStartLocation;}
-    TTimeRef get_source_end_location() const {return m_sourceEndLocation;}
+    TTimeRef get_source_start_location() const { return m_position.placement().sourceStart; }
+
+    // Its place: where it is on the timeline and which part of its source
+    // plays there (TClipPlacement.h); the ends are derived
+    TClipPlacement placement() const { return m_position.placement(); }
+    // Where it is on the timeline (the contract)
+    const TLocation& location() const T_REALTIME_SAFE override { return m_position.location(); }
+    // Drag state, not the range: goes with the controllers branch (the drag
+    // action tells the snap list what is dragged)
+    void set_snappable(bool snappable);
+    // The one way its position changes: the timeline range and the source
+    // start. The read source's window and the process view follow together
+    // (location_set()), during a drag only with SyncDuringDrag. The edges
+    // and a move compute the placement with TClipPlacement and call this
+    void set_placement(const TClipPlacement& placement);
+    // What its edges and a split keep to: the source's length, and 4 frames
+    // at the source's rate
+    TClipPlacement::Limits placement_limits() const;
     TTimeRef extandable_length_right() const;
     TTimeRef extandable_lenght_left() const;
 
@@ -173,7 +194,6 @@ public:
     QDomNode get_dom_node() const;
 
     bool is_take() const;
-    bool is_selected();
     bool is_locked() const {return m_isLocked;}
     bool has_track() const;
     bool is_readsource_invalid() const {return !m_isReadSourceValid;}
@@ -191,19 +211,16 @@ public:
     // cycle with a gap or an overlap at the cut.
     static void move_shared_edge(TAudioClip& left, TAudioClip& right, const TTimeRef& location);
 
-    // What the audio thread reads of the clip's position: where it is on the
-    // timeline, and which part of its source plays.
+    // What the audio thread reads of the clip: its placement (where it is on
+    // the timeline, which part of its source plays); T146 adds the source
+    // and the fade ranges.
     //   - Published by publish_process_view(), in the transaction of the user
     //     action.
     //   - process() reads it once per cycle, and nothing else of the position.
     // See realtime-audio-path.md 2.2.
     struct ProcessView
     {
-        // On the timeline
-        TTimeRef start;
-        TTimeRef end;
-        // Where start lies in the source
-        TTimeRef sourceStart;
+        TClipPlacement placement;
     };
     static_assert(std::is_trivially_copyable_v<ProcessView>);
 
@@ -234,8 +251,10 @@ private:
     QDomDocument                    m_domDocument;
     QDomNode                        m_domNode;
 
-    TTimeRef m_sourceEndLocation;
-    TTimeRef m_sourceStartLocation;
+    // Its whole position, the one truth: the timeline range with its
+    // signal, and the source start (TClipPosition.h). The source end and
+    // the length are derived
+    TClipPosition m_position;
     // Audio thread. Its position as process() reads it (published by
     // publish_process_view())
     TRtValue<ProcessView> m_processView;
@@ -255,16 +274,17 @@ private:
     AudioSourceId m_readSourceId;
 
     TFadeCurve* create_fade(int fadeType, TRtTransaction& transaction);
-    void init();
-    void set_source_end_location(const TTimeRef& location);
-    void set_source_start_location(const TTimeRef& location);
-    void set_track_end_location(const TTimeRef& location);
+
     void location_set();
+    // The placement a project file gives, checked; an invalid one is
+    // logged and has length 0
+    static TClipPlacement placement_from(const QDomElement& e);
+    // The read source's source start and stream window, from the placement
+    void update_read_source_window();
     // Publishes the position as it is now to the audio thread, in the
     // transaction of the user action. Called by location_set() and by the
     // drop (set_as_moving(false))
     void publish_process_view();
-    TTimeRef source_range_length() const {return m_sourceEndLocation - m_sourceStartLocation;}
     // Whether it can play changed (a take finished, a drag began or ended):
     // its track publishes a new clip schedule
     // (TAudioTrack::clip_playability_changed())
@@ -279,6 +299,9 @@ signals:
     void fadeAdded(TFadeCurve*);
     void fadeRemoved(TFadeCurve*);
     void edgeMoved(bool);
+    // Its take is done: the clip reads the take's file (the recorder's
+    // finished(), passed on)
+    void takeFinished();
 
 public slots:
     void set_left_edge(const TTimeRef &location);
@@ -290,6 +313,5 @@ public slots:
 private slots:
     void add_fade(TFadeCurve* fade, TRtTransaction& transaction);
     void update_global_configuration();
-    void sync_location_to_stream();
 };
 

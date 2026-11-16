@@ -42,10 +42,20 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * - free plain memory that nobody else references any more (this keeps freeing
  *   out of both the audio thread and the GUI thread)
  * - emit signals; Qt delivers them queued to receivers living in the GUI thread
+ * - hand work to an io-scheduler, whose requests take any thread
+ *   (TIOScheduler::end_input(): a batch's step, TRecordingSession)
  *
  * It must not call GUI or model functions directly, and must not delete
  * QObjects that live in the GUI thread. Such objects have to be deleted in the
  * GUI thread, e.g. by calling deleteLater() on them.
+ *
+ * The order: the queues are first in, first out. An event posted after a
+ * TRtTransaction closed comes after that transaction's batch, in the audio
+ * thread and in the worker; that is how "after the audio thread applied
+ * it" is said (an event whose callback emits a signal, a queued slot in the
+ * GUI continues). Never post an event of your own while a transaction is
+ * open: the outermost commit posts its batch later, so the event would
+ * overtake it.
  */
 struct TAudioThreadMessageQueueEvent {
     TRealTimeClosure rtTask;

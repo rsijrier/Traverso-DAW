@@ -45,6 +45,8 @@ public :
 private:
     using TAudioClipManagerMethod = void (TAudioClipManager::*)(TAudioClip*);
 
+    static TAudioClipManagerMethod method_for_slot(const QString& slotName);
+
     TAudioClipManagerMethod m_methodPointer{nullptr};
     QString m_slotName; // Keep this ONLY for the PERROR debug print if needed
 

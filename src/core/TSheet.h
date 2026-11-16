@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TIOGroup.h"
 #include "TObjectIdTags.h"
 #include "TSession.h"
-#include "TRecordingSettings.h"
+
 #include <QDomNode>
 #include "TTypes.h"
 #include "TRealTime.h"
@@ -39,7 +39,10 @@ class TAudioTrack;
 class TBufferedAudioStreamReader;
 class TBufferedAudioStreamWriter;
 class TAudioClip;
-class TAudioRecorder;
+class TRecordingSession;
+struct TRecordingServices;
+struct TTakeContext;
+struct TRecordingSettings;
 class TRtTransaction;
 class TIOScheduler;
 class TAudioClipManager;
@@ -145,8 +148,12 @@ public:
     bool any_audio_track_armed();
     bool is_changed() const {return m_changed;}
     bool is_recording() const {return m_isRecording;}
+    // It records and the transport rolls (as TProject::is_recording())
+    bool seek_refused() const override;
     // Takes of the last recording whose files are still being written
-    bool has_unfinished_takes() const {return !m_runningTakes.empty();}
+    bool has_unfinished_takes() const;
+    // track has a take that records or finishes its file
+    bool has_take_on(const TAudioTrack* track) const;
     qreal minimum_hzoom() const override;
 
     QUndoCommand* create_command_mutate_clips(const QList<TAudioClip*>& clipsToAdd,
@@ -155,43 +162,17 @@ public:
 
     QUndoCommand* create_command_split_entities(const QList<TSplitableTimeLineEntity*>& entities, const TTimeRef& splitLocation, const QString& description);
 
-    // The last undo step, if it is a recording session: undone and dropped,
-    // its takes discarded (TResourcesManager::discard_takes()). False when the
-    // last step is something else or a recording runs.
-    bool discard_last_recording();
-    // The recording sessions that are undone: discarded, since they can not
-    // come back once the project closes
-    void discard_undone_recordings();
-
 private:
-    // Session state (doc/design/audio-recorder.md); it moves with the session
-    // out of TSheet (decision 4 there).
-    // The takes being written: each clip with the recorder its clip and its
-    // track hold, until the writer finished the file
-    struct RunningTake
-    {
-        TAudioClip*                     clip;
-        TAudioTrack*                    track;
-        std::unique_ptr<TAudioRecorder> recorder;
-    };
-    std::vector<RunningTake> m_runningTakes;
-    // The recording session while it runs (doc/design/recording-session.md):
-    // all its takes and the steps that put them in their tracks; one undo
-    // step when the last take is written
-    QList<TAudioClip*> m_sessionTakes;
-    std::vector<std::unique_ptr<QUndoCommand>> m_sessionSteps;
-    // The user's settings, read once when the recording starts
-    TRecordingSettings m_sessionSettings;
-    void start_takes();
-    std::unique_ptr<TAudioRecorder> start_take(TAudioTrack* track, TAudioClip* clip, const QString& fileName,
-                                               const TRecordingDevice& device);
-    void split_takes();
-    void detach_takes(TRtTransaction& transaction);
-    void finish_take_files();
-    void finish_take(TAudioRecorder* recorder);
-    void close_running_takes();
-    void push_recording_session();
-    void drop_empty_take(TAudioClip* clip);
+    // The locate itself, without the refusal: also the rate change's own seek
+    // (audiodevice_params_changed()), which splits the takes of a recording
+    void locate_transport(TTimeRef location);
+    // The song's recordings (TRecordingSession.h)
+    std::unique_ptr<TRecordingSession> m_recordingSession;
+    // What the session uses of this song and its project
+    TRecordingServices recording_services();
+    // What the takes of a start are given: the files' place and rate, the
+    // device's facts now, the location (the settings are the session's)
+    TTakeContext take_context() const;
     TProject*            m_project;
     friend class TObjectFactory;
     SongId               m_objectId;
@@ -257,6 +238,8 @@ public slots :
     void seek_finished();
     void audiodevice_params_changed();
     void set_gain(float gain);
+    // Refused while it records and the transport rolls (seek_refused()), with
+    // a message: recording in a loop is its own feature, not a seek
     void set_transport_location(TTimeRef location) override;
 
     TCommand* start_transport() override;
@@ -268,12 +251,13 @@ signals:
     void snapChanged();
     void setCursorAtEdge();
     void recordingStateChanged();
+    // A take started or its file was written (TRecordingSession::takesChanged())
+    void recordingTakesChanged();
     void prepareRecording();
     void stateChanged();
 
 private slots:
     void prepare_recording();
-    void stop_takes_at_transport_stop();
     void config_changed();
     void update_idle_limit();
 };

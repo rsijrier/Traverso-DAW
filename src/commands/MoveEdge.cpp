@@ -73,7 +73,7 @@ int MoveEdge::begin_hold()
 		m_contextPointer->set_canvas_cursor_text(tr("Right Edge"), 800);
 	}
 
-    m_clip->location().set_snappable(false);
+    m_clip->set_snappable(false);
     d->sv->stop_follow_play_head();
 
 	return 1;
@@ -82,7 +82,7 @@ int MoveEdge::begin_hold()
 
 int MoveEdge::finish_hold()
 {
-    m_clip->location().set_snappable(true);
+    m_clip->set_snappable(true);
 
 	return 1;
 }

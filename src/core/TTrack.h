@@ -90,6 +90,8 @@ public:
         return left->get_sort_index() < right->get_sort_index();
     }
 
+    // The name is kept also when there is no such bus (a project from
+    // another machine); a refused change keeps the old name and bus
     void add_input_bus(const QString& name);
     // To a track (a bus track or a master), or to a port (a hardware or
     // software bus)
@@ -121,7 +123,8 @@ public:
     // True when a send from this track to the track target would close a
     // feedback loop (T64): such a send is refused
     bool send_closes_loop(TrackId target);
-    virtual void add_input_bus(AudioBus* bus);
+    // False when refused (an audio track during its take), the user is told
+    virtual bool add_input_bus(AudioBus* bus);
 
 
 protected:

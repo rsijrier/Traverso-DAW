@@ -127,8 +127,6 @@ public :
     // UTC; invalid when the project file did not say (a template)
     QDateTime get_created_on() const {return m_createdOn;}
     QList<TSheet* > get_sheets() const;
-    // Every sheet's undone recording sessions, before the project closes
-    void discard_undone_recordings();
     // A workspace of the project or of a song
     TSession* get_session(WorkspaceId id);
     QList<TSession*> get_sessions();
@@ -163,11 +161,21 @@ public :
 
 
     TCommand* add_sheet(TSheet* sheet, bool historable=true);
+    // None, and the user is told, while the sheet records or its takes
+    // finish
     TCommand* remove_sheet(TSheet* sheet, bool historable=true);
 
     bool has_changed();
     bool is_save_to_close() const;
     bool is_recording() const;
+    // A take records or finishes its file in one of the sheets
+    bool has_recording_takes() const;
+    // No undo or redo while a take records or finishes its file: true then,
+    // and the user is told. Every undo and redo of the application asks it
+    // first (the edit menu, the history view, the project manager, the
+    // discard of a recording); a refused undo cannot be undone by the stack
+    // itself (T168)
+    bool undo_refused() const;
     bool sheets_are_track_folder() const {return m_sheetsAreTrackFolder;}
 
     int save(bool autosave=false);
@@ -282,6 +290,8 @@ signals:
     void projectLoadFinished();
     void projectLoadStarted();
     void trackPropertyChanged();
+    // A take started or its file was written, in one of the sheets
+    void recordingTakesChanged();
 
     void exportFinished();
 };

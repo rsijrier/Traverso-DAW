@@ -105,16 +105,21 @@ bool TRtTransaction::is_open()
     return s_current != nullptr;
 }
 
+TRtTransaction* TRtTransaction::outermost()
+{
+    TRtTransaction* transaction = this;
+    while (transaction->m_outer) {
+        transaction = transaction->m_outer;
+    }
+    return transaction;
+}
+
 void TRtTransaction::publish_at_end(TRtPublishable* publishable)
 {
     // Only the outermost transaction publishes
-    TRtTransaction* outermost = this;
-    while (outermost->m_outer) {
-        outermost = outermost->m_outer;
-    }
-
-    if (!outermost->m_toPublish.contains(publishable)) {
-        outermost->m_toPublish.append(publishable);
+    TRtTransaction* outer = outermost();
+    if (!outer->m_toPublish.contains(publishable)) {
+        outer->m_toPublish.append(publishable);
     }
 }
 
@@ -152,5 +157,9 @@ void TRtTransaction::commit()
 
     tsmp().post_rt_task(
         [batch]() T_REALTIME_SAFE { batch->apply_in_audio_thread(); },
-        [batch]() { batch->report(); delete batch; });
+        [batch]() {
+            // Worker thread, after the audio thread applied the steps
+            batch->report();
+            delete batch;
+        });
 }

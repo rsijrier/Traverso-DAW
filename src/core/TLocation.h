@@ -32,9 +32,12 @@ public:
     explicit TLocation(QObject* parent = nullptr);
     virtual ~TLocation() = default;
 
+    // Drag state, read only by the snap list: an entity being dragged is
+    // left out of snapping. Goes with the controllers branch (the drag
+    // action tells the snap list what is dragged; doc/status.md, the note
+    // for branch 3)
     void set_snappable(bool snap);
     bool is_snappable() const { return m_isSnappable; }
-    bool is_moving() const { return m_isMoving; }
 
     inline TTimeRef get_start() const { return m_start; }
     inline TTimeRef get_end() const { return m_end; }
@@ -44,13 +47,11 @@ public:
     void set_range(const TTimeRef& start, const TTimeRef& end);
     void set_start(const TTimeRef& start);
     void set_end(const TTimeRef& end);
-    void set_moving(bool moving);
 
 private:
     TTimeRef m_start;
     TTimeRef m_end;
     bool     m_isSnappable{true};
-    bool     m_isMoving{false};
 
 signals:
     void locationChanged();

@@ -68,7 +68,7 @@ void TSnapList::update_snaplist_algorithm()
         if (!entity) continue;
 
         const TLocation& location = entity->location();
-        if (!location.is_snappable() || location.is_moving()) continue;
+        if (!location.is_snappable()) continue;
 
         TTimeRef start = location.get_start();
         TTimeRef end = location.get_end();

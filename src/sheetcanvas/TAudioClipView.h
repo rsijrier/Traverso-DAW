@@ -33,7 +33,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 class TFrameClock;
 class TAudioClip;
-class TAudioRecorder;
 class TSheet;
 class TFadeCurve;
 class TCurveView;
@@ -72,6 +71,9 @@ private:
     QList<TFadeCurveView*> m_fadeCurveViews;
     TAudioClip* 	m_clip;
     TSheet*		m_sheet;
+    // Whether the clip was selected when this view last asked the sheet's
+    // selection service
+    bool        m_selected{};
     TCurveView* 	m_gainCurveView;
     QPolygonF 	m_polygon;
     QPixmap 	m_clipInfo;
@@ -91,8 +93,6 @@ private:
     int m_lineVOffset{};
     TTimeRef m_recordingDrawn;         // how far a recording is drawn: up to the play head
     QPointer<TFrameClock> m_recordingClock;   // held while recording
-    // The take's recorder while it records or finishes (TAudioClip::recorder())
-    const TAudioRecorder* m_recorder{nullptr};
     TTimeRef m_paintedRecordingPos;    // how far the waveform was painted
 
     // theme data
@@ -150,6 +150,7 @@ private slots:
     void update_recording(uint64_t nowNanoseconds);
     void active_context_changed();
     void clip_state_changed();
+    void selection_changed();
 };
 
 

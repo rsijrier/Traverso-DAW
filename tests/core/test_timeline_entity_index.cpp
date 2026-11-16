@@ -5,7 +5,8 @@
 // entity.
 //
 // Fixed cases: empty, all before, all after, exactly at a bound, equal
-// starts, the example of the header, the latest end.
+// starts, the example of the header, the latest end; ranges and points
+// (start = end) in one index through the base, TTimeLineEntity.
 //
 // Random cases, against a brute force over every entity:
 //   - random sets and ranges, at several period sizes and sample rates;
@@ -45,6 +46,22 @@ public:
         m_location.set_range(location, location + (get_location_end() - get_location_start()));
     }
     void set_range(const TTimeRef& start, const TTimeRef& end) { m_location.set_range(start, end); }
+    const TLocation& location() const T_REALTIME_SAFE override { return m_location; }
+
+private:
+    TLocation m_location;
+};
+
+// A point, start = end: a marker's shape
+class FakePoint final : public TTimeLineEntity
+{
+public:
+    explicit FakePoint(const TTimeRef& at) { m_location.set_range(at, at); }
+    void move_to_location(const TTimeRef& location) override { m_location.set_range(location, location); }
+    const TLocation& location() const T_REALTIME_SAFE override { return m_location; }
+
+private:
+    TLocation m_location;
 };
 
 static TTimeRef seconds(double s)
@@ -263,6 +280,98 @@ static FakeEntity* old_clip_at_location(const TTimeLineEntityIndex<FakeEntity>& 
     return nullptr;
 }
 
+// after(), before(), ending_at(), starting_at()
+static void test_neighbours_and_edges()
+{
+    // In the order: A 0..10, F 5..10, B 10..20, C 10..15 (B's start, after
+    // it), E 15..25, D 20..30
+    FakeEntity a(seconds(0), seconds(10));
+    FakeEntity f(seconds(5), seconds(10));
+    FakeEntity b(seconds(10), seconds(20));
+    FakeEntity c(seconds(10), seconds(15));
+    FakeEntity e(seconds(15), seconds(25));
+    FakeEntity d(seconds(20), seconds(30));
+    TTimeLineEntityIndex<FakeEntity> index;
+    for (FakeEntity* entity : {&a, &b, &c, &d, &e, &f}) {
+        index.insert(entity);
+    }
+
+    check(index.after(&a) == &f && index.after(&f) == &b, "after(): the next in the order");
+    check(index.after(&b) == &c, "after(): also at an equal start");
+    check(index.after(&d) == nullptr, "after(): none after the last");
+    check(index.before(&c) == &b, "before(): also at an equal start");
+    check(index.before(&e) == &c && index.before(&b) == &f, "before(): the previous in the order");
+    check(index.before(&a) == nullptr, "before(): none before the first");
+
+    check(index.ending_at(seconds(10)) == &a, "ending_at(): of two that end there the first in the order");
+    check(index.ending_at(seconds(15)) == &c && index.ending_at(seconds(30)) == &d, "ending_at(): the one that ends there");
+    check(index.ending_at(seconds(12)) == nullptr, "ending_at(): none ends there");
+    check(index.starting_at(seconds(10)) == &b, "starting_at(): of two that start there the first in the order");
+    check(index.starting_at(seconds(20)) == &d && index.starting_at(seconds(0)) == &a, "starting_at(): the one that starts there");
+    check(index.starting_at(seconds(12)) == nullptr, "starting_at(): none starts there");
+
+    // Two touching clips with a short one over their cut: the neighbour in
+    // the order is the short one, the edges are the touching ones
+    FakeEntity left(seconds(100), seconds(110));
+    FakeEntity right(seconds(110), seconds(120));
+    FakeEntity over(seconds(109), seconds(111));
+    TTimeLineEntityIndex<FakeEntity> cut;
+    for (FakeEntity* entity : {&left, &right, &over}) {
+        cut.insert(entity);
+    }
+    check(cut.after(&left) == &over && cut.before(&right) == &over, "a short clip over the cut is the neighbour in the order");
+    check(cut.starting_at(left.get_location_end()) == &right, "starting_at(the left one's end): the right one, past the short one");
+    check(cut.ending_at(right.get_location_start()) == &left, "ending_at(the right one's start): the left one, past the short one");
+}
+
+// The index through the base (doc/design/timeline-contract-work-order.md,
+// step 7): ranges and points in one index of TTimeLineEntity, every search
+// through the contract's location(). Under Clang the walk's checked lambdas
+// call the virtual location(), so this also checks that its real-time mark
+// on the base declaration is enough
+static void test_through_the_base()
+{
+    FakeEntity range(seconds(10), seconds(20));
+    FakePoint early(seconds(5));
+    FakePoint inside(seconds(15));
+    FakePoint atEnd(seconds(20));
+    FakePoint late(seconds(30));
+
+    TTimeLineEntityIndex<TTimeLineEntity> index;
+    for (TTimeLineEntity* entity : std::vector<TTimeLineEntity*>{&late, &range, &inside, &early, &atEnd}) {
+        index.insert(entity);
+    }
+    using Found = std::vector<TTimeLineEntity*>;
+    check(index.entities() == Found{&early, &range, &inside, &atEnd, &late}, "through the base: ranges and points sorted by start");
+    check(index.longest() == seconds(10), "through the base: a point has no length, the range is the longest");
+
+    check(index.window(seconds(15), seconds(15)) == Found{&range, &inside}, "window at a point inside the range: the range and the point");
+    check(index.window(seconds(20), seconds(20)) == Found{&range, &atEnd}, "window at the range's end: the range and the point there");
+    check(index.window(seconds(21), seconds(29)).empty(), "window between the range and a point: nothing");
+    check(index.window(seconds(30), seconds(30)) == Found{&late}, "window exactly at a point: the point");
+    check(index.window(seconds(0), seconds(40)) == Found{&early, &range, &inside, &atEnd, &late}, "window over everything: all, in order");
+
+    check(index.first_covering(seconds(15)) == &range, "first_covering(): the range; a point covers nothing");
+    check(index.first_covering(seconds(5)) == nullptr, "first_covering(): a point alone covers nothing");
+    check(index.ending_at(seconds(20)) == &range, "ending_at(): the range first, then the point that ends there");
+    check(index.ending_at(seconds(5)) == &early, "ending_at(): a point ends where it starts");
+    check(index.starting_at(seconds(20)) == &atEnd, "starting_at(): the point at the range's end");
+    check(index.first_starting_after(seconds(15)) == &atEnd, "first_starting_after(): not the point at t itself");
+    check(index.last_starting_before(seconds(15)) == &range, "last_starting_before(): the range, not the point at t");
+    check(index.latest_end() == seconds(30), "latest_end(): the last point");
+    check(index.after(&range) == &inside && index.before(&inside) == &range, "after() and before() across a range and a point");
+
+    // Moved through the contract, then resorted as the track does
+    late.move_to_location(seconds(1));
+    range.move_to_location(seconds(12));
+    index.resort();
+    check(index.entities() == Found{&late, &early, &range, &inside, &atEnd}, "moved through the contract and resorted");
+    check(index.window(seconds(21), seconds(22)) == Found{&range}, "the moved range found at its new end");
+
+    index.remove(&inside);
+    check(!index.contains(&inside) && index.window(seconds(15), seconds(15)) == Found{&range}, "a point removed");
+}
+
 static void test_searches_against_old(unsigned seed)
 {
     std::mt19937_64 random(seed + 1);
@@ -329,6 +438,8 @@ int main(int argc, char** argv)
 
     test_fixed_cases();
     test_search();
+    test_neighbours_and_edges();
+    test_through_the_base();
     test_searches_against_old(seed);
     test_randomised(seed);
 

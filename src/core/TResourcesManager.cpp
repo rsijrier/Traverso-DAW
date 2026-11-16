@@ -65,104 +65,12 @@ TResourcesManager::~TResourcesManager()
 		delete data;
 	}
 
-    // As above, and before any clip goes: a take's reader was referenced at
-    // its creation, and its clip's destructor takes it out of the read
-    // scheduler and the sheet deletes it (then it may be gone already)
-    for (SourceData* data : std::as_const(m_retiredSources)) {
-        if (!data->stream->ref()) {
-            delete data->stream;
-        }
-        delete data;
-    }
-
     for(ClipData* data : std::as_const(m_clips)) {
 		delete data->clip;
 		delete data;
 	}
-
-    for (ClipData* data : std::as_const(m_retiredClips)) {
-        delete data->clip;
-        delete data;
-    }
 }
 
-
-void TResourcesManager::discard_takes(const QList<TAudioClip*>& takes)
-{
-    // Only takes that are out of every track and whose source nothing uses
-    QList<TAudioClip*> discarded;
-    QStringList names;
-    for (TAudioClip* take : takes) {
-        ClipData* clip = m_clips.value(take->object_id());
-        SourceData* source = m_sources.value(take->get_readsource_id());
-        if (!clip || !clip->removed || !source || source->clipCount > 0) {
-            TLOG_I("recording", "keeping take {}: still in use", take->get_name().toStdString());
-            continue;
-        }
-        discarded.append(take);
-        names.append(source->stream->get_name());
-    }
-    if (discarded.isEmpty()) {
-        return;
-    }
-
-    const QString behaviour = config().get_property("Recording", "DiscardedTakes", "ask").toString();
-    bool remove = behaviour == "delete";
-    if (behaviour == "ask") {
-        remove = pm().ask_discard(tr("%n recorded take(s) were undone and can not be brought back anymore:\n\n%1\n\n"
-                                     "Delete their audio files when the project is saved?", "", int(discarded.size()))
-                                  .arg(names.join(QLatin1Char('\n'))));
-    }
-    if (!remove) {
-        TLOG_I("recording", "keeping the files of {} discarded take(s)", discarded.size());
-        return;
-    }
-    delete_takes(discarded);
-}
-
-void TResourcesManager::drop_empty_take(TAudioClip* take)
-{
-    delete_takes({take});
-}
-
-void TResourcesManager::delete_takes(const QList<TAudioClip*>& takes)
-{
-    for (TAudioClip* take : takes) {
-        ClipData* clip = m_clips.take(take->object_id());
-        SourceData* source = m_sources.take(take->get_readsource_id());
-        if (!clip || !source) {
-            continue;
-        }
-        const QString audioPath = source->stream->get_filename();
-        const QString peakPath = TWaveform::peak_path(source->stream);
-        // Out of the project: neither is saved anymore. The objects stay
-        // until the project closes (see m_retiredClips), the files until
-        // it is saved.
-        m_retiredClips.append(clip);
-        m_retiredSources.append(source);
-        emit sourceRemoved(source->stream);
-        // The peak file only: a part file has a name of its writer's own and
-        // is renamed, given up or evicted by the peak cache
-        m_discardedFiles << audioPath << peakPath;
-        TLOG_I("recording", "discarded take {}: {} goes when the project is saved", take->get_name().toStdString(),
-               audioPath.toStdString());
-    }
-}
-
-void TResourcesManager::delete_discarded_files()
-{
-    QStringList kept;
-    for (const QString& path : std::as_const(m_discardedFiles)) {
-        if (QFile::exists(path)) {
-            const bool removed = QFile::remove(path);
-            TLOG_I("recording", "{} {}", path.toStdString(), removed ? "deleted" : "could not be deleted, tried again at the next save");
-            if (!removed) {
-                kept << path;
-            }
-        }
-    }
-    m_discardedFiles = kept;
-}
 
 QDomNode TResourcesManager::get_state( QDomDocument doc )
 {

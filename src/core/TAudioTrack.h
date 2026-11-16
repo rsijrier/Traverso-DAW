@@ -75,23 +75,17 @@ public :
     TAudioTrack(TrackId id, TSheet* sheet, const QDomNode node);
     ~TAudioTrack();
 
-    // GUI thread. A clip for a take, at the transport location: on this track
-    // and its sheet, but not in its clips yet.
-    //   - fileName: the take's file, without its extension.
-    //   - nullptr when the track does not record (not armed, or no input bus;
-    //     the user is told).
-    TAudioClip* new_take(QString& fileName);
+    // GUI thread. The number of this track's next take, counted and saved
+    // with the track. A take that then fails still used its number, so no
+    // two takes get the same file name (TTakeName)
+    int next_take_number();
     // GUI thread. A take of this track starts (doc/design/audio-recorder.md):
-    // its recorder (the session owns it) joins the call graph, from the cycle
-    // that applies the transaction
-    void attach_recorder(TAudioRecorder* recorder, TRtTransaction& transaction);
+    // its recorder (its take's, TAudioTake) joins the call graph, from the
+    // cycle that applies the transaction
+    void start_take(TAudioRecorder* recorder, TRtTransaction& transaction);
     // GUI thread. The recording stops: the recorder leaves the call graph,
     // from the cycle that applies the transaction
-    void detach_recorder(TRtTransaction& transaction);
-    // GUI thread. The take of clip is written: the clip reads it through
-    // source, and is in the clip schedule from the cycle that applies the
-    // transaction
-    void take_file_written(TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction);
+    void stop_take(TRtTransaction& transaction);
     // GUI thread. Clips leave and join the track in one transaction (a split,
     // an undo, a move between tracks): the index, the sources and one new clip
     // schedule
@@ -106,11 +100,14 @@ public :
     TAudioClip* get_clip_after(const TTimeRef& pos) const;
     TAudioClip* get_clip_before(const TTimeRef& pos) const;
     TAudioClip* get_clip_at_location(const TTimeRef& location) const;
-    // The neighbours in the order, not a time search
-    TAudioClip* get_audio_clip_after(TAudioClip* audioClip) const;
-    TAudioClip* get_audio_clip_before(TAudioClip* audioClip) const;
+    // The clip that ends exactly at t, or starts exactly at t, whatever lies
+    // between (the index's ending_at(), starting_at())
+    TAudioClip* get_clip_ending_at(const TTimeRef& t) const;
+    TAudioClip* get_clip_starting_at(const TTimeRef& t) const;
 
     TSheet* get_sheet() const {return m_sheet;}
+    // Its recorder is attached: the audio thread records into it
+    bool is_recording_take() const { return m_recorder != nullptr; }
     QDomNode get_state(QDomDocument doc, bool istemplate=false);
     QList<TAudioClip*> get_audioclips() const {return QList<TAudioClip*>(sorted_clips().begin(), sorted_clips().end());}
 
@@ -127,6 +124,9 @@ public :
     // Also read on the audio thread (process(), the sheet): a plain bool the
     // GUI writes, a race (T145)
     bool armed() T_REALTIME_SAFE;
+    // Refused while it records a take (is_recording_take()), the user is
+    // told, 0 returned; once the recorder left the track it is harmless
+    // (punch-out is T165)
     int disarm();
     void toggle_show_clip_volume_automation();
 
@@ -170,7 +170,8 @@ public :
 
 
 protected:
-    void add_input_bus(AudioBus* bus);
+    // Refused while it records a take: its recorder reads the bus
+    bool add_input_bus(AudioBus* bus) override;
 
 private:
     // The sheet it is on; its render bus is the track's process bus
@@ -233,6 +234,8 @@ signals:
     void audioClipRemoved(TAudioClip* clip);
 
     void armedChanged(bool isArmed);
+    // start_take() or stop_take(): is_recording_take() answers otherwise now
+    void recordingTakeChanged();
 };
 
 

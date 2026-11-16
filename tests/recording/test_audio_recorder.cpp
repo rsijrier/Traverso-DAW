@@ -160,7 +160,8 @@ struct Take
 };
 
 // One take as the session runs it: create, into the write scheduler, cycles,
-// detached, finish_file(), fileFinished(), out of the scheduler, the file
+// detached, set_finishing(), the input's end, fileFinished(), out of the
+// scheduler, the file
 static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input, const QString& dir, const Take& take)
 {
     std::printf("-- %s\n", take.name);
@@ -194,8 +195,11 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
     check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length is what was captured past the compensation");
 
     check(!recorder->is_finishing(), "not finishing while it records");
-    recorder->finish_file();
-    check(recorder->is_finishing(), "finishing after finish_file()");
+    // As the session: finishing at the detach, the input's end through the
+    // scheduler once the audio thread let go
+    recorder->set_finishing();
+    check(recorder->is_finishing(), "finishing after set_finishing()");
+    scheduler.end_input(writer);
     check(wait_for(app, [&] { return fileFinished; }), "the writer finishes the file");
     check(recorder->is_empty() == (expected == 0), expected == 0 ? "the take is empty" : "the take is not empty");
     check(writer->get_written_frames() == expected, "the file holds the length's frames");

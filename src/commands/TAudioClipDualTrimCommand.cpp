@@ -62,19 +62,15 @@ int TAudioClipDualTrimCommand::begin_hold()
         return -1;
     }
 
-    TAudioClip* audioClipBefore = m_audioTrack->get_audio_clip_before(pointedAudioClip);
-    TAudioClip* audioClipAfter = m_audioTrack->get_audio_clip_after(pointedAudioClip);
+    // The clips that touch the pointed clip's edges, whatever lies between
+    // (a short clip over a cut is not the one that touches)
+    TAudioClip* audioClipBefore = m_audioTrack->get_clip_ending_at(pointedAudioClip->get_location_start());
+    TAudioClip* audioClipAfter = m_audioTrack->get_clip_starting_at(pointedAudioClip->get_location_end());
 
-    bool leftEdgeCanTrim = false;
-    bool rightEdgeCanTrim = false;
+    const bool leftEdgeCanTrim = audioClipBefore != nullptr;
+    const bool rightEdgeCanTrim = audioClipAfter != nullptr;
     bool trimLeftEdge = false;
     bool trimRightEdge = false;
-    if (audioClipBefore && audioClipBefore->get_location_end() == pointedAudioClip->get_location_start()) {
-        leftEdgeCanTrim = true;
-    }
-    if (audioClipAfter && audioClipAfter->get_location_start() == pointedAudioClip->get_location_end()) {
-        rightEdgeCanTrim = true;
-    }
 
     if (leftEdgeCanTrim && rightEdgeCanTrim) {
         TTimeRef leftEdgeDistance = cursorLocation - pointedAudioClip->get_location_start();

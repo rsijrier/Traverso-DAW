@@ -64,10 +64,9 @@ master.
     goes.
 12. The recorder is a `QObject` with a signal `finished()` (Remon,
     2026-11-09): the take's end is the recorder's, not the clip's. It is
-    deleted once the audio thread applied the transactions that let go of
-    it, through the existing round trip of the queue
-    (`post_rt_task(rtTask, guiCallback)` and `deleteLater()`), not kept
-    until the project closes.
+    deleted with its take when the file is written (`finish_take()`): the
+    audio thread let go of it before its writer's input ended (the batch
+    that detached it, section 5), not kept until the project closes.
 
 ## 2. What moves
 
@@ -186,23 +185,32 @@ go into the ended take (T129), as on master. The fix, every GUI transport
 change through the audio thread's queue behind the detach, is T134; it
 was tried on this branch and is kept on `audio-recorder-queue`.
 
-A seek during a recording: the transport does not roll; detach, the end
-of the files and the new takes are one transaction, posted before the
-start that resumes the transport (master's `seek_finished()`).
+A seek the user asks for during a recording is refused (Remon,
+2026-11-15). An external locate or the rate change's own seek: the
+transport does not roll; detach, the end of the files and the new takes
+are one transaction, posted before the start that resumes the transport
+(`seek_finished()`).
 
 The audio thread may read a recorder its track or clip let go of in the
 cycle before that is applied. The recorder owns its writer; at
 `fileFinished`, which comes after `transportStopped`, when the audio
 thread no longer calls the recorder, the session takes the writer out of
-the disk io, and the writer goes with the recorder. The recorder goes
-after `finish_take()`: the
-track's detach and the clip's transaction are in the queue before it, and
-the queue is FIFO; an empty task posted after them has a callback that
-the worker thread runs once the audio thread processed it, and that
-callback calls `deleteLater()`, which deletes the recorder in the GUI
-thread (`TAudioThreadMessageQueue.h`). When the worker's queue is full the
-callback is dropped and counted (`queueOverflowDetected`): the recorder
-leaks, nothing reads freed memory.
+the disk io, and the writer goes with the recorder. The detach is one
+transaction (Remon, 2026-11-15): each track's call graph without its
+recorder, and a step that holds the writers of the takes that ended
+(`TRecordingSession::InputsToEnd`). The message queue worker deletes the
+batch once the audio thread applied it; the step's destructor then hands
+each writer's end of input to the write scheduler
+(`TIOScheduler::end_input()`), which tells the writer on its own side, so
+only DiskIO changes the writer's state (T166). The writer writes what is
+left and emits `fileFinished`; `finish_take()` deletes the take in the GUI
+thread at once, since the audio thread let go of the recorder before the
+input ended, and the clip lets go of it there. When the audio thread's
+queue is full the batch's return is dropped and counted: the writers'
+inputs never end and the takes stay until the project closes, nothing
+reads freed memory (Remon, 2026-11-15: an overflow means a hung computer
+or a design error, and shows in the log). The session outlives the audio thread's use of the project: it goes
+with its sheet, after the project left the audio device.
 
 At project close while takes finish (`TProject::is_save_to_close()`
 refuses only while rolling), `~TSheet` removes each writer from its

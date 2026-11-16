@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #pragma once
 
 #include "TChannelBuffer.h"
+#include "TClipPlacement.h"
 #include "TViewItem.h"
 #include "TTimeRef.h"
 #include <QTimer>
@@ -48,8 +49,14 @@ public:
 	
 	QString get_name() const;
 
-        void set_start_offset(const TTimeRef &offset);
-        TTimeRef get_start_offset() const {return m_startoffset;}
+        // A clip's curve: the clip's placement, its nodes are in source time.
+        // A track's curve keeps the empty placement: its nodes are timeline
+        // times
+        void set_clip_placement(const TClipPlacement& placement);
+        // The source time at the view's left edge
+        TTimeRef source_start() const {return m_placement.sourceStart;}
+        // Where a node of the curve lies on the timeline
+        TTimeRef to_timeline_location(const TCurveNode* node) const;
         TCurveNodeView* get_node_view_after(TTimeRef location) const;
         TCurveNodeView* get_node_view_before(TTimeRef location) const;
         TCurve* get_curve() const {return m_curve;}
@@ -65,7 +72,7 @@ private:
 	int		m_blinkDarkness{};
 	int		m_blinkColorDirection;
 	QList<TCurveNodeView*>	m_nodeViews;
-	TTimeRef		m_startoffset;
+	TClipPlacement		m_placement{};
 	
 	QList<TCurveNodeView*>	get_selected_nodes();
 

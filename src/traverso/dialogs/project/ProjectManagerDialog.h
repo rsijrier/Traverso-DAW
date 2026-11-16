@@ -52,6 +52,8 @@ private slots:
 	
 	void on_undoButton_clicked();
 	void on_redoButton_clicked();
+	// Disabled while a take records or finishes its file
+	void update_undo_buttons();
 	void on_sheetsExportButton_clicked();
 	void on_exportTemplateButton_clicked();
         void sheets_are_track_folder_check_box_state_changed(int state);

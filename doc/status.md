@@ -143,6 +143,26 @@ documents keep their R numbers of the day. The unranked tasks below got
 T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
 `diskio-app-wide.md`, which are that document's own.)
 
+- **T171 (high): a second producer on the message queue's one-producer
+  queue** (Remon, 2026-11-15: a bug; found in the research on the queue's
+  numbers). `m_postedFromRTThreadQueue` is a
+  `moodycamel::BlockingReaderWriterCircularBuffer`: one producer, one
+  consumer. Its producer is the audio thread (`post_to_gui_thread()`).
+  JACK calls `_xrun_callback()` (`TJackDriver.cpp:348`) from its
+  notification thread, not the process thread, and that calls
+  `TAudioDevice::xrun()` (`TAudioDevice.cpp:966`), which posts
+  `bufferUnderRun` into the same queue (`:970`): two threads enqueue at
+  once, which can corrupt the queue (lost or doubled events, a broken
+  slot count). The comment in `xrun()` knows it ("a second producer on
+  the queue") and only keeps the storm flag out of the queue. Also to
+  check, the same way: `TCoreAudioDriver.cpp:715` (the input unit's render
+  callback, on its own thread when input and output are separate units),
+  `TPortAudioDriver.cpp:425` (PortAudio's `_xrun_callback()`), and JACK's
+  buffer-size callback (`emit driverParamsChanged()` from JACK's thread,
+  `TJackDriver.cpp:372-379`). Direction: an xrun from another thread only
+  counts (the atomic `m_xrunCount` already does) and sets a flag; the
+  audio thread or the GUI's watchdog turns it into the signal. No queue
+  call from any thread but the audio thread.
 - **T4 (high): race in the stream windows.** The GUI writes `m_streamStart`,
   `m_streamEnd` and `m_sourceStartLocation` of a reader in place
   (`TAudioClip.cpp:805`, split/trim at `:263,344,356,414,761`) while the
@@ -576,8 +596,9 @@ Other open tasks:
   channel gets softer, and nothing places it between two speakers. Bus
   tracks keep the balance until then (`doc/decisions.md`, 2026-11-14). A
   stereo bus keeps the balance.
-- **T159 A clip's edge set in one call** (Remon, 2026-11-14; rank: Remon
-  to place). `TAudioClip::set_left_edge()` changes the clip with two calls,
+- **T159 A clip's edge set in one call** (done 2026-11-15 on
+  `recording-session`: clip placement step 2, `TAudioClip::set_placement()`;
+  Remon, 2026-11-14; rank: Remon to place). `TAudioClip::set_left_edge()` changes the clip with two calls,
   `set_source_start_location()` and `move_to_location()`; each ends in
   `location_set()`, which builds and publishes the clip's process view.
   The transaction around them makes it one event for the audio thread, but
@@ -615,10 +636,13 @@ Other open tasks:
     (`TAudioTrack::process_clips()`'s `result |=`,
     `TTimeLineEntityIndex.h`'s `[&found, &t]`): `window()` could return
     the OR of the callbacks, or a small named visitor. Readability.
-  - A take's clip connects `locationChanged` to `sync_location_to_stream()`
-    twice (`set_audio_source()` runs at the take's start and when its file
-    is written; master did the same): `Qt::UniqueConnection`. Overlap:
-    T147 reworks `sync_location_to_stream()`; with it.
+  - (Done 2026-11-15, clip placement step 4: the connect and
+    `sync_location_to_stream()` are gone; `set_placement()` writes the
+    reader's window.) A take's clip connected `locationChanged` to
+    `sync_location_to_stream()` twice.
+  - `TProjectManager.h:117` declares `static QUndoGroup m_undogroup`, never
+    defined or used: `pm().get_undogroup()` is `TContextItem`'s. It goes
+    (found 2026-11-15, T136 step 4).
 - **T161 TSan races in the tests** (Remon, 2026-11-14; seen on
   `pan-law` and `timeline-index`, so from before those branches; rank:
   Remon to place). Not investigated yet.
@@ -635,6 +659,24 @@ Other open tasks:
     report, not reproduced).
   First step: the night run of 2026-11-15 (TSan on the merged stack) tells
   which still fail; then the cause of each, one by one.
+- **T169 Qt built with TSan** (Remon, 2026-11-15; rank: Remon to place).
+  The Qt the tests use is not built with ThreadSanitizer, so TSan does not
+  see Qt's own locks: two threads that post events to the GUI thread (a
+  queued signal from a DiskIO thread, a signal emitted by the message
+  queue worker) are reported as a race on Qt's posted-event list, which
+  Qt guards with its mutex. `tests/tsan.supp` suppresses the variant whose
+  stack names a function of that list (`QPostEventList::addEvent`; the
+  `QObject::deleteLater` one went with `after_applied()`, 2026-11-15). One variant cannot be suppressed without hiding
+  races in our own code: when the list grows, TSan shows only Qt's general
+  array functions (`QArrayData::reallocateUnaligned`, `QArrayData::allocate`)
+  above our own frames, because it sees an uninstrumented Qt only at the
+  call into the allocator. It stays visible (seen in the session test,
+  T136 review point 1); Remon 2026-11-15: accepted as known until T169,
+  counted per run in the reports, apart from T166 and T161. Do (a night
+  run): build Qt 6.12 once with `-sanitize thread` in its own prefix (the
+  Qt in `~/Qt` stays), point a TSan build of Traverso at it, run the
+  session's TSan test 10 times. If it reports nothing but T166, the
+  suppressions marked for T169 and their comments go.
 - **T162 Per-clip channel mode as a user setting** (Remon, 2026-11-14;
   after Foundations; rank: Remon to place). `TClipChannelMode` (`Normal`,
   `Downmix`, `Left`, `Right`; `src/dsp/TClipChannelMix.h`) as a choice per
@@ -678,6 +720,9 @@ Other open tasks:
   thread (`TBufferedAudioStreamWriter.cpp:243`, `:251`, `:286`). TSan reports
   it in the `audio_recorder` test (T161). Proposal: an atomic with
   release/acquire, or the finish as a message the DiskIO thread takes.
+  **Remon, 2026-11-15:** the finish as a request through the io-scheduler,
+  given by the return of the batch that detached the take; the GUI no longer
+  writes the flag.
 - **T167 The writer's channel-count check also in a release build**
   (Remon, 2026-11-14; Fable, same research). `ringbuffer_write()`
   (`TBufferedAudioStreamWriter.cpp:187`) asserts that the input bus has
@@ -1797,6 +1842,25 @@ From the GPU waveform test program, clip edges in variant A (branch
   `prepare_recording()` tests whether any take runs, so takes of the
   previous recording that still write their files hide a new recording
   whose takes all failed. Count what `start_takes()` started.
+- **T173 The files of a recording that can never come back, and Discard
+  Last Recording** (Remon, 2026-11-16: its own task; the popup of Discard
+  Last Recording is very annoying). Today `TRecordingCommand` (since
+  f95a33a3, 2026-10-18) wraps the recording's undo step for three reasons:
+  one step over the starts a seek made (gone: no locate or rate change while
+  recording), the first redo that changes nothing, and the discard: when its
+  undone step leaves the stack, and with Edit > Discard Last Recording, it
+  hands the takes to `TResourcesManager::discard_takes()`, which deletes or
+  keeps the files as Recording > DiscardedTakes says, by default asking
+  (`TResourcesManager.cpp:109`, the question installed in
+  `TMainWindow.cpp:160`). Before f95a33a3 the recording's step was the plain
+  clip mutation pushed at the start (`create_command_mutate_clips()`).
+  - 2026-11-16 (Remon): `TRecordingCommand`, the action and the question
+    are removed (recording-slim 609e137d); the recording's step is the bare
+    clip mutation pushed at the start. Until this task the files of a
+    recording that can never come back stay on disk.
+  - To decide: where the discard lives (T131, freeing what leaves the
+    project for good, is the planned home), and whether a discard action
+    comes back, without a question.
 - **T131 Free what leaves the project for good, not at its close**
   (2026-10-13 decision, written down 2026-11-08): a clip removed from its
   track stays alive on the undo stack and in `TResourcesManager`, discarded
@@ -1812,6 +1876,18 @@ From the GPU waveform test program, clip edges in variant A (branch
   Remon 2026-11-08; on a branch of its own after `audio-recorder`, Remon
   2026-11-09). The fields and the design questions:
   `doc/design/transport-state.md`.
+  - Cross-thread plain fields, rechecked in the recording review
+    (2026-11-15, `recording-session` 7b346c4c). `TSheet`'s `m_isRecording`,
+    `m_readyToRecord` and `m_prepareRecording` (`TSheet.h:225-227`) are
+    plain bools written by the GUI and the audio thread:
+    `set_recording()` (`TSheet.cpp:949-956`; from the GUI, and from JACK's
+    `transport_control()`), `transport_control()` at Starting (`:811-825`,
+    the audio thread), `prepare_recording()` (`:1104`, the GUI). The table
+    in `transport-state.md` has them with the line numbers of
+    `audio-recorder-queue`. Found with them, each with its own task:
+    `TAudioClip`'s `m_isReadSourceValid` and `m_readSource`
+    (`set_audio_source()` on the GUI, `process()` on the audio thread:
+    T146), and the writer's `m_isRecording` (T166).
   - The problems, as on master. *Start race*: the controller's start sets
     rolling at once and the takes reach the audio thread through its queue,
     so the first cycle may miss them (`recording-session.md` section 5).
@@ -1951,9 +2027,10 @@ From the GPU waveform test program, clip edges in variant A (branch
 - **T147 The stream reader's window as a snapshot for the DiskIO thread**
   (Remon, 2026-11-12; milestone: the DiskIO work after `timeline-index`).
   An existing race, so a silent error: `TBufferedAudioStreamReader`'s
-  `m_streamStart`, `m_streamEnd` (`set_stream_location_window()`, from
-  `TAudioClip::sync_location_to_stream()` on every `locationChanged`) and
-  `m_sourceStartLocation` (`set_source_start_location()`) are written by
+  `m_streamStart`, `m_streamEnd` (`set_stream_location_window()`) and
+  `m_sourceStartLocation` (`set_source_start_location()`), since
+  2026-11-15 both from `TAudioClip::give_reader_placement()` (in
+  `set_placement()` and `set_audio_source()`), are written by
   the GUI and read by the DiskIO thread (`rb_seek_to_transport_location()`,
   `transport_in_window()`, `disk_state()`, `process_realtime_buffers()`).
   Not the audio thread's `ProcessView`: another reader, another owner.
@@ -1975,6 +2052,18 @@ From the GPU waveform test program, clip edges in variant A (branch
   cycle, four jumps to find that the cycle is in no fade; with the fade
   ranges in the clip's ProcessView the clip decides it from its own view,
   and a fade's state is reached only when there is something to do.
+  A design note for step 5 (Remon, 2026-11-15): `TAudioRecorder::process()`
+  passes its bus through the context
+  (`context.set_ringbuffer_write_bus(m_inputBus)`), and the context keeps
+  it for the steps after. With the unified signatures:
+  `ringbuffer_write(context, bus)`.
+  Also for step 5 (Remon, 2026-11-15, recording review point 6): a clip
+  whose source cannot be read is in the clip schedule today; its
+  `process()` stops at once (`m_isReadSourceValid`), so that reader, which
+  is in no scheduler, is never read. But the schedule's rebuild calls
+  `set_active(true)` on it: a source that cannot be read is called active.
+  That ends when invalid sources leave `is_playable()` (the note of
+  2026-11-13 above).
   A design question for step 5 (Remon, 2026-11-14), for its design session:
   with one process signature for every step, how does a step know the bus
   it works on? Step 5 comes after TRecordingSession (T136); until then
@@ -2069,7 +2158,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   bus track's mute point instead, as `TAudioTrack` does after its
   post-fader plugins. The node already keeps the target and the ramp
   (`doc/design/track-process-callbacks.md`).
-- **T138 A finished recorder's delete does not depend on an open
+- **T138 (done 2026-11-14 on `recording-session` with `TRtTransaction::after_applied()`; replaced 2026-11-15 by Remon's event form, then the same day by one transaction: the take is deleted in `finish_take()`, its recorder let go of by the batch that detached it; replaced 2026-11-15 by Remon's event form: an event posted after the transaction closed, its worker callback emits a signal, `TRecordingSession::takesDetached()`/`takesReleased()`; test `rt_event_order`, `realtime-audio-path.md` 2.3) A finished recorder's delete does not depend on an open
   transaction** (Remon, 2026-11-11; Fable review of `audio-recorder`,
   2026-11-09; proposed medium). `TSheet::finish_take()` lets go of the
   recorder in a transaction (the clip's `take_file_written()`; the track's
@@ -2199,6 +2288,42 @@ From the GPU waveform test program, clip edges in variant A (branch
   the controllers, another return form (a result with a reason, a
   controller's undo step) makes the architecture simpler, it is one more
   `if constexpr` branch there; keymaps and dispatcher stay as they are.
+- **T168 Undo can fail** (Remon, 2026-11-15; for the controllers, branch 3).
+  `TCommand::undo()` ignores `undo_action()`'s result today
+  (`TCommand.h:65`), and `TMainWindow::undo()` moves the stack on anyway,
+  so a failed undo leaves the stack wrong. The controllers must give undo
+  an outcome, and a refused undo keeps the stack where it was. Until then
+  there is no undo or redo while a take records or finishes
+  (`TProject::undo_refused()`, T136 step 4): the one refusal that exists
+  happens before the stack.
+- **Note for branch 3** (Remon, 2026-11-15, the timeline contract work
+  order): the snap exclusion. `TLocation`'s snappable flag is drag state
+  ("leave me out of snapping while I am dragged"), read only by the snap
+  list (`TSnapList::update_snaplist_algorithm()`). It is set through the
+  temporary `TAudioClip::set_snappable()` (and
+  `TClipPosition::set_snappable()` under it) and `TTimeLineMarker::set_snappable()` by `MoveEdge` and
+  `MoveMarker`, and by `TAudioClip::set_as_moving()` for a dragged clip or
+  group. In branch 3 the drag action tells the snap list what is dragged:
+  then the flag, those setters and `TAudioClipGroup` go. The work cursor's
+  snap (`TSession::m_workSnap`, a `TLocation` of its own) uses the same
+  flag and needs its own answer then. Also then (Remon, 2026-11-15, moved
+  from step 7 of the timeline contract): the snap list gets its entities
+  passed in instead of fetching them itself
+  (`qobject_cast<TSheet*>(m_session)`, then
+  `get_all_active_timeline_entities()`), and the snap range instead of
+  reading `config()`, so it can be tested headless with the index's fakes.
+  The proposal of 2026-11-15: `TSession::get_snap_list()` rebuilds a dirty
+  list with the sheet's entities, since every caller goes through it.
+- **T170 Keyboard browsing between items, per domain** (branch 3; written
+  2026-11-15 for Remon's note, the rewrite itself was planned without a
+  number: `doc/design/input-and-viewport-flow.md` §5, the Navigation role;
+  `input-controllers.md` §3.4 on its branch). `TSheetView::browse_to_*`
+  was a quick prototype and is no reference for the design (Remon,
+  2026-10-14); it stays as it is until this task. Note for it (Remon,
+  2026-11-15): use the index's `after(entity)` / `before(entity)` for the
+  next and previous clip: the time search from the clip's start
+  (`get_clip_after(start)`, `get_clip_before(start)`,
+  `TSheetView.cpp:1280`, `:1337`) skips a clip with an equal start.
 - **T86 A fragmented MP4 cut before the open** (low; Fable, 2026-11-01): it reads as
   a shorter healthy file, no error: the file has no length of its own. Document the
   limit or find one.
@@ -2260,6 +2385,24 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - To do: run ctest with `--output-on-failure` (or keep the test's
     output) so the next failure shows which check; then make that check
     independent of load, e.g. a count of reads instead of a time window.
+- **T172 The test `audio_recorder` aborted once under ASan** (low; seen
+  2026-11-15 on `recording-session`, step 3 of the timeline contract, full
+  `ctest -j6` of the ASan build). Its whole output:
+
+        24/59 Test #47: audio_recorder ...Subprocess aborted***Exception: 0.18 sec
+        ASSERT failure in TSMP::post_gui_event: "Adding event from other
+        than GUI thread!!", file .../TAudioThreadMessageQueue.cpp, line 111
+
+  The queue takes the thread of its first `tsmp()` call, and
+  `test_audio_recorder.cpp` (`main()`, `:243`) starts the Dummy driver
+  without calling `tsmp()` in the GUI thread first, so the driver's thread
+  can make the queue. The session test had the same race (it aborted once
+  under ASan, night 2026-11-14/15) and was fixed by a `tsmp()` call before
+  the device starts (0770d794, `test_recording_session.cpp:283`).
+  Alone, 20 runs under ASan: green. The change under test (the clip's
+  position) is not in this test.
+  - Proposal: the same line in `test_audio_recorder.cpp`, before the
+    device starts, and a check of the other tests that start a driver.
 
 ## Plans
 

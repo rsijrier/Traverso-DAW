@@ -36,7 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioClip.h"
 #include "TInputEventDispatcher.h"
 #include "TSheet.h"
-#include "TAudioRecorder.h"
+#include "TSelectionService.h"
 #include "TResourcesManager.h"
 #include "TProjectManager.h"
 #include "TWaveform.h"
@@ -89,10 +89,10 @@ TAudioClipView::TAudioClipView(TSheetView* sv, TAudioTrackView* parent, TAudioCl
     }
 
     m_gainCurveView = new TCurveView(m_sv, this, m_clip->audio()->get_fader()->get_curve());
-    // CurveViews don't 'get' their start offset, it's only a property for AudioClips.
-    // So to be sure the CurveNodeViews start offset get updated as well,
-    // we call curveviews calculate_bounding_rect() function!
-    m_gainCurveView->set_start_offset(m_clip->get_source_start_location());
+    // The gain curve's nodes are in source time: the curve view maps them
+    // with the clip's placement (calculate_bounding_rect() updates the node
+    // views with it)
+    m_gainCurveView->set_clip_placement(m_clip->placement());
     connect(m_gainCurveView, &TCurveView::curveModified, m_sv, &TSheetView::stop_follow_play_head);
     connect(m_gainCurveView, &TCurveView::curveUpdated, this, [this](int startx, int endx) { update(QRectF(startx - 2, 0, endx - startx + 4, m_height)); });
 
@@ -100,20 +100,20 @@ TAudioClipView::TAudioClipView(TSheetView* sv, TAudioTrackView* parent, TAudioCl
     connect(m_clip->audio(), &TAudioProcessingNode::muteChanged, this, &TAudioClipView::repaint_clip);
     connect(m_clip, &TAudioClip::edgeMoved, this, &TAudioClipView::repaint_edge);
     connect(m_clip, &TAudioClip::stateChanged, this, &TAudioClipView::clip_state_changed);
+    // The selection is the sheet's: a change of any clip's selection reaches
+    // every clip view, which repaints only when its own clip's changed
+    m_selected = m_sheet->get_selection_service()->is_selected(m_clip->object_id());
+    connect(m_sheet->get_selection_service(), &TSelectionService::selectionChanged, this, &TAudioClipView::selection_changed);
     connect(m_clip, &TAudioClip::activeContextChanged, this, &TAudioClipView::active_context_changed);
     connect(m_clip, &TAudioClip::lockChanged, this, [this](){update();});
     connect(m_clip, &TAudioClip::fadeAdded, this, &TAudioClipView::add_new_fade_curve_view);
     connect(m_clip, &TAudioClip::fadeRemoved, this, &TAudioClipView::remove_fade_curve_view);
     connect(&m_clip->location(), &TLocation::locationChanged, this, &TAudioClipView::position_changed);
 
-    // A take that records or finishes: the view follows its recorder until
-    // the file is written
-    m_recorder = m_clip->recorder();
-    if (m_recorder) {
-        connect(m_recorder, &TAudioRecorder::finished, this, &TAudioClipView::finish_recording);
-        if (!m_recorder->is_finishing()) {
-            start_recording();
-        }
+    // A take: the view follows its recording until the file is read
+    connect(m_clip, &TAudioClip::takeFinished, this, &TAudioClipView::finish_recording);
+    if (m_clip->is_recording()) {
+        start_recording();
     }
 
     m_splitCursorTransitionLine = new TLineView(this);
@@ -148,7 +148,7 @@ void TAudioClipView::paint(QPainter* painter, const QStyleOptionGraphicsItem *op
     }
     // While recording the bounding rect is reserved ahead of the clip's
     // length (see update_recording()); everything is drawn up to the play head
-    const bool recording = m_recorder && !m_recorder->is_finishing();
+    const bool recording = m_clip->is_recording();
     const QRectF extent = recording
         ? QRectF(0, 0, m_recordingDrawn / m_sv->timeref_scalefactor, m_height)
         : m_boundingRect;
@@ -177,7 +177,7 @@ void TAudioClipView::paint(QPainter* painter, const QStyleOptionGraphicsItem *op
         if (recording) {
             painter->fillRect(fillRect, m_brushBgRecording);
         } else {
-            if (m_clip->is_selected()) {
+            if (m_selected) {
                 if (mousehover) painter->fillRect(fillRect, m_brushBgSelectedHover);
                 else            painter->fillRect(fillRect, m_brushBgSelected);
             } else if (m_clip->audio()->is_muted()) {
@@ -200,7 +200,7 @@ void TAudioClipView::paint(QPainter* painter, const QStyleOptionGraphicsItem *op
     int channels = m_clip->get_channel_count();
 
     if (channels > 0) {
-        if (!m_recorder || !m_recorder->is_finishing()) {
+        if (!m_clip->is_take_finishing()) {
             draw_columns(painter, option->exposedRect.x(), int(pixelcount));
             //                        PROFILE_END("draw peaks");
         }
@@ -481,12 +481,10 @@ void TAudioClipView::update_start_pos()
 
 void TAudioClipView::position_changed()
 {
-    // Update the curveview start offset, only needed for left edge dragging
-    // but who cares :)
-    // the calculate_bounding_rect() will update AudioClipViews children, so
-    // the CurveView and it's nodes get updated as well, no need to set
-    // the start offset for those manually!
-    m_gainCurveView->set_start_offset(m_clip->get_source_start_location());
+    // The curve view follows the clip's placement at every position change
+    // (a move, an edge); calculate_bounding_rect() below updates its
+    // children, the curve view and its nodes too
+    m_gainCurveView->set_clip_placement(m_clip->placement());
     if (!m_tv->get_gain_curve_view()->get_curve()->is_trivial()) {
         // If the track has a non-constant gain curve, we need to invalidate tiles on clip position movement
         this->repaint_clip();
@@ -561,7 +559,6 @@ void TAudioClipView::start_recording()
 
 void TAudioClipView::finish_recording()
 {
-    m_recorder = nullptr;
     if (m_recordingClock) {
         disconnect(m_recordingClock, &TFrameClock::frame, this, &TAudioClipView::update_recording);
         m_recordingClock->release(this);
@@ -575,7 +572,7 @@ void TAudioClipView::finish_recording()
 
 void TAudioClipView::update_recording(uint64_t nowNanoseconds)
 {
-    if (!m_recorder || m_recorder->is_finishing()) {
+    if (!m_clip->is_recording()) {
         return;
     }
 
@@ -677,6 +674,15 @@ void TAudioClipView::clip_state_changed()
 {
     repaint_clip();
     update();
+}
+
+void TAudioClipView::selection_changed()
+{
+    const bool selected = m_sheet->get_selection_service()->is_selected(m_clip->object_id());
+    if (selected != m_selected) {
+        m_selected = selected;
+        update();
+    }
 }
 
 void TAudioClipView::connect_interaction_controller(TSplitEntityController* controller)

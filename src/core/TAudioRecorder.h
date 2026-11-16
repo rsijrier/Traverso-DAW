@@ -27,20 +27,23 @@ struct TRecordingSettings;
 // (doc/design/audio-recorder.md).
 //
 // Where it comes from:
-//   - The recording session makes it per armed track when recording starts
-//     (create()) and owns it: today TSheet (RunningTake), later
-//     TRecordingSession (T136).
+//   - A take (TAudioTake) makes it when the take starts (create()) and owns
+//     it; the recording session (TRecordingSession) owns the takes. Export
+//     can use it without a take: one bus into one file.
 //   - The track calls it in the audio thread, as part of its call graph,
-//     while it is attached (TAudioTrack::attach_recorder()).
+//     while it is attached (TAudioTrack::start_take()).
 //
 // Its life, in order (section 5 of the design):
-//   1. At the stop the session detaches it from the track.
-//   2. Once the transport stopped, finish_file(): the writer writes what it
-//      has, then emits fileFinished().
+//   1. At the stop the session detaches it from the track, in a
+//      transaction: set_finishing().
+//   2. Once the audio thread applied that, the writer's input ends through
+//      the write scheduler (TIOScheduler::end_input(), from the batch's
+//      step, TRecordingSession): the writer writes what it has, then emits
+//      fileFinished().
 //   3. At fileFinished() the session takes the writer out of the disk I/O.
 //   4. Once the take's clip reads the file, file_opened(): emits finished().
-//   5. The session deletes the recorder, and its writer with it, after the
-//      audio thread applied the transactions that let go of it.
+//   5. The session deletes its take, and with it the recorder and its
+//      writer: the audio thread let go of it in step 2.
 class TAudioRecorder : public QObject
 {
     Q_OBJECT
@@ -66,9 +69,11 @@ public:
     // the track's process bus, so it does not count as sound
     int process(TProcessContext& context) T_REALTIME_SAFE;
 
-    // GUI thread, once the audio thread no longer calls process() (step 2):
-    // the writer writes what it has, then emits fileFinished()
-    void finish_file();
+    // GUI thread, at the stop (step 1): it is detached and its file is being
+    // finished. The writer's input ends through the write scheduler once the
+    // audio thread applied the detach (step 2), so only DiskIO's side
+    // changes the writer
+    void set_finishing();
 
     // GUI thread, all of the rest.
     // Its writer, the peaks the writer builds while it writes, its file name
@@ -79,7 +84,7 @@ public:
     // minus the frames the latency compensation drops at the start. What the
     // take's clip shows as its length while it records
     TTimeRef captured_length() const;
-    // finish_file() was called: the writer is completing the file
+    // set_finishing() was called: the writer is completing the file
     bool is_finishing() const { return m_finishing; }
     // The take's clip reads the file now (step 4): emits finished()
     void file_opened();
@@ -105,7 +110,7 @@ private:
     const qint64                m_compensation;
     // The device's rate, in which m_captured counts
     const uint                  m_rate;
-    // GUI thread: finish_file() was called
+    // GUI thread: set_finishing() was called
     bool                        m_finishing{false};
 
 signals:

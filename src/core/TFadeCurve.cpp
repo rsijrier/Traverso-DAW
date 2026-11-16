@@ -31,9 +31,7 @@ $Id: TFadeCurve.cpp,v 1.36 2008/11/07 10:43:08 r_sijrier Exp $
 #include "TAudioDevice.h"
 #include "AudioBus.h"
 #include "TFadeShape.h"
-#include "TLocation.h"
 #include "TRtTransaction.h"
-#include "TTimeLineEntity.h"
 #include "Debugger.h"
 
 QStringList TFadeCurve::defaultShapes = QStringList() << "Fastest" << "Fast" << "Linear"  << "Slow" << "Slowest";
