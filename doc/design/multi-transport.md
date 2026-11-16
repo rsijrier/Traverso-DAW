@@ -199,7 +199,7 @@ Per transport:
 
 Stays with the sheet:
 
-- the recording session (takes, undo, `discard_last_recording()`); the
+- the recording session (takes, undo); the
   transport asks it through two hooks: "may I roll?" and "seek finished,
   before resume";
 - tracks and clips, snap list, work location;

@@ -16,8 +16,6 @@
 #include <memory>
 #include <vector>
 
-class QUndoCommand;
-class QUndoStack;
 class TAudioClip;
 class TAudioRecorder;
 class TAudioTrack;
@@ -42,8 +40,6 @@ struct TRecordingServices
     TIOGroup*          ioGroup{nullptr};
     // The project's peak builds: a recording's levels above level 0
     TPeakBuildService* peakBuilds{nullptr};
-    // The song's undo stack when the session ends; none: the takes stay
-    std::function<QUndoStack*()> historyStack;
 
     // The track's part of a take: whether it records (armed, an input bus),
     // its next take's names and the bus, into target. Failure::None, or
@@ -53,15 +49,11 @@ struct TRecordingServices
     std::function<void(TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction)> startTake;
     std::function<void(TAudioTrack* track, TRtTransaction& transaction)> stopTake;
 
-    // The clip mutation that adds clips to their tracks, not applied: the
-    // session applies it at the start (the takes show as they record) and
-    // lets it go; at the end the written takes' one is the recording's undo
-    // step. An empty take out of its track and out of the resources manager,
-    // applied, with no undo step
-    std::function<std::unique_ptr<QUndoCommand>(const QList<TAudioClip*>& clips)> addTakesStep;
-    std::function<void(TAudioClip* clip)> dropEmptyTake;
-    // Takes that can never come back, queued to the resources manager
-    std::function<void(const QList<TAudioClip*>& takes)> discardTakes;
+    // The takes into their tracks at the start, as the recording's undo
+    // step: the sheet's clip mutation, pushed onto its history stack (the
+    // push applies it, so the takes show as they record), or applied when
+    // there is no stack
+    std::function<void(const QList<TAudioClip*>& clips)> addTakes;
     // The autosave at the session's end
     std::function<void()> save;
     // A message to the user
@@ -80,8 +72,7 @@ struct TRecordingServices
 // undo step, the disk records meanwhile.
 //
 // What is in it: the takes that record or finish (TAudioTake, owned), the
-// writers whose input ends with the open transaction, the written takes
-// for the recording's undo step, the settings of the running recording.
+// writers whose input ends with the open transaction.
 //
 // Who calls it: TSheet, its owner, on the GUI thread; the writers'
 // fileFinished comes queued from the DiskIO thread. The audio thread only
@@ -113,13 +104,6 @@ public:
     // the undo stack goes
     void close();
 
-    // The last undo step, if it is a recording session: undone and dropped,
-    // its takes discarded. False when the last step is something else or a
-    // take still finishes (the owner checks record mode first)
-    bool discard_last();
-    // The recording sessions that are undone: discarded
-    void discard_undone();
-
 signals:
     // A take started or its file was written: has_takes() and has_take_on()
     // may answer otherwise now. Not from close(): the project closes, its
@@ -133,8 +117,6 @@ private:
     // Why target's track does not record, to the user (not for NotArmed)
     void tell_failure(const TTakeTarget& target, TAudioTake::Failure failure);
     void finish_take(TAudioTake* take);
-    void drop_empty_take(TAudioClip* clip);
-    void push_session();
 
     TRecordingServices                       m_services;
     // Recording or finishing their files; a take goes once its file is
@@ -162,8 +144,4 @@ private:
         std::vector<TIOStream*> m_writers;
     };
     InputsToEnd m_inputsToEnd;
-    // The written takes that are not empty, until the recording's undo step
-    // (push_session()). A recording that starts while the takes of the one
-    // before still finish joins them: one undo step for both (T130)
-    QList<TAudioClip*> m_written;
 };

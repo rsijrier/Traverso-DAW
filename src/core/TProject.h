@@ -127,8 +127,6 @@ public :
     // UTC; invalid when the project file did not say (a template)
     QDateTime get_created_on() const {return m_createdOn;}
     QList<TSheet* > get_sheets() const;
-    // Every sheet's undone recording sessions, before the project closes
-    void discard_undone_recordings();
     // A workspace of the project or of a song
     TSession* get_session(WorkspaceId id);
     QList<TSession*> get_sessions();

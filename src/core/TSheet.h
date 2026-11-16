@@ -162,14 +162,6 @@ public:
 
     QUndoCommand* create_command_split_entities(const QList<TSplitableTimeLineEntity*>& entities, const TTimeRef& splitLocation, const QString& description);
 
-    // The last undo step, if it is a recording session: undone and dropped,
-    // its takes discarded (TResourcesManager::discard_takes()). False when the
-    // last step is something else or a recording runs.
-    bool discard_last_recording();
-    // The recording sessions that are undone: discarded, since they can not
-    // come back once the project closes
-    void discard_undone_recordings();
-
 private:
     // The locate itself, without the refusal: also the rate change's own seek
     // (audiodevice_params_changed()), which splits the takes of a recording

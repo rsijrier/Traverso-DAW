@@ -62,7 +62,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TConfig.h"
 #include "TUndoCommand.h"
 #include "TLog.h"
-#include "TRecordingCommand.h"
 #include "TResourcesManager.h"
 #include "TTimeLineRuler.h"
 #include "TTimeLineMarker.h"
@@ -1003,7 +1002,6 @@ TRecordingServices TSheet::recording_services()
         .writeScheduler = m_writeScheduler,
         .ioGroup = &m_ioGroup,
         .peakBuilds = m_project->get_peak_builds(),
-        .historyStack = [this]() { return get_history_stack(); },
         .prepareTake = [this](TAudioTrack* track, TTakeTarget& target) {
             target.trackName = track->get_name();
             target.inputName = track->get_bus_in_name();
@@ -1024,23 +1022,15 @@ TRecordingServices TSheet::recording_services()
             track->start_take(recorder, transaction);
         },
         .stopTake = [](TAudioTrack* track, TRtTransaction& transaction) { track->stop_take(transaction); },
-        .addTakesStep = [this](const QList<TAudioClip*>& clips) {
-            return std::unique_ptr<QUndoCommand>(create_command_mutate_clips(clips, {}, QString()));
-        },
-        .dropEmptyTake = [this](TAudioClip* clip) {
-            TLOG_I("recording", "take {} got no frames, dropped", clip->get_name().toStdString());
-            // Out of its track through the clip mutation, then out of the
-            // resources manager, in this order; no undo step
-            std::unique_ptr<QUndoCommand>(create_command_mutate_clips({}, {clip}, QString()))->redo();
-            resources_manager()->drop_empty_take(clip);
-        },
-        // Queued on the resources manager: the stack is in the middle of a
-        // push or an undo when it drops the session, and the call is dropped
-        // if the project goes first
-        .discardTakes = [resources = QPointer<TResourcesManager>(resources_manager())](const QList<TAudioClip*>& takes) {
-            if (resources) {
-                QMetaObject::invokeMethod(resources.data(), [resources, takes] { resources->discard_takes(takes); },
-                                          Qt::QueuedConnection);
+        .addTakes = [this](const QList<TAudioClip*>& clips) {
+            // The recording's undo step, as before 2026-10-18: pushed at the
+            // start, the push applies it
+            QUndoCommand* command = create_command_mutate_clips(clips, {}, tr("Recording to %n Clip(s)", "", int(clips.size())));
+            if (QUndoStack* undoStack = get_history_stack()) {
+                undoStack->push(command);
+            } else {
+                command->redo();
+                delete command;
             }
         },
         .save = [this]() { m_project->save(true); },
@@ -1115,19 +1105,6 @@ void TSheet::prepare_recording()
 
 
 
-
-bool TSheet::discard_last_recording()
-{
-    if (is_recording()) {
-        return false;
-    }
-    return m_recordingSession->discard_last();
-}
-
-void TSheet::discard_undone_recordings()
-{
-    m_recordingSession->discard_undone();
-}
 
 qreal TSheet::minimum_hzoom() const
 {

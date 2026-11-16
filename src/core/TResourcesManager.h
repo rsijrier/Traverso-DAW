@@ -78,19 +78,6 @@ public:
 	QList<TBufferedAudioStreamReader*> get_all_audio_sources() const;
 	QList<TAudioClip*> get_all_clips() const;
 
-    // Takes of a recording that can never come back (TRecordingCommand):
-    // their files are deleted or kept as the user prefers (Recording >
-    // DiscardedTakes: ask, delete, keep). A take whose clip is in a track,
-    // or whose source another clip uses, is left alone. Deleted takes leave
-    // the project at once, their files when the project is saved without
-    // them (delete_discarded_files()): a project file saved before still
-    // names them, and stays right if the project closes unsaved.
-    void discard_takes(const QList<TAudioClip*>& takes);
-    // A take with no frames, out of its track: deleted without asking
-    void drop_empty_take(TAudioClip* take);
-    // After the project file was written; what could not be deleted is
-    // tried again at the next save
-    void delete_discarded_files();
 
 
 private:
@@ -108,19 +95,11 @@ private:
 		int clipCount;
 	};
 	
-	void delete_takes(const QList<TAudioClip*>& takes);
 
 	TProject* m_project;
 	// By the id of the source: the stream kept here
 	QHash<AudioSourceId, SourceData* >	m_sources;
 	QHash<ClipId, ClipData* >	m_clips;
-    // Taken out of the project by discard_takes(), freed with the project:
-    // a take may have just left its track, and the audio thread lets go of
-    // it only in a later cycle; once the project is off the audio device
-    // nothing uses it
-    QList<ClipData*> m_retiredClips;
-    QList<SourceData*> m_retiredSources;
-    QStringList m_discardedFiles;
 	TBufferedAudioStreamReader*			m_silentReadSource;
 	
 	

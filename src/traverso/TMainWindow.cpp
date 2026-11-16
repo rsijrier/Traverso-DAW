@@ -155,13 +155,6 @@ TMainWindow::TMainWindow()
 
     m_instance = this;
 
-    // Core asks through this whether the files of undone recording takes
-    // may go (TResourcesManager::discard_takes())
-    pm().set_discard_question([this](const QString& question) {
-        return QMessageBox::question(this, tr("Discarded Recording"), question, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-               == QMessageBox::Yes;
-    });
-
     setWindowTitle("Traverso");
     setMinimumSize(400, 300);
     setWindowIcon(QPixmap(":/ui/app/app-logo.svg"));
@@ -865,12 +858,6 @@ void TMainWindow::create_menus()
     action->setShortcut(QKeySequence::Redo);
     m_editToolBar->addAction(action);
     connect(action, &QAction::triggered, this, &TMainWindow::redo);
-
-    // Undo the last recording for good, its takes discarded
-    action = editMenu->addAction(tr("Discard Last Recording"));
-    m_discardRecordingAction = action;
-    m_projectMenuToolbarActions.append(action);
-    connect(action, &QAction::triggered, this, &TMainWindow::discard_last_recording);
 
     editMenu->addSeparator();
     m_editToolBar->addSeparator();
@@ -2035,19 +2022,6 @@ void TMainWindow::update_undo_enabled()
     const bool enabled = m_project && !m_project->has_recording_takes();
     m_undoAction->setEnabled(enabled);
     m_redoAction->setEnabled(enabled);
-    m_discardRecordingAction->setEnabled(enabled);
     m_historyWidget->setEnabled(enabled);
-}
-
-void TMainWindow::discard_last_recording()
-{
-    // An undo as well
-    if (m_project && m_project->undo_refused()) {
-        return;
-    }
-    auto* sheet = m_project ? dynamic_cast<TSheet*>(m_project->get_current_session()) : nullptr;
-    if (!sheet || !sheet->discard_last_recording()) {
-        tInformUser().information(tr("Nothing to discard: the last edit is not a recording"));
-    }
 }
 
