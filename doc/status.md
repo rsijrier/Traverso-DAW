@@ -1854,9 +1854,13 @@ From the GPU waveform test program, clip edges in variant A (branch
   (`TResourcesManager.cpp:109`, the question installed in
   `TMainWindow.cpp:160`). Before f95a33a3 the recording's step was the plain
   clip mutation pushed at the start (`create_command_mutate_clips()`).
+  - 2026-11-16 (Remon): `TRecordingCommand`, the action and the question
+    are removed (recording-slim 609e137d); the recording's step is the bare
+    clip mutation pushed at the start. Until this task the files of a
+    recording that can never come back stay on disk.
   - To decide: where the discard lives (T131, freeing what leaves the
-    project for good, is the planned home), whether the question goes, and
-    whether Discard Last Recording stays as an action.
+    project for good, is the planned home), and whether a discard action
+    comes back, without a question.
 - **T131 Free what leaves the project for good, not at its close**
   (2026-10-13 decision, written down 2026-11-08): a clip removed from its
   track stays alive on the undo stack and in `TResourcesManager`, discarded

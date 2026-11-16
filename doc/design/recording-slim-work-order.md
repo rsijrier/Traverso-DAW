@@ -132,3 +132,14 @@ decisions rows.
 - Remon's run-time list: record, stop, undo and redo of a recording, a
   refused seek (the play cursor stays), a rate change while recording, an
   empty take, discard the last recording.
+
+## Remon's answers (2026-11-16)
+
+- Q1: no locate or rate change is supported while recording: one Traverso
+  cannot refuse stops the recording (step 4, 7842fe76); `split()` is gone.
+- Q2: `TRecordingCommand`, Discard Last Recording and its question go; the
+  undo step is the bare clip mutation pushed at the start, as before
+  2026-10-18; an empty take stays with length 0 (rare). The files of a
+  discarded recording are T173 (step 5, 609e137d).
+- Q3: answered by Q1: a recording has one start.
+- Q4: open.
