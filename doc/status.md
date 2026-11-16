@@ -2128,15 +2128,31 @@ From the GPU waveform test program, clip edges in variant A (branch
     after a recording, and that mute and solo do not change them;
   - two clips on one track, one muted: `TAudioClip::process()` ramps only
     its own contribution, the other clip is not affected.
-  Blocked by the singletons the classes reach (16 uses):
-  - `TTrack.cpp`: `pm()` at `:66`, `:252`, `:253`, `:529`, `:619`, `:680`
-    (the project, its capture buses, `track_property_changed()`);
-  - `TAudioTrack.cpp`: `resources_manager()` at `:154`, `:231`;
-    `tInformUser()` at `:157`, `:212`, `:213`;
-  - `TAudioClip.cpp`: `config()` at `:72`, `:83`, `:127` (lock by default,
-    SyncDuringDrag); `resources_manager()` at `:246`, `:247` (the split).
-  Besides: a clip's `process()` needs a read source with its ring buffer,
-  and the track's constructor a `TSheet` (session, project, render bus).
+  Blocked by (line numbers of audio-recorder b29ed7d2, 2026-11-16):
+  - Linking: no test can link `traversocore` yet (T108).
+  - The singletons the classes reach (15 uses):
+    - `TTrack.cpp`: `pm()` at `:65`, `:239`, `:240`, `:516`, `:607`, `:668`
+      (the project, its capture buses, `track_property_changed()`);
+    - `TAudioTrack.cpp`: `resources_manager()` at `:145`;
+      `tInformUser()` at `:148`, `:193`, `:248`;
+    - `TAudioClip.cpp`: `config()` at `:64`, `:75` (in the constructor, so
+      always: lock by default, the `configChanged` connect) and `:110`
+      (SyncDuringDrag); `resources_manager()` at `:241`, `:242` (the split).
+  - What a clip reaches through its track (`get_sheet()`, 25 uses in
+    `TAudioClip.cpp`): the DiskIO (`attach_to_sheet()` `:693`, the
+    destructor `:102`), the snap list (`:389`), the peak build (`:611`),
+    the history stack and the plugin chain (`attach_to_sheet()`), and the
+    project: `objects().make` in `create_copy()` (`:571`),
+    `is_clip_in_use()` when saved (`:204`), `project_rate()` and
+    `audio_device()` for a clip without a source (`:748`, `:734`).
+  - A clip's `process()` needs a read source with its ring buffer, and the
+    track's constructor a `TSheet` (session, project, render bus).
+  Not a blocker: `TAudioRecorder` in the clip. It links in a test already
+  (`tests/recording/test_audio_recorder.cpp`), with the writer and its
+  stubs for the project export. Whether the clip keeps the recorder pointer
+  or only a flag is decided when this task is done (Remon, 2026-11-16: a
+  flag is enough for `is_playable()`; the growing length still comes from
+  the recorder).
   - When a `TSheet` can be made headless (Remon, 2026-11-14): turn the
     runtime tests of T136 into ctests: two play presses in one cycle give
     one take and keep record mode (night-run finding b1), and removing a
