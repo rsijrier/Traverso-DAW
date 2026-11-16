@@ -40,7 +40,6 @@ add_library(traversocore STATIC
     TAudioTake.h TAudioTake.cpp
     TTakeName.h TTakeName.cpp
     TRecordingSession.h TRecordingSession.cpp
-    TRecordingCommand.h TRecordingCommand.cpp
     TBusTrack.cpp
     TSend.cpp
     TRoutingGraph.h

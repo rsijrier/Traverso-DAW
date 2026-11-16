@@ -10,16 +10,15 @@
 // Checked:
 // - a start with two tracks that record, one whose bus has no channels and
 //   one that is not armed: two takes, both recorders into their tracks in
-//   one transaction, one step that adds both clips, one message;
-// - a seek: the running takes leave their tracks, new ones start;
-// - the stop: every file finished, the session's end pushes one undo step
-//   with every take and saves, the takes are deleted only after the audio
-//   thread let go of them; no recorder is called once its file finished,
-//   and every file holds every frame its recorder captured (a recorder
-//   called after its writer's input ended would lose frames);
-// - an empty take is dropped and leaves no undo step;
+//   one transaction, one undo step that adds both clips, pushed at the
+//   start, one message;
+// - the stop: every file finished, no second undo step, saved, the takes
+//   are deleted only after the audio thread let go of them; no recorder is
+//   called once its file finished, and every file holds every frame its
+//   recorder captured (a recorder called after its writer's input ended
+//   would lose frames);
+// - an empty take stays, in its undo step, and the session is saved;
 // - a start where no track records: none started, no step;
-// - discard_last() and discard_undone() on the real undo stack;
 // - close() with a take that runs.
 // Not checked here: a written file opened by its source (the source is a
 // stand-in, so the reader is not put in the read scheduler).
@@ -233,8 +232,6 @@ struct Seen
     int addSteps{0};
     int addedClips{0};
     int stepRedos{0};
-    int dropped{0};
-    int discarded{0};
     int saves{0};
     int nextClip{0};
     int recordersDestroyed{0};
@@ -325,7 +322,6 @@ int main(int argc, char** argv)
         .writeScheduler = &writeScheduler,
         .ioGroup = &ioGroup,
         .peakBuilds = &peakBuilds,
-        .historyStack = [&undoStack]() { return &undoStack; },
         .prepareTake = [&](TAudioTrack* track, TTakeTarget& target) {
             const QString trackName = track == TrackA ? "A" : track == TrackB ? "B" : track == NoInput ? "no input" : "silent";
             target.trackName = trackName;
@@ -368,18 +364,12 @@ int main(int argc, char** argv)
             seen.order << QStringLiteral("stop %1").arg(track == TrackA ? "A" : "B");
             (track == TrackA ? audio.recorderA : audio.recorderB).set(nullptr, transaction);
         },
-        .addTakesStep = [&](const QList<TAudioClip*>& clips) {
+        // As the sheet: the step pushed, the push applies it
+        .addTakes = [&](const QList<TAudioClip*>& clips) {
             ++seen.addSteps;
             seen.addedClips += int(clips.size());
-            return std::unique_ptr<QUndoCommand>(new CountingStep(seen.stepRedos));
+            undoStack.push(new CountingStep(seen.stepRedos));
         },
-        .dropEmptyTake = [&](TAudioClip*) {
-            ++seen.dropped;
-            auto step = std::make_unique<CountingStep>(seen.stepRedos);
-            step->redo();
-            return std::unique_ptr<QUndoCommand>(std::move(step));
-        },
-        .discardTakes = [&](const QList<TAudioClip*>& takes) { seen.discarded += int(takes.size()); },
         .save = [&]() { ++seen.saves; },
         .inform = [&](const QString& message) { seen.messages << message; },
         .clipCreator = TTakeClipCreator{
@@ -415,26 +405,14 @@ int main(int argc, char** argv)
     check(seen.messages.size() == 1 && seen.messages.first().contains("silent"), "start: one message, for the track without channels");
     check(seen.startTransactions.size() == 2 && seen.startTransactions[0] == seen.startTransactions[1],
           "start: both recorders into their tracks in one transaction");
-    check(seen.addSteps == 1 && seen.addedClips == 2 && seen.stepRedos == 1, "start: one step adds both clips, applied");
+    check(seen.addSteps == 1 && seen.addedClips == 2 && seen.stepRedos == 1 && undoStack.count() == 1,
+          "start: one undo step adds both clips, pushed and so applied");
     check(session.has_takes() && session.has_take_on(TrackA) && session.has_take_on(TrackB) && !session.has_take_on(Silent),
           "start: the session has takes on A and B");
     check(takesSeen.size() == 1 && takesSeen.back().first, "start: takesChanged() once, with takes");
 
     int mark = audio.cycles.load();
     check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "cycles record");
-
-    // A seek: the running takes end, new ones start
-    seen.order.clear();
-    TTakeContext later = context;
-    later.location = TTimeRef::from_frames(nframes_t(Rate), Rate);
-    QPointer<TAudioRecorder> oldA = audio.recorderA.gui_value();
-    QPointer<TAudioRecorder> oldB = audio.recorderB.gui_value();
-    check(session.split({TrackA, TrackB}, later) == 2, "seek: two new takes");
-    check(oldA && oldB && oldA->is_finishing() && oldB->is_finishing(), "seek: the old takes ended, their recorders finish");
-    check(seen.order == QStringList({"stop A", "stop B", "start A", "start B"}), "seek: the old takes leave before the new ones come");
-    check(seen.addSteps == 2, "seek: a second step adds the new clips");
-    mark = audio.cycles.load();
-    check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "cycles record after the seek");
 
     // The stop: every file finished, one undo step, saved, the takes deleted
     seen.order.clear();
@@ -444,23 +422,19 @@ int main(int argc, char** argv)
     check(seen.order == QStringList({"stop A", "stop B"}), "stop: the running takes leave their tracks");
     check(lastA && lastB && lastA->is_finishing() && lastB->is_finishing(), "stop: the takes ended, their recorders finish");
     check(wait_for(app, [&] { return !session.has_takes(); }), "stop: every file finished");
-    check(undoStack.count() == 1 && undoStack.command(0)->text() == "Recording to 4 Clip(s)", "stop: one undo step with the four takes");
-    check(takesSeen.size() == 6, "takesChanged(): for the two starts and the four files written");
+    check(undoStack.count() == 1 && seen.addSteps == 1 && seen.stepRedos == 1, "stop: still the one undo step of the start, applied once");
+    check(takesSeen.size() == 3, "takesChanged(): for the start and the two files written");
     check(!takesSeen.empty() && !takesSeen.back().first && takesSeen.back().second == 1,
-          "stop: the last takesChanged() has no takes, after the undo step");
-    check(seen.saves == 1 && seen.dropped == 0, "stop: saved once, nothing dropped");
-    check(wait_for(app, [&] { return seen.recordersDestroyed == 4; }), "stop: the four takes deleted after the audio thread let go");
+          "stop: the last takesChanged() has no takes");
+    check(seen.saves == 1, "stop: saved once");
+    check(wait_for(app, [&] { return seen.recordersDestroyed == 2; }), "stop: the two takes deleted after the audio thread let go");
 
-    // discard_last(): the step undone and dropped, its takes discarded
-    check(session.discard_last(), "discard_last(): the recording is discarded");
-    check(undoStack.count() == 0 && seen.discarded == 4, "discard_last(): off the stack, its four takes discarded");
-
-    // An empty take: dropped, no undo step
+    // An empty take: it stays, in its undo step, and the session is saved
     seen.saves = 0;
     check(session.start({TrackA}, context) == 1, "empty: one take");
     session.end_takes();
     check(wait_for(app, [&] { return !session.has_takes(); }), "empty: the file finished");
-    check(seen.dropped == 1 && undoStack.count() == 0 && seen.saves == 1, "empty: dropped, no undo step, saved");
+    check(undoStack.count() == 2 && seen.saves == 1, "empty: its undo step stays, saved");
 
     // No track records: none started, no step; the unarmed one is not
     // told, the one without its input is
@@ -471,29 +445,6 @@ int main(int argc, char** argv)
     check(seen.messages.size() == 2 && seen.messages.at(0).contains("silent")
               && seen.messages.at(1) == "Track no input does not record: its input Capture 9 is not on the audio device",
           "none: a message for the track without channels and for the one without its input");
-
-    // discard_undone(): a session undone is discarded
-    check(session.start({TrackB}, context) == 1, "undone: one take");
-    mark = audio.cycles.load();
-    check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "undone: cycles record");
-    session.end_takes();
-    check(wait_for(app, [&] { return !session.has_takes() && undoStack.count() == 1; }), "undone: one undo step");
-    undoStack.undo();
-    const int discardedBefore = seen.discarded;
-    session.discard_undone();
-    check(seen.discarded == discardedBefore + 1, "discard_undone(): the undone take discarded");
-
-    // A stop right after a seek, before the audio thread applied the seek:
-    // each take leaves its track once, each file finishes once
-    check(session.start({TrackA, TrackB}, context) == 2, "seek and stop: two takes");
-    mark = audio.cycles.load();
-    check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "seek and stop: cycles record");
-    seen.order.clear();
-    check(session.split({TrackA, TrackB}, later) == 2, "seek and stop: two new takes");
-    session.end_takes();
-    check(seen.order == QStringList({"stop A", "stop B", "start A", "start B", "stop A", "stop B"}),
-          "seek and stop: every take leaves its track once");
-    check(wait_for(app, [&] { return !session.has_takes(); }), "seek and stop: every file finished");
 
     // close() with a take that runs. As in the application the project is
     // off the audio device first: here the audio side lets go of the

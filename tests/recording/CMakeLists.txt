@@ -7,13 +7,6 @@ target_include_directories(traverso_recording_latency_test PRIVATE ${CMAKE_SOURC
 target_link_libraries(traverso_recording_latency_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME recording_latency COMMAND traverso_recording_latency_test)
 
-# Headless test of a recording session's undo step: first redo, undo and
-# redo, the discard when it leaves the stack undone, the explicit discard
-add_executable(traverso_recording_command_test test_recording_command.cpp ${CMAKE_SOURCE_DIR}/src/core/TRecordingCommand.cpp)
-target_include_directories(traverso_recording_command_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
-target_link_libraries(traverso_recording_command_test PRIVATE traverso_compiler_settings Qt6::Gui Qt6::Core)
-add_test(NAME recording_command COMMAND traverso_recording_command_test)
-
 # Headless test of TAudioRecorder: takes recorded by the Dummy driver's
 # cycles, the writer on the real write scheduler; the recorder's and the
 # writer's own sources, not traversocore
@@ -41,13 +34,12 @@ target_include_directories(traverso_audio_take_test PRIVATE ${TRAVERSO_CORE_INCL
 target_link_libraries(traverso_audio_take_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
 add_test(NAME audio_take COMMAND traverso_audio_take_test)
 
-# Headless test of TRecordingSession (T136 step 2): start, seek, stop, an
-# empty take, none started, discard_last(), discard_undone(), close(); the
+# Headless test of TRecordingSession (T136 step 2): start, stop, an empty
+# take, none started, close(); the
 # real takes, recorders, writers, schedulers, peak builds and undo stack,
 # stand-ins for the tracks, clips, steps and the resources manager
 add_executable(traverso_recording_session_test test_recording_session.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TRecordingSession.h ${CMAKE_SOURCE_DIR}/src/core/TRecordingSession.cpp
-               ${CMAKE_SOURCE_DIR}/src/core/TRecordingCommand.h ${CMAKE_SOURCE_DIR}/src/core/TRecordingCommand.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TPeakBuildService.h ${CMAKE_SOURCE_DIR}/src/core/TPeakBuildService.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TAudioTake.h ${CMAKE_SOURCE_DIR}/src/core/TAudioTake.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.h ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.cpp

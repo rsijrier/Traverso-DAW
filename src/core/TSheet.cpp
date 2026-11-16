@@ -62,7 +62,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TConfig.h"
 #include "TUndoCommand.h"
 #include "TLog.h"
-#include "TRecordingCommand.h"
 #include "TResourcesManager.h"
 #include "TTimeLineRuler.h"
 #include "TTimeLineMarker.h"
@@ -634,7 +633,7 @@ void TSheet::audiodevice_params_changed()
     m_readScheduler->set_buffer_size(audio_device().get_buffer_size());
     m_writeScheduler->set_buffer_size(audio_device().get_buffer_size());
     m_readScheduler->set_output_sample_rate(outputRate);
-    set_transport_location(m_transportLocation + TTimeRef(audio_device().get_buffer_size(), outputRate));
+    locate_transport(m_transportLocation + TTimeRef(audio_device().get_buffer_size(), outputRate));
 }
 
 TAudioClipManager * TSheet::get_audioclip_manager( ) const
@@ -895,15 +894,17 @@ void TSheet::seek_finished()
     TLOG_I("transport", "seek finished, transport at {} ({})", TTimeRef::timeref_to_ms_3(m_transportLocation), get_name());
     set_transport_seeking_state(false);
 
-    // A seek during a recording: the takes end where they are, new ones
-    // start here before the transport rolls again (not rolling now, so the
-    // switch is exact). Also when no take runs: tracks armed again after a
-    // seek without armed tracks record from the next seek on.
+    // A locate Traverso cannot refuse during a recording (JACK as a slave,
+    // the rate change's own seek; a user's seek is refused): the recording
+    // stops (Remon, 2026-11-16). The takes end where they are, record mode
+    // goes off. The transport rolls on behind the detach, through the audio
+    // thread's queue (after end_takes()'s transaction closed): a direct
+    // start would roll with the recorders still attached
     if (m_resumeTransport && is_recording() && m_readyToRecord) {
-        m_recordingSession->split(get_armed_tracks(), take_context());
-        // The new takes reach their tracks through the audio thread's queue:
-        // rolling starts through the same queue, behind them, so the first
-        // cycle records into them
+        TLOG_I("recording", "the transport moved during the recording: it stops");
+        m_recordingSession->end_takes();
+        set_recording(false, false);
+        tInformUser().information(tr("Recording stopped: the transport moved or the audio device changed"));
         tsmp().post_rt_task([this]() T_REALTIME_SAFE { start_transport_rolling(true); });
         m_resumeTransport = false;
     }
@@ -1001,7 +1002,6 @@ TRecordingServices TSheet::recording_services()
         .writeScheduler = m_writeScheduler,
         .ioGroup = &m_ioGroup,
         .peakBuilds = m_project->get_peak_builds(),
-        .historyStack = [this]() { return get_history_stack(); },
         .prepareTake = [this](TAudioTrack* track, TTakeTarget& target) {
             target.trackName = track->get_name();
             target.inputName = track->get_bus_in_name();
@@ -1022,24 +1022,15 @@ TRecordingServices TSheet::recording_services()
             track->start_take(recorder, transaction);
         },
         .stopTake = [](TAudioTrack* track, TRtTransaction& transaction) { track->stop_take(transaction); },
-        .addTakesStep = [this](const QList<TAudioClip*>& clips) {
-            return std::unique_ptr<QUndoCommand>(create_command_mutate_clips(clips, {}, QString()));
-        },
-        .dropEmptyTake = [this](TAudioClip* clip) {
-            TLOG_I("recording", "take {} got no frames, dropped", clip->get_name().toStdString());
-            // Applied here, then out of the resources manager, in this order
-            std::unique_ptr<QUndoCommand> step(create_command_mutate_clips({}, {clip}, QString()));
-            step->redo();
-            resources_manager()->drop_empty_take(clip);
-            return step;
-        },
-        // Queued on the resources manager: the stack is in the middle of a
-        // push or an undo when it drops the session, and the call is dropped
-        // if the project goes first
-        .discardTakes = [resources = QPointer<TResourcesManager>(resources_manager())](const QList<TAudioClip*>& takes) {
-            if (resources) {
-                QMetaObject::invokeMethod(resources.data(), [resources, takes] { resources->discard_takes(takes); },
-                                          Qt::QueuedConnection);
+        .addTakes = [this](const QList<TAudioClip*>& clips) {
+            // The recording's undo step, as before 2026-10-18: pushed at the
+            // start, the push applies it
+            QUndoCommand* command = create_command_mutate_clips(clips, {}, tr("Recording to %n Clip(s)", "", int(clips.size())));
+            if (QUndoStack* undoStack = get_history_stack()) {
+                undoStack->push(command);
+            } else {
+                command->redo();
+                delete command;
             }
         },
         .save = [this]() { m_project->save(true); },
@@ -1115,19 +1106,6 @@ void TSheet::prepare_recording()
 
 
 
-bool TSheet::discard_last_recording()
-{
-    if (is_recording()) {
-        return false;
-    }
-    return m_recordingSession->discard_last();
-}
-
-void TSheet::discard_undone_recordings()
-{
-    m_recordingSession->discard_undone();
-}
-
 qreal TSheet::minimum_hzoom() const
 {
     if (!m_recordingSession->has_takes()) {
@@ -1155,8 +1133,23 @@ void TSheet::set_transport_location(TTimeRef location)
         return;
     }
 
+    if (seek_refused()) {
+        TLOG_I("transport", "locate to {} refused: recording", TTimeRef::timeref_to_ms_3(location));
+        tInformUser().information(tr("No seek while recording: stop the recording first"));
+        return;
+    }
+    locate_transport(location);
+}
+
+void TSheet::locate_transport(TTimeRef location)
+{
     TLOG_I("transport", "locate to {}", TTimeRef::timeref_to_ms_3(location));
     audio_device().transport_locate(m_audiodeviceClient, location);
+}
+
+bool TSheet::seek_refused() const
+{
+    return is_recording() && is_transport_rolling();
 }
 
 

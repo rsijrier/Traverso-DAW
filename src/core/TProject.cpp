@@ -635,10 +635,6 @@ int TProject::save(bool autosave)
         return -1;
     }
 
-    // The project file no longer names the discarded recording takes: now
-    // their files can go
-    m_resourcesManager->delete_discarded_files();
-
     if (!autosave) {
         tInformUser().information( tr("Project %1 saved ").arg(m_name) );
     }
@@ -1382,13 +1378,6 @@ uint TProject::get_rate( ) const
 uint TProject::get_bitdepth( ) const
 {
     return m_bitDepth;
-}
-
-void TProject::discard_undone_recordings()
-{
-    for (TSheet* sheet : get_sheets()) {
-        sheet->discard_undone_recordings();
-    }
 }
 
 QList<TSheet* > TProject::get_sheets( ) const

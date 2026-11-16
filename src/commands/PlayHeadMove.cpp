@@ -49,7 +49,9 @@ int PlayHeadMove::finish_hold()
         // if the sheet is transporting, the seek action will cause
         // the playcursor to be moved to the correct location.
         // Until then hide it, it will be shown again when the seek is finished!
-        if (m_session->is_transport_rolling()) {
+        // Not when the sheet refuses the seek (a recording): no seek
+        // shows it again
+        if (m_session->is_transport_rolling() && !m_session->seek_refused()) {
             m_playhead->hide();
         }
 

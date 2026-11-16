@@ -148,6 +148,8 @@ public:
     bool any_audio_track_armed();
     bool is_changed() const {return m_changed;}
     bool is_recording() const {return m_isRecording;}
+    // It records and the transport rolls (as TProject::is_recording())
+    bool seek_refused() const override;
     // Takes of the last recording whose files are still being written
     bool has_unfinished_takes() const;
     // track has a take that records or finishes its file
@@ -160,15 +162,10 @@ public:
 
     QUndoCommand* create_command_split_entities(const QList<TSplitableTimeLineEntity*>& entities, const TTimeRef& splitLocation, const QString& description);
 
-    // The last undo step, if it is a recording session: undone and dropped,
-    // its takes discarded (TResourcesManager::discard_takes()). False when the
-    // last step is something else or a recording runs.
-    bool discard_last_recording();
-    // The recording sessions that are undone: discarded, since they can not
-    // come back once the project closes
-    void discard_undone_recordings();
-
 private:
+    // The locate itself, without the refusal: also the rate change's own seek
+    // (audiodevice_params_changed()), which splits the takes of a recording
+    void locate_transport(TTimeRef location);
     // The song's recordings (TRecordingSession.h)
     std::unique_ptr<TRecordingSession> m_recordingSession;
     // What the session uses of this song and its project
@@ -241,6 +238,8 @@ public slots :
     void seek_finished();
     void audiodevice_params_changed();
     void set_gain(float gain);
+    // Refused while it records and the transport rolls (seek_refused()), with
+    // a message: recording in a loop is its own feature, not a seek
     void set_transport_location(TTimeRef location) override;
 
     TCommand* start_transport() override;
