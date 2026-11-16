@@ -32,34 +32,13 @@ TRecordingSession::TRecordingSession(TRecordingServices services, QObject* paren
 
 TRecordingSession::~TRecordingSession() = default;
 
-int TRecordingSession::start(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context)
-{
-    m_settings = context.settings;
-    return start_takes(armedTracks, context);
-}
-
-int TRecordingSession::split(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context)
-{
-    TLOG_I("recording", "seek during the recording: new takes at {}", TTimeRef::timeref_to_ms_3(context.location));
-    // The running takes are written to their end, the new takes keep the
-    // session going meanwhile. One transaction: the old recorders leave and
-    // the new ones arrive in the same cycle (start_takes() joins it), and
-    // the old writers' inputs end once that is applied
-    TRtTransaction transaction;
-    detach_running_takes(transaction);
-    return start_takes(armedTracks, context);
-}
-
 // A take on every armed track at the context's location, in its track at once (it shows
 // as it records); the session's undo step follows when the recording ends
 // (push_session())
-int TRecordingSession::start_takes(const QList<TAudioTrack*>& armedTracks, const TTakeContext& given)
+int TRecordingSession::start(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context)
 {
     // Takes make their sources, and ids are made on the GUI thread only
     Q_ASSERT(QThread::currentThread() == this->thread());
-    // Every take of one recording gets the settings it started with
-    TTakeContext context = given;
-    context.settings = m_settings;
 
     // The recorders reach their clips and tracks in the event that puts the
     // takes in them (the step's own transaction joins this one)

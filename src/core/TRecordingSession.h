@@ -96,15 +96,9 @@ public:
 
     // A recording starts: a take on every armed track, in one transaction.
     // context: where the files go, their rate, the device's facts now, the
-    // user's settings, the location. The settings are kept for the
-    // recording's later takes (a seek). Returns how many takes started
+    // user's settings, the location. Returns how many takes started. A
+    // recording has no later takes: a locate during it stops it (TSheet)
     int start(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
-    // A seek the sheet cannot refuse during the recording (an external
-    // locate, the rate change's own seek; a user's seek is refused): the
-    // running takes end, new ones start at context's location, all in one
-    // transaction, with the settings the recording started with. Returns how
-    // many started
-    int split(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
     // The transport stopped: the takes leave their tracks, their writers
     // complete the files
     void end_takes();
@@ -133,7 +127,6 @@ signals:
     void takesChanged();
 
 private:
-    int start_takes(const QList<TAudioTrack*>& armedTracks, const TTakeContext& context);
     // The running takes not ended before leave their tracks in transaction,
     // and their writers' inputs end once the audio thread applied it
     void detach_running_takes(TRtTransaction& transaction);
@@ -144,7 +137,6 @@ private:
     void push_session();
 
     TRecordingServices                       m_services;
-    TRecordingSettings                       m_settings;
     // Recording or finishing their files; a take goes once its file is
     // written (finish_take())
     std::vector<std::unique_ptr<TAudioTake>> m_running;

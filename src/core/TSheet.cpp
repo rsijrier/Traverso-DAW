@@ -895,15 +895,17 @@ void TSheet::seek_finished()
     TLOG_I("transport", "seek finished, transport at {} ({})", TTimeRef::timeref_to_ms_3(m_transportLocation), get_name());
     set_transport_seeking_state(false);
 
-    // A seek during a recording: the takes end where they are, new ones
-    // start here before the transport rolls again (not rolling now, so the
-    // switch is exact). Also when no take runs: tracks armed again after a
-    // seek without armed tracks record from the next seek on.
+    // A locate Traverso cannot refuse during a recording (JACK as a slave,
+    // the rate change's own seek; a user's seek is refused): the recording
+    // stops (Remon, 2026-11-16). The takes end where they are, record mode
+    // goes off. The transport rolls on behind the detach, through the audio
+    // thread's queue (after end_takes()'s transaction closed): a direct
+    // start would roll with the recorders still attached
     if (m_resumeTransport && is_recording() && m_readyToRecord) {
-        m_recordingSession->split(get_armed_tracks(), take_context());
-        // The new takes reach their tracks through the audio thread's queue:
-        // rolling starts through the same queue, behind them, so the first
-        // cycle records into them
+        TLOG_I("recording", "the transport moved during the recording: it stops");
+        m_recordingSession->end_takes();
+        set_recording(false, false);
+        tInformUser().information(tr("Recording stopped: the transport moved or the audio device changed"));
         tsmp().post_rt_task([this]() T_REALTIME_SAFE { start_transport_rolling(true); });
         m_resumeTransport = false;
     }
