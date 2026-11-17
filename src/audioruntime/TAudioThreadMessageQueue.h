@@ -126,7 +126,11 @@ public:
     // is posted to an owner the application's end already deleted.
     // Precondition: the audio thread still runs; its cycles wake the
     // worker (TAudioDevice::run_cycle()), so no second producer is needed on
-    // the audio thread's queue (T171)
+    // the audio thread's queue (T171). At the application's end a driver is
+    // always loaded: when a driver fails, TAudioDevice falls back to the
+    // Dummy driver, which runs cycles too, and the device shuts down only in
+    // ~Traverso, after stop(). The assert in stop() is off in a release
+    // build: a missing driver there would hang the end
     void stop();
 
     // The events dropped in this session: what the worker reported plus what
