@@ -308,7 +308,7 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
     // Wakes the message queue worker thread, which runs the callbacks of
     // the changes applied this cycle. The GUI follows the transport with
     // TFrameClock, not with an event per cycle
-    tsmp().post_to_gui_thread(TAudioThreadMessageQueueEvent{});
+    tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{});
 
     // Only the audio thread writes it. Release: whoever sees the new count
     // also sees the changes applied at the start of this cycle
@@ -967,9 +967,9 @@ void TAudioDevice::xrun( )
 {
     const uint count = m_xrunCount.fetch_add(1, std::memory_order_relaxed) + 1;
     TLOG_RT_W("audio", "xrun {}", count);
-    tsmp().post_to_gui_thread(TAudioThreadMessageQueueEvent{
+    tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{
         .rtTask = nullptr,
-        .guiCallback = [this]() { emit bufferUnderRun(); }
+        .afterRealTime = [this]() { emit bufferUnderRun(); }
     });
 
     // A storm: the GUI's watchdog timer sees the flag within half a second

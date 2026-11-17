@@ -125,11 +125,11 @@ void TAudioThreadMessageQueue::post_gui_event(TAudioThreadMessageQueueEvent &&ev
  * @brief Enqueues feedback indicators or execution callbacks originating from the RT audio context.
  *        Guarantees strict non-blocking behavior to prevent priority inversion glitches.
  */
-void TAudioThreadMessageQueue::post_to_gui_thread(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE
+void TAudioThreadMessageQueue::post_after_real_time(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE
 {
     // The queue lives in the GUI thread; not QThread::currentThread(), which
     // makes a QThread object in a thread Qt did not start
-    Q_ASSERT_X(!TRtPublishable::is_gui_thread(), "TSMP::post_to_gui_thread", "Adding event from NON-RT Thread!!");
+    Q_ASSERT_X(!TRtPublishable::is_gui_thread(), "TSMP::post_after_real_time", "Adding event from NON-RT Thread!!");
 
     // Real-time Safety: Never fall back to wait_enqueue. If the queue is entirely full,
     // drop the execution signal to maintain audio integrity and record the failure via an atomic counter.
@@ -151,8 +151,8 @@ void TAudioThreadMessageQueue::process_posted_gui_events() T_REALTIME_SAFE
 {
     // Real-time safe by contract: the queues' try_ calls do not allocate or
     // wait, and moving or overwriting an event frees nothing: its rtTask is
-    // trivially copyable, and so is its guiCallback, also when a full return
-    // queue drops it here (TGuiClosure). The rtTask is real-time safe by its type
+    // trivially copyable, and so is its afterRealTime, also when a full return
+    // queue drops it here (TAfterRealTimeClosure). The rtTask is real-time safe by its type
     // (TRealTimeClosure)
     T_REALTIME_SAFE_BY_CONTRACT(TAudioThreadMessageQueueEvent event;)
 
@@ -166,7 +166,7 @@ void TAudioThreadMessageQueue::process_posted_gui_events() T_REALTIME_SAFE
             event.rtTask();
         }
 
-        if (event.guiCallback) {
+        if (event.afterRealTime) {
             // Real-time Safety: Utilize strict non-blocking try-semantics. Dropping an overflowing
             // callback event prevents kernel locks from disrupting the audio streaming deadline.
             bool enqueued = false;
@@ -191,15 +191,15 @@ void TAudioThreadMessageQueue::process_processed_events_by_rt_thread_queue()
 
     // 1. Process asynchronous processing signals finalized by the RT engine
     while (m_processedByRTThreadQueue->try_dequeue(event)) {
-        if (event.guiCallback) {
-            event.guiCallback();
+        if (event.afterRealTime) {
+            event.afterRealTime();
         }
     }
 
     // 2. Clear out immediate state feedback metrics
     while (m_postedFromRTThreadQueue->try_dequeue(event)) {
-        if (event.guiCallback) {
-            event.guiCallback();
+        if (event.afterRealTime) {
+            event.afterRealTime();
         }
     }
 
@@ -215,7 +215,7 @@ void TAudioThreadMessageQueue::process_processed_events_by_rt_thread_queue()
     }
 
     // Execute callback patterns strictly when operating active run states
-    if (m_running && event.guiCallback) {
-        event.guiCallback();
+    if (m_running && event.afterRealTime) {
+        event.afterRealTime();
     }
 }

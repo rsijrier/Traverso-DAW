@@ -23,8 +23,8 @@
 //   real-time safe where it is made. A lambda that is not marked
 //   T_REALTIME_SAFE is a Clang warning (-Wfunction-effects), an error once
 //   step 5 of doc/design/realtime-audio-path.md is done.
-// - TGuiClosure passes through the audio thread, which may drop it, and runs
-//   in the message queue worker (TAudioThreadMessageQueueEvent::guiCallback):
+// - TAfterRealTimeClosure passes through the audio thread, which may drop it, and runs
+//   in the message queue worker (TAudioThreadMessageQueueEvent::afterRealTime):
 //   making, copying and dropping it are real-time safe, calling it may block
 //   (emit a signal, free memory).
 //
@@ -78,7 +78,7 @@ private:
 };
 
 using TRealTimeClosure = TInlineClosure<true>;
-using TGuiClosure = TInlineClosure<false>;
+using TAfterRealTimeClosure = TInlineClosure<false>;
 
 static_assert(std::is_trivially_copyable_v<TRealTimeClosure> && std::is_trivially_destructible_v<TRealTimeClosure>);
-static_assert(std::is_trivially_copyable_v<TGuiClosure> && std::is_trivially_destructible_v<TGuiClosure>);
+static_assert(std::is_trivially_copyable_v<TAfterRealTimeClosure> && std::is_trivially_destructible_v<TAfterRealTimeClosure>);

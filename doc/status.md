@@ -96,7 +96,7 @@ After the release, pulled by a use case
 | IO scheduler (lib, thread, app-wide schedulers, dispatcher) | done | master (review stack, 2026-10-25) | `diskio-app-wide.md`, `diskio-rounds.md` | T4 (stream-window race); requirements R1–R18 of `diskio-app-wide.md` §0 still marked concept **(check)** |
 | Recording latency compensation | done, not runtime-tested with a loopback | master (review stack) | `recording-latency.md` | loopback test |
 | Recording session (`TRecordingSession`) | done | master (review stack) | `recording-session.md` | writer ownership by the session (`ioscheduler-taak.md` "Later") **(check)** |
-| Real-time path (markers, `TRealTimeClosure` / `TGuiClosure`, RTSan, mlock) | done (reviewed 2026-10-25; the commits after that review, incl. f7a782d6 and 654144c6 of 2026-10-27, not yet seen by Remon; and `run_cycle()` changed again on 2026-10-28: T51 denormals, T53 races, T54 storm flag, not yet checked against the note) | master (2026-10-27, `654144c6`) | `doc/design/realtime-audio-path.md` | Clang: 7 `-Wfunction-effects` reports left (split `transport_control()`: 3; JACK port lists: 4), then step 5 (`-Werror=function-effects`) and 6 of the note |
+| Real-time path (markers, `TRealTimeClosure` / `TAfterRealTimeClosure` (was `TGuiClosure`), RTSan, mlock) | done (reviewed 2026-10-25; the commits after that review, incl. f7a782d6 and 654144c6 of 2026-10-27, not yet seen by Remon; and `run_cycle()` changed again on 2026-10-28: T51 denormals, T53 races, T54 storm flag, not yet checked against the note) | master (2026-10-27, `654144c6`) | `doc/design/realtime-audio-path.md` | Clang: 7 `-Wfunction-effects` reports left (split `transport_control()`: 3; JACK port lists: 4), then step 5 (`-Werror=function-effects`) and 6 of the note |
 | Headless core tests: scenario decoder | steps 1–4 done (reviewed by Remon 2026-10-27, merged `184eca11`); also peak builds through the reader tested | master | `Work order fake decoder for headless core tests (revised).md` (outside the repo; status note and "Step 3 check" inside) | step 5 waits for O1 (wanted behaviour per fault); steps 6–8 wait for T6, `TTestProject`, a scheduler seam |
 | Controllers / input layer (branch 3) | awaiting answers | `input-controllers` (design only, 2026-10-18) | `input-controllers.md` (on the branch), `actions-and-controllers.md` (outside) | Remon answers §10 (11 questions; 1, 2, 3, 5, 6, 8 block the fader reference port); the fader port takes `TFaderLaw` (the position mapping, dsp since T52) along to the controllers, headless tested there (2026-10-28) |
 | Shortcut system | first part done (action registry, 2026-10-14) | master | — | the rest after branch 3 (explicit items, marker classes, hold-tool factories, QML) |
@@ -147,7 +147,7 @@ T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
   queue** (Remon, 2026-11-15: a bug; found in the research on the queue's
   numbers). `m_postedFromRTThreadQueue` is a
   `moodycamel::BlockingReaderWriterCircularBuffer`: one producer, one
-  consumer. Its producer is the audio thread (`post_to_gui_thread()`).
+  consumer. Its producer is the audio thread (`post_after_real_time()`, was `post_to_gui_thread()`).
   JACK calls `_xrun_callback()` (`TJackDriver.cpp:348`) from its
   notification thread, not the process thread, and that calls
   `TAudioDevice::xrun()` (`TAudioDevice.cpp:966`), which posts

@@ -33,12 +33,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * @brief An event passed between the GUI thread, the audio thread and the
  *        message queue worker thread (TAudioThreadMessageQueueThread).
  *
- * rtTask runs in the audio thread. guiCallback, despite its name, does NOT run
+ * rtTask runs in the audio thread. afterRealTime does NOT run
  * in the GUI thread: it runs in the message queue worker thread, after the
  * audio thread processed rtTask (or directly, for events posted by the audio
- * thread via post_to_gui_thread()).
+ * thread via post_after_real_time()).
  *
- * guiCallback may therefore only:
+ * afterRealTime may therefore only:
  * - free plain memory that nobody else references any more (this keeps freeing
  *   out of both the audio thread and the GUI thread)
  * - emit signals; Qt delivers them queued to receivers living in the GUI thread
@@ -59,7 +59,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  */
 struct TAudioThreadMessageQueueEvent {
     TRealTimeClosure rtTask;
-    TGuiClosure      guiCallback;
+    TAfterRealTimeClosure afterRealTime;
 };
 
 class TAudioThreadMessageQueueThread : public QThread
@@ -75,25 +75,25 @@ class TAudioThreadMessageQueue : public QObject
 public:
     /**
      * rtTask runs in the audio thread: a TRealTimeClosure, whose type checks
-     * at compile time that it is real-time safe. guiSignal becomes a
-     * TGuiClosure (it passes through the audio thread, which may drop it) and
+     * at compile time that it is real-time safe. afterRealTime becomes a
+     * TAfterRealTimeClosure (it passes through the audio thread, which may drop it) and
      * runs afterwards in the message queue worker thread, not in the GUI
      * thread. See
-     * TAudioThreadMessageQueueEvent for what guiSignal may and may not do.
+     * TAudioThreadMessageQueueEvent for what afterRealTime may and may not do.
      */
-    template<typename RTTask, typename GuiSignal = std::nullptr_t>
-    void post_rt_task(RTTask&& rtTask, GuiSignal&& guiSignal = nullptr)
+    template<typename RTTask, typename AfterRealTime = std::nullptr_t>
+    void post_rt_task(RTTask&& rtTask, AfterRealTime&& afterRealTime = nullptr)
     {
         TAudioThreadMessageQueueEvent event{};
         event.rtTask = TRealTimeClosure(std::forward<RTTask>(rtTask));
-        event.guiCallback = TGuiClosure(std::forward<GuiSignal>(guiSignal));
+        event.afterRealTime = TAfterRealTimeClosure(std::forward<AfterRealTime>(afterRealTime));
         post_gui_event(std::move(event));
     }
 
     void post_gui_event(TAudioThreadMessageQueueEvent &&event);
-    // Called from the audio thread. Despite the name, event.guiCallback runs in the
+    // Called from the audio thread. event.afterRealTime runs in the
     // message queue worker thread, see TAudioThreadMessageQueueEvent.
-    void post_to_gui_thread(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE;
+    void post_after_real_time(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE;
 
     // The events dropped in this session: what the worker reported plus what
     // it has not yet. For the exit line, which main() writes before the log
