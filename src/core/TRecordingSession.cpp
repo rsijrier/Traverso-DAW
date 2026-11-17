@@ -10,6 +10,7 @@
 #include "TLog.h"
 #include "TPeakBuildService.h"
 #include "TPeakStream.h"
+#include "TRtAfterRealTime.h"
 
 #include <QThread>
 
@@ -19,7 +20,6 @@
 TRecordingSession::TRecordingSession(TRecordingServices services, QObject* parent)
     : QObject(parent)
     , m_services(std::move(services))
-    , m_inputsToEnd(m_services.writeScheduler)
 {
     Q_ASSERT(m_services.readScheduler && m_services.writeScheduler && m_services.ioGroup && m_services.peakBuilds);
     Q_ASSERT(m_services.prepareTake && m_services.startTake && m_services.stopTake);
@@ -116,51 +116,22 @@ void TRecordingSession::end_takes()
 
 void TRecordingSession::detach_running_takes(TRtTransaction& transaction)
 {
+    std::vector<TBufferedAudioStreamWriter*> writers;
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
-        // A take ended before (a stop right after a seek) is left alone
+        // A seek Traverso cannot refuse (JACK as slave, the seek of a rate
+        // change) ended it already in seek_finished()
         if (!take->is_ended()) {
             m_services.stopTake(take->track(), transaction);
             take->end();
-            m_inputsToEnd.add(take->writer(), transaction);
+            writers.push_back(take->writer());
         }
     }
-}
-
-// The step in the batch that detaches the recorders. Nothing in the audio
-// thread: the batch's other steps take the recorders out of their tracks'
-// call graphs. Deleted in the message queue worker once the audio thread
-// applied the batch (TRtStep): then no recorder of these writers is called
-// any more, and their inputs end
-class TRecordingSessionInputsEnd final : public TRtStep
-{
-public:
-    TRecordingSessionInputsEnd(TIOScheduler* writeScheduler, std::vector<TIOStream*> writers)
-        : m_writeScheduler(writeScheduler)
-        , m_writers(std::move(writers))
-    {
+    // After real-time, when no recorder writes into these writers any more,
+    // their inputs end (any thread: the writer's own state). The reply stays
+    // fileFinished -> finish_take() in the GUI thread
+    if (!writers.empty()) {
+        TRtAfterRealTime::add_io(transaction, std::move(writers), &TBufferedAudioStreamWriter::end_input);
     }
-    ~TRecordingSessionInputsEnd() override
-    {
-        for (TIOStream* writer : m_writers) {
-            m_writeScheduler->end_input(writer);
-        }
-    }
-    void apply_in_audio_thread() T_REALTIME_SAFE override {}
-
-private:
-    TIOScheduler* const           m_writeScheduler;
-    const std::vector<TIOStream*> m_writers;
-};
-
-void TRecordingSession::InputsToEnd::add(TIOStream* writer, TRtTransaction& transaction)
-{
-    m_writers.push_back(writer);
-    publish_in(transaction);
-}
-
-std::unique_ptr<TRtStep> TRecordingSession::InputsToEnd::create_publish_step()
-{
-    return std::make_unique<TRecordingSessionInputsEnd>(m_writeScheduler, std::exchange(m_writers, {}));
 }
 
 bool TRecordingSession::has_take_on(const TAudioTrack* track) const

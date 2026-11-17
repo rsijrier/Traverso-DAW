@@ -190,13 +190,14 @@ functions, `TRtAfterRealTime.h`).
   transaction; at the commit it hands its work to its step and deletes
   itself. The step does nothing in the real-time thread and runs the work
   when the worker deletes it.
+- User: `TRecordingSession::detach_running_takes()` ends the writers'
+  input with `add_io(..., &TBufferedAudioStreamWriter::end_input)`.
 
 After the transaction closed: a plain event whose `afterRealTime` does the
 work (request, signal, continue, as `TSheet`'s `transportStopped`).
 
 What the worker may do: free plain memory, emit a signal or make a queued
-call to a GUI object, and make an io-scheduler request that takes any
-thread. It never calls GUI or model functions itself, and never deletes a
+call to a GUI object, and call a function documented as "any thread". It never calls GUI or model functions itself, and never deletes a
 QObject of the GUI thread.
 
 The rules:

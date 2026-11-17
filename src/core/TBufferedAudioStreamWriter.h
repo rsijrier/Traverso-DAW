@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include "TBufferedAudioStream.h"
 
+#include <atomic>
 #include <memory>
 #include <vector>
 #include "TProcessContext.h"
@@ -59,9 +60,13 @@ public :
 
     void set_process_peaks(bool process);
     // The owner's thread, before add_stream(): it records until its input
-    // ends (TIOScheduler::end_input()); its peaks are read while they are
-    // written
+    // ends (end_input()); its peaks are read while they are written
     void start_recording();
+    // Any thread. The recording stopped: nothing more comes in. Its next
+    // steps write what is left and finish the file; only the io-scheduler's
+    // side acts on it. Called after real-time (TRtAfterRealTime::add_io(),
+    // TRecordingSession), when no recorder writes into it any more
+    void end_input();
     // Before add_stream(): the first frames are not written
     // (latency compensation, TRecordingLatency)
     void set_frames_to_drop(qint64 frames) { m_framesToDrop = frames; }
@@ -78,9 +83,11 @@ private:
 
     nframes_t       m_sampleRate;
     bool            m_processPeaks;
-    // Set before add_stream(), then only on the scheduler's side
-    // (input_ended()): no other thread writes it
-    bool            m_isRecording;
+    // It records: set before add_stream() (start_recording()), cleared by
+    // end_input() from any thread. Only its steps act on it. An atomic: the
+    // writer's own state, later its state machine (writing, finishing,
+    // closed)
+    std::atomic<bool> m_isRecording{false};
     // A recording: its peaks are read while they are written, and
     // post-processed in DiskIO's idle time (an import does it at once)
     bool            m_peaksAreRead{false};
@@ -96,9 +103,6 @@ private:
     // Something to write (it is recorded audio: as soon as it is there), or
     // the recording stopped and the file is not finished yet
     TIOStream::State disk_state(const TTimeRef& transportLocation) final;
-    // The recording stopped: its next steps write what is left and finish
-    // the file. The scheduler thread, never while a step runs
-    void input_ended() final;
 
 signals:
     void fileFinished();

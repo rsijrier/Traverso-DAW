@@ -139,14 +139,12 @@ void TIOScheduler::take_requests()
     std::vector<StreamWork> added;
     std::vector<Removal*> removals;
     std::vector<std::unique_ptr<TIOIdleTask>> tasks;
-    std::vector<TIOStream*> inputsToEnd;
     {
         std::lock_guard locker(m_requestsMutex);
         groups.swap(m_groupsToAdd);
         added.swap(m_streamsToAdd);
         removals.swap(m_removals);
         tasks.swap(m_tasksToAdd);
-        inputsToEnd.swap(m_inputsToEnd);
     }
 
     for (TIOGroup* group : groups) {
@@ -159,21 +157,6 @@ void TIOScheduler::take_requests()
     }
     for (std::unique_ptr<TIOIdleTask>& task : tasks) {
         m_idleTasks.push_back(std::make_unique<TaskWork>(TaskWork{std::move(task)}));
-    }
-
-    // After the additions: a stream's input can end in the same round it
-    // came in. One whose step runs is told once the step is done
-    // (take_reports()); one the scheduler does not have is passed over
-    for (TIOStream* stream : inputsToEnd) {
-        const auto it = std::find_if(m_streams.begin(), m_streams.end(),
-                                     [stream](const std::unique_ptr<StreamWork>& w) { return w->stream == stream; });
-        if (it == m_streams.end()) {
-            TLOG_D("diskio", "the input of a stream that is no longer scheduled ended: passed over");
-        } else if ((*it)->inFlight) {
-            (*it)->inputEndPending = true;
-        } else {
-            stream->input_ended();
-        }
     }
 
     // A stream whose step runs goes once the step is done (take_reports())
@@ -280,10 +263,6 @@ void TIOScheduler::take_reports()
         if (work->resamplerPending) {
             work->resamplerPending = false;
             work->stream->set_output_rate_and_resampler(int(work->rate), get_resampler());
-        }
-        if (work->inputEndPending) {
-            work->inputEndPending = false;
-            work->stream->input_ended();
         }
         if (work->removal) {
             done.push_back(work->removal);
@@ -548,16 +527,6 @@ void TIOScheduler::add_idle_task(std::unique_ptr<TIOIdleTask> task)
         m_tasksToAdd.push_back(std::move(task));
     }
     // Also without a driver: the task does not wait for a tick
-    m_wake.signal();
-}
-
-void TIOScheduler::end_input(TIOStream* stream)
-{
-    Q_ASSERT(stream);
-    {
-        std::lock_guard locker(m_requestsMutex);
-        m_inputsToEnd.push_back(stream);
-    }
     m_wake.signal();
 }
 

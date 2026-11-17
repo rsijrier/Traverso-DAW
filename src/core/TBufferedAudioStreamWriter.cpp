@@ -40,7 +40,6 @@ TBufferedAudioStreamWriter::TBufferedAudioStreamWriter(const QString& exportDir,
 {
     m_audioWriter = nullptr;
     m_channelCount = 0;
-    m_isRecording = false;
     m_sampleRate = 0;
     m_processPeaks = false;
 }
@@ -234,13 +233,18 @@ void TBufferedAudioStreamWriter::process_realtime_buffers(TAudioBuffer &fileIOBu
     }
     Q_ASSERT(m_audioWriter);
 
+    // Read before the queue is drained: what the recorder put in before its
+    // input ended is in the queue once the end is seen (end_input() comes
+    // after real-time), so this step writes it all before it finishes
+    const bool inputEnded = !m_isRecording.load(std::memory_order_acquire);
+
     TQueueBufferSlot* slot = nullptr;
     while (m_rtBufferSlotsQueue->try_dequeue(slot)) {
         rb_file_write(slot, fileIOBuffer);
         m_freeBufferSlotsQueue->try_enqueue(slot);
     }
 
-    if (!m_isRecording) {
+    if (inputEnded) {
         finish_file();
     }
 }
@@ -248,7 +252,8 @@ void TBufferedAudioStreamWriter::process_realtime_buffers(TAudioBuffer &fileIOBu
 TIOStream::State TBufferedAudioStreamWriter::disk_state(const TTimeRef& /*transportLocation*/)
 {
     // The fill is the free part: the fullest queue goes first
-    const bool work = m_rtBufferSlotsQueue->size_approx() > 0 || (!m_isRecording && !m_fileFinished);
+    const bool inputEnded = !m_isRecording.load(std::memory_order_acquire);
+    const bool work = m_rtBufferSlotsQueue->size_approx() > 0 || (inputEnded && !m_fileFinished);
     return TIOStream::State{work, false, get_buffer_status().get_fill_status()};
 }
 
@@ -273,20 +278,23 @@ void TBufferedAudioStreamWriter::set_process_peaks(bool process)
 
 void TBufferedAudioStreamWriter::start_recording()
 {
-    m_isRecording = true;
+    m_isRecording.store(true, std::memory_order_release);
     m_peaksAreRead = true;
 }
 
-void TBufferedAudioStreamWriter::input_ended()
+void TBufferedAudioStreamWriter::end_input()
 {
-    m_isRecording = false;
+    // Release: what came in before is seen by the step that sees the end.
+    // The next tick's dispatch finds the work (disk_state()); the audio
+    // thread ticks every cycle
+    m_isRecording.store(false, std::memory_order_release);
 }
 
 TBufferedAudioStreamStatus& TBufferedAudioStreamWriter::get_buffer_status()
 {
     m_bufferstatus.set_fill_status((m_freeBufferSlotsQueue->size_approx() * 100) / m_slotcount);
 
-    if (!m_isRecording) {
+    if (!m_isRecording.load(std::memory_order_acquire)) {
         m_bufferstatus.set_fill_status(0);
     }
     m_bufferstatus.set_sync_status(TBufferedAudioStreamStatus::IN_SYNC);

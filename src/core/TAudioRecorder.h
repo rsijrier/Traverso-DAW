@@ -36,9 +36,9 @@ struct TRecordingSettings;
 // Its life, in order (section 5 of the design):
 //   1. At the stop the session detaches it from the track, in a
 //      transaction: set_finishing().
-//   2. Once the audio thread applied that, the writer's input ends through
-//      the write scheduler (TIOScheduler::end_input(), from the batch's
-//      step, TRecordingSession): the writer writes what it has, then emits
+//   2. Once the audio thread applied that, the writer's input ends
+//      (TBufferedAudioStreamWriter::end_input(), after real-time,
+//      TRecordingSession): the writer writes what it has, then emits
 //      fileFinished().
 //   3. At fileFinished() the session takes the writer out of the disk I/O.
 //   4. Once the take's clip reads the file, file_opened(): emits finished().

@@ -195,11 +195,12 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
     check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length is what was captured past the compensation");
 
     check(!recorder->is_finishing(), "not finishing while it records");
-    // As the session: finishing at the detach, the input's end through the
-    // scheduler once the audio thread let go
+    // As the session: finishing at the detach, the writer's input ends once
+    // the audio thread let go (after real-time; here at once, the test has
+    // no recorder in a call graph)
     recorder->set_finishing();
     check(recorder->is_finishing(), "finishing after set_finishing()");
-    scheduler.end_input(writer);
+    writer->end_input();
     check(wait_for(app, [&] { return fileFinished; }), "the writer finishes the file");
     check(recorder->is_empty() == (expected == 0), expected == 0 ? "the take is empty" : "the take is not empty");
     check(writer->get_written_frames() == expected, "the file holds the length's frames");

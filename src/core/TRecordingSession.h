@@ -123,25 +123,4 @@ private:
     // written (finish_take())
     std::vector<std::unique_ptr<TAudioTake>> m_running;
 
-    // The writers whose input ends with the transaction that detaches their
-    // recorders: one step in that transaction's batch. The message queue
-    // worker deletes the batch once the audio thread applied it, so the
-    // step's destructor runs then, in the worker, when no recorder of these
-    // writers is called any more, and hands each writer's end of input to
-    // the write scheduler (TIOScheduler::end_input(), any thread). There the
-    // writer is only a key: one the scheduler no longer has is passed over
-    // (close())
-    class InputsToEnd final : public TRtPublishable
-    {
-    public:
-        explicit InputsToEnd(TIOScheduler* writeScheduler) : m_writeScheduler(writeScheduler) {}
-        void add(TIOStream* writer, TRtTransaction& transaction);
-
-    private:
-        std::unique_ptr<TRtStep> create_publish_step() override;
-
-        TIOScheduler* const     m_writeScheduler;
-        std::vector<TIOStream*> m_writers;
-    };
-    InputsToEnd m_inputsToEnd;
 };

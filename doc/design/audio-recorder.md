@@ -197,12 +197,12 @@ cycle before that is applied. The recorder owns its writer; at
 thread no longer calls the recorder, the session takes the writer out of
 the disk io, and the writer goes with the recorder. The detach is one
 transaction (Remon, 2026-11-15): each track's call graph without its
-recorder, and a step that holds the writers of the takes that ended
-(`TRecordingSession::InputsToEnd`). The message queue worker deletes the
-batch once the audio thread applied it; the step's destructor then hands
-each writer's end of input to the write scheduler
-(`TIOScheduler::end_input()`), which tells the writer on its own side, so
-only DiskIO changes the writer's state (T166). The writer writes what is
+recorder, and the writers of the takes that ended, after real-time
+(`TRtAfterRealTime::add_io()`, since 2026-11-17; before: a step of its own,
+`TRecordingSession::InputsToEnd`, and `TIOScheduler::end_input()`). Once
+the audio thread applied the batch the message queue worker calls each
+writer's `end_input()`: the writer's own state, an atomic that only its
+steps act on (T166). The writer writes what is
 left and emits `fileFinished`; `finish_take()` deletes the take in the GUI
 thread at once, since the audio thread let go of the recorder before the
 input ended, and the clip lets go of it there. When the audio thread's

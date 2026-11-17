@@ -59,8 +59,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *     the audio thread and out of the GUI thread;
  *   - emit a signal, or make a queued call (QMetaObject::invokeMethod with
  *     Qt::QueuedConnection) to an object in the GUI thread;
- *   - hand work to an io-scheduler request that takes any thread
- *     (TIOScheduler::end_input()).
+ *   - call a function documented as "any thread", such as
+ *     TBufferedAudioStreamWriter::end_input() (TRtAfterRealTime::add_io()).
  *
  * What it must not do:
  *   - call GUI or model functions directly: they belong to the GUI thread;
