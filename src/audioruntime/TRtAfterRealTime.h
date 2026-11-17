@@ -5,6 +5,8 @@
 
 #include "TRtTransaction.h"
 
+#include <QObject>
+
 #include <functional>
 #include <memory>
 #include <utility>
@@ -20,12 +22,13 @@
 //
 // How it reads at the call site, in the order it runs:
 //
-//     m_clips.remove(clip, transaction);                         // GUI, now
-//     TRtAfterRealTime::add(transaction, [this, clip] { ... });  // GUI, later
+//     m_clips.remove(clip, transaction);                               // GUI, now
+//     TRtAfterRealTime::add(transaction, this, [this, clip] { ... });  // GUI, later
 //
 // The two forms:
-//   - add(): the work runs in the GUI thread, as a queued call to qApp, once
-//     the real-time thread applied the transaction's batch.
+//   - add(): the work runs in the thread of context, the owner (the GUI), as
+//     a queued call, once the real-time thread applied the transaction's
+//     batch. If the owner is deleted after the call was posted, Qt drops it.
 //   - add_io(): once the real-time thread applied the batch, the message
 //     queue's worker calls (item->*function)() for each item, in order. Only
 //     for functions documented as "any thread", such as
@@ -43,15 +46,16 @@
 // its work to its step (TRtAfterRealTimeStep) and deletes itself. The step
 // does nothing in the real-time thread. The worker deletes it after
 // real-time; its destructor runs the io work there, or posts the GUI work to
-// qApp.
+// the owner (context).
 class TRtAfterRealTime final
 {
 public:
     TRtAfterRealTime() = delete;
 
-    // GUI thread. work runs in the GUI thread after real-time (a queued call
-    // to qApp)
-    static void add(TRtTransaction& transaction, std::function<void()> work);
+    // GUI thread. work runs in context's thread (the GUI) after real-time;
+    // context is the owner. If it is deleted after the call was posted, Qt
+    // drops the call
+    static void add(TRtTransaction& transaction, QObject* context, std::function<void()> work);
 
     // GUI thread. After real-time the worker calls (item->*function)() for
     // each item, in order: only for functions documented as "any thread"

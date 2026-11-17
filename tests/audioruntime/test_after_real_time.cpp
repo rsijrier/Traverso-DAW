@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of the after real-time box (TRtAfterRealTime.h): the work of
-// TRtAfterRealTime::add() runs once, in the GUI thread, after the real-time
-// thread applied the transaction; also when the call was made in a nested
-// transaction, where the publishable deletes itself inside the outermost
-// commit's loop. TRtAfterRealTime::add_io() calls the item's function once
-// per item, in order, in the message queue's worker. With the Dummy driver,
-// so the batch is applied as in the application.
+// TRtAfterRealTime::add() runs once, in its owner's thread (the GUI), after the
+// real-time thread applied the transaction; also when the call was made in a
+// nested transaction, where the publishable deletes itself inside the
+// outermost commit's loop. TRtAfterRealTime::add_io() calls the item's
+// function once per item, in order, in the message queue's worker. With
+// the Dummy driver, so the batch is applied as in the application.
 
 #include "TAudioDevice.h"
 #include "TAudioDeviceSetup.h"
@@ -92,13 +92,16 @@ int main(int argc, char** argv)
     setup.set_buffer_size(256);
     device.set_parameters(setup);
 
+    // The owner the GUI work is posted to, as a track or a session
+    QObject owner;
+
     // One transaction: the work runs once, in the GUI thread
     {
         int runs = 0;
         bool guiThread = false;
         {
             TRtTransaction transaction;
-            TRtAfterRealTime::add(transaction, [&runs, &guiThread]() {
+            TRtAfterRealTime::add(transaction, &owner, [&runs, &guiThread]() {
                 ++runs;
                 guiThread = in_gui_thread();
             });
@@ -120,9 +123,9 @@ int main(int argc, char** argv)
             TRtTransaction outer;
             {
                 TRtTransaction inner;
-                TRtAfterRealTime::add(inner, [&order]() { order.push_back(1); });
+                TRtAfterRealTime::add(inner, &owner, [&order]() { order.push_back(1); });
             }
-            TRtAfterRealTime::add(outer, [&order]() { order.push_back(2); });
+            TRtAfterRealTime::add(outer, &owner, [&order]() { order.push_back(2); });
             settle(app);
             check(order.empty(), "nested: nothing runs before the outermost commit");
         }
@@ -136,11 +139,11 @@ int main(int argc, char** argv)
         std::vector<int> order;
         {
             TRtTransaction first;
-            TRtAfterRealTime::add(first, [&order]() { order.push_back(1); });
+            TRtAfterRealTime::add(first, &owner, [&order]() { order.push_back(1); });
         }
         {
             TRtTransaction second;
-            TRtAfterRealTime::add(second, [&order]() { order.push_back(2); });
+            TRtAfterRealTime::add(second, &owner, [&order]() { order.push_back(2); });
         }
         check(wait_for(app, [&] { return order.size() >= 2; }), "two transactions: both works run");
         settle(app);

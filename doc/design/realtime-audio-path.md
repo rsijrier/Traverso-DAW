@@ -178,8 +178,9 @@ event only after the audio thread ran it, in the order of posting.
 
 Inside a `TRtTransaction`: the box, `TRtAfterRealTime` (two static
 functions, `TRtAfterRealTime.h`).
-- `TRtAfterRealTime::add(transaction, work)`: work runs in the GUI thread,
-  as a queued call to `qApp`, once the real-time thread applied the batch.
+- `TRtAfterRealTime::add(transaction, owner, work)`: work runs in the
+  owner's thread (the GUI), as a queued call to the owner, once the
+  real-time thread applied the batch.
 - `TRtAfterRealTime::add_io(transaction, items, &Item::function)`: the
   worker calls the function of each item, once the real-time thread applied
   the batch. Only for functions documented as "any thread". No stop in the

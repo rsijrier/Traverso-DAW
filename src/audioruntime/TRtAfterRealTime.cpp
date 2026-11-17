@@ -3,7 +3,6 @@
 
 #include "TRtAfterRealTime.h"
 
-#include <QCoreApplication>
 #include <QMetaObject>
 
 // The step of the after real-time box.
@@ -45,9 +44,12 @@ void TRtAfterRealTime::join(TRtTransaction& transaction, std::function<void()> i
     work->publish_in(transaction);
 }
 
-void TRtAfterRealTime::add(TRtTransaction& transaction, std::function<void()> work)
+void TRtAfterRealTime::add(TRtTransaction& transaction, QObject* context, std::function<void()> work)
 {
-    join(transaction, [work = std::move(work)]() {
-        QMetaObject::invokeMethod(QCoreApplication::instance(), work, Qt::QueuedConnection);
+    Q_ASSERT(context);
+    join(transaction, [context, work = std::move(work)]() mutable {
+        // Worker thread, after real-time. context is alive: the deletion
+        // contract (TRtStep); if it was deleted after the post, Qt drops it
+        QMetaObject::invokeMethod(context, std::move(work), Qt::QueuedConnection);
     });
 }
