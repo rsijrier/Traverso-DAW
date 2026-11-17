@@ -116,6 +116,10 @@ struct Input
     std::atomic<int> cyclesLeft{0};
     // Set by the GUI thread before recorder, read by the audio thread after it
     qint64 nextFrame{0};
+    // The writer's input ends in the audio thread, right after the last
+    // cycle's slot went in: the end comes while that slot may not be
+    // written yet, also while a step of the writer runs
+    bool endInputAfterLast{false};
 
     int process(TProcessContext& context) T_REALTIME_SAFE
     {
@@ -133,7 +137,9 @@ struct Input
         }
         take->process(context);
         nextFrame += nframes;
-        cyclesLeft.fetch_sub(1);
+        if (cyclesLeft.fetch_sub(1) == 1 && endInputAfterLast) {
+            take->writer()->end_input();
+        }
         return 0;
     }
 };
@@ -157,6 +163,9 @@ struct Take
     const char* name;
     bool hardwareInput;
     int cycles;
+    // The input ends in the audio thread right after the last slot
+    // (Input::endInputAfterLast), not by the test after the cycles ran
+    bool endInputInLastCycle{false};
 };
 
 // One take as the session runs it: create, into the write scheduler, cycles,
@@ -187,6 +196,7 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
 
     check(recorder->captured_length() == TTimeRef(), "nothing captured before the first cycle");
     input.nextFrame = 0;
+    input.endInputAfterLast = take.endInputInLastCycle;
     input.cyclesLeft.store(take.cycles);
     input.recorder.store(recorder.get(), std::memory_order_release);
     check(wait_for(app, [&] { return input.cyclesLeft.load() <= 0; }), "the cycles ran");
@@ -200,7 +210,9 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
     // no recorder in a call graph)
     recorder->set_finishing();
     check(recorder->is_finishing(), "finishing after set_finishing()");
-    writer->end_input();
+    if (!take.endInputInLastCycle) {
+        writer->end_input();
+    }
     check(wait_for(app, [&] { return fileFinished; }), "the writer finishes the file");
     check(recorder->is_empty() == (expected == 0), expected == 0 ? "the take is empty" : "the take is not empty");
     check(writer->get_written_frames() == expected, "the file holds the length's frames");
@@ -286,6 +298,17 @@ int main(int argc, char** argv)
         // Stopped within the compensation, and stopped at once
         record(app, scheduler, input, takeDir, {"within the compensation", true, 2});
         record(app, scheduler, input, takeDir, {"stopped at once", true, 0});
+        // The last slot arrives just before end_input(): it is in the file.
+        // The writer's step reads the end before it drains its queue
+        // (TBufferedAudioStreamWriter::process_realtime_buffers()); read
+        // after the drain, a step running at that moment could finish the
+        // file without the slot. What this shows: the slot is written. What
+        // it does not: that the old order fails. The window is a few
+        // microseconds, and a mutation back to the old order passed five
+        // runs of these 100 takes (2026-11-17)
+        for (int run = 0; run < 100; ++run) {
+            record(app, scheduler, input, takeDir, {"end in the last cycle", false, 1 + run % 3, true});
+        }
 
         device.remove_client(&client);
     }
