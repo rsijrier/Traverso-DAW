@@ -123,6 +123,10 @@ TSheet::TSheet(SongId id, TProject* project, const QDomNode& node)
 TSheet::~TSheet()
 {
     PENTERDES;
+    // At the application's end this line comes before the message queue's
+    // stop (Main.cpp): the project's deferred delete runs before exec()
+    // returns
+    TLOG_I("app", "sheet {} deleted", get_name().toStdString());
 
     // Its streams went before (~TProject deletes the clips first); the
     // schedulers are the application's
