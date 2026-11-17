@@ -193,12 +193,26 @@ functions, `TRtAfterRealTime.h`).
 - User: `TRecordingSession::detach_running_takes()` ends the writers'
   input with `add_io(..., &TBufferedAudioStreamWriter::end_input)`.
 
+`TRtStep` is closed: its constructor is private, and only `TRtSnapshot`
+(`SwapStep`), `TRtAtomic` (`StoreStep`) and the box's step
+(`TRtAfterRealTimeStep`) may make one. A new step class does not compile;
+adding one is Remon's decision. The tests reach it through
+`TRtStepTestAccess`, declared in `TRtTransaction.h` and defined in the
+tests only.
+
 After the transaction closed: a plain event whose `afterRealTime` does the
 work (request, signal, continue, as `TSheet`'s `transportStopped`).
 
 What the worker may do: free plain memory, emit a signal or make a queued
 call to a GUI object, and call a function documented as "any thread". It never calls GUI or model functions itself, and never deletes a
 QObject of the GUI thread.
+
+The deletion contract (`TRtStep`): an object in the real-time path is
+deleted only after real-time, after the batch that took it out of the audio
+thread came back. So what the work captures is alive when it runs: the
+queue is first in, first out. Closing a project is one final transaction;
+after it came back, the GUI deletes the tree. The first path that frees an
+object on its own gets an assert.
 
 The rules:
 - Never post an event of your own while a `TRtTransaction` is open: only

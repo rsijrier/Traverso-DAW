@@ -20,10 +20,47 @@ class TRtTransaction;
 /**
  * @brief One change to apply in the audio thread as part of a TRtTransaction.
  *
- * Steps are created in the GUI thread and applied in the audio thread, at the
- * start of a process cycle. Afterwards they are deleted in the message queue
- * worker thread (see TAudioThreadMessageQueueEvent), so a step may own memory
- * that has to be freed once the audio thread no longer uses it.
+ * What it is for: carrying one change of a user action to the audio thread.
+ *
+ * Its life, in three threads:
+ *   - made in the GUI thread, when the transaction commits
+ *     (TRtPublishable::create_publish_step());
+ *   - applied in the audio thread, at the start of a cycle
+ *     (apply_in_audio_thread());
+ *   - deleted in the message queue's worker thread, after the audio thread
+ *     applied the whole batch (the batch's afterRealTime,
+ *     TAudioThreadMessageQueueEvent). So a step may own memory that has to
+ *     be freed once the audio thread no longer uses it.
+ *
+ * Closed: TRtStep's constructor is private. Only these may make a step:
+ *   - TRtSnapshot's SwapStep and TRtAtomic's StoreStep: they do work in the
+ *     audio thread.
+ *   - The after real-time box's step (TRtAfterRealTimeStep,
+ *     TRtAfterRealTime.h): work that waits until the real-time thread is
+ *     done. "Once the audio thread let go of it" is said with
+ *     TRtAfterRealTime::add() or add_io(), never with a step class of its
+ *     own (the Hoppy pattern).
+ * A new step class does not compile. Adding one is Remon's decision: second,
+ * third and fourth versions of this mechanism kept being written
+ * (TRtTransaction::after_applied(), T138, and others) although the comments
+ * said it existed.
+ * TRtStepTestAccess is the tests' way in: declared here, defined in the
+ * tests only.
+ *
+ * The deletion contract: an object in the real-time path is deleted only
+ * after real-time.
+ *   - After the batch that took it out of the audio thread came back. The
+ *     queue is first in, first out, so every earlier batch that names the
+ *     object came back first: work after real-time that captured it finds it
+ *     alive.
+ *   - Closing a project: one final transaction takes the whole project out
+ *     of the audio thread; once it came back, the GUI deletes the tree
+ *     directly.
+ *   - If the undo stack ever frees removed objects (a limit, a clear), that
+ *     free goes after real-time too. The first path that frees an object on
+ *     its own gets an assert that it was released after real-time.
+ * Breaking the contract is a design or implementation error, not a case to
+ * handle.
  */
 class TRtStep
 {
@@ -32,6 +69,14 @@ public:
 
     // Runs in the audio thread: no allocation, no freeing, no locks.
     virtual void apply_in_audio_thread() T_REALTIME_SAFE = 0;
+
+private:
+    TRtStep() = default;
+
+    template <class T> friend class TRtSnapshot;
+    template <class T> friend class TRtAtomic;
+    friend class TRtAfterRealTimeStep;
+    friend class TRtStepTestAccess;
 };
 
 /**
@@ -93,6 +138,12 @@ private:
  *     after the batch (TAudioThreadMessageQueue).
  * Never post an event of your own while a transaction is open: it would
  * overtake that transaction's batch, which the outermost commit posts later.
+ *
+ * The deletion contract (TRtStep): an object in the real-time path is
+ * deleted only after real-time. Closing a project: one final transaction,
+ * then the GUI deletes the tree. If the undo stack ever frees objects, that
+ * free goes after real-time too. So what after real-time work captures is
+ * alive when it runs.
  *
  * The event is always posted, never applied in the GUI thread: the audio
  * thread runs from the start of the application until its end (Traverso

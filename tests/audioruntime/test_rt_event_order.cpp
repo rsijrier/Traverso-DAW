@@ -42,7 +42,15 @@ static std::atomic<int> s_batchDone{0};
 
 // A step that counts its apply; the worker deletes it with its batch, which
 // is the batch's callback
-class CountingStep final : public TRtStep
+// The tests' way into the closed TRtStep (TRtTransaction.h): defined here
+// only, so the application cannot make a step of its own
+class TRtStepTestAccess : public TRtStep
+{
+protected:
+    TRtStepTestAccess() = default;
+};
+
+class CountingStep final : public TRtStepTestAccess
 {
 public:
     ~CountingStep() override { s_batchDone.store(s_order.fetch_add(1) + 1); }

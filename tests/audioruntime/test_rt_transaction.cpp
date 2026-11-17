@@ -31,7 +31,15 @@ static void check(bool ok, const char* what)
 
 static std::atomic<int> s_applied{0};
 
-class CountingStep final : public TRtStep
+// The tests' way into the closed TRtStep (TRtTransaction.h): defined here
+// only, so the application cannot make a step of its own
+class TRtStepTestAccess : public TRtStep
+{
+protected:
+    TRtStepTestAccess() = default;
+};
+
+class CountingStep final : public TRtStepTestAccess
 {
 public:
     void apply_in_audio_thread() T_REALTIME_SAFE override { s_applied.fetch_add(1); }
