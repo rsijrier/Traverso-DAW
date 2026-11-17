@@ -23,10 +23,12 @@
 //   real-time safe where it is made. A lambda that is not marked
 //   T_REALTIME_SAFE is a Clang warning (-Wfunction-effects), an error once
 //   step 5 of doc/design/realtime-audio-path.md is done.
-// - TAfterRealTimeClosure passes through the audio thread, which may drop it, and runs
-//   in the message queue worker (TAudioThreadMessageQueueEvent::afterRealTime):
-//   making, copying and dropping it are real-time safe, calling it may block
-//   (emit a signal, free memory).
+// - TAfterRealTimeClosure is an event's last step
+//   (TAudioThreadMessageQueueEvent::afterRealTime): it says a task is done,
+//   frees what the audio thread let go of, or tells the GUI something. It
+//   passes through the audio thread, which may drop it, and runs in the
+//   message queue's worker thread: making, copying and dropping it are
+//   real-time safe, calling it may block (emit a signal, free memory).
 //
 // The type guarantees what its kind says about making, copying and calling,
 // not that the pointers it captures are still valid when it runs: that is the

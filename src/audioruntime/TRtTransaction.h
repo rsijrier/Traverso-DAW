@@ -83,12 +83,16 @@ private:
  * A publishable destroyed before the commit leaves the transaction
  * (~TRtPublishable()): what it changed is not published.
  *
- * What must follow once the audio thread applied a transaction (freeing what
- * it let go of, finishing a file) is a plain event posted after the
- * transaction closed: the queue is first in, first out, so its task and its
- * callback come after the batch's (TAudioThreadMessageQueue). Never post an
- * event of your own while a transaction is open: it would overtake that
- * transaction's batch, which the outermost commit posts later.
+ * What must follow once the real-time thread applied a transaction (ending a
+ * writer's input, freeing what it let go of):
+ *   - from inside the transaction: TRtAfterRealTime::add() or
+ *     TRtAfterRealTime::add_io() (TRtAfterRealTime.h), the Hoppy pattern.
+ *     No step class of your own;
+ *   - from outside, after the transaction closed: a plain event whose
+ *     afterRealTime does it; the queue is first in, first out, so it comes
+ *     after the batch (TAudioThreadMessageQueue).
+ * Never post an event of your own while a transaction is open: it would
+ * overtake that transaction's batch, which the outermost commit posts later.
  *
  * The event is always posted, never applied in the GUI thread: the audio
  * thread runs from the start of the application until its end (Traverso

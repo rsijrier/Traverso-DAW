@@ -46,3 +46,10 @@ add_test(NAME rt_transaction COMMAND traverso_rt_transaction_test)
 add_executable(traverso_rt_event_order_test test_rt_event_order.cpp)
 target_link_libraries(traverso_rt_event_order_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME rt_event_order COMMAND traverso_rt_event_order_test)
+
+# Headless test of the after real-time box: the work runs once, after the
+# audio thread applied the transaction, also from a nested transaction; the
+# io form runs in the worker
+add_executable(traverso_after_real_time_test test_after_real_time.cpp)
+target_link_libraries(traverso_after_real_time_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME after_real_time COMMAND traverso_after_real_time_test)

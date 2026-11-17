@@ -147,27 +147,69 @@ TRtValue<ProcessView> m_processView;
 - Copying the view inline into the clip instead of a snapshot: only after
   a measurement (Remon, work order of 2026-11-12).
 
-### 2.3 Cross-thread events after a transaction (Remon, 2026-11-15)
+### 2.3 After the audio thread applied a change (Remon, 2026-11-15, 2026-11-17)
 
-The message queue is already event-driven: what must follow once the
-audio thread applied a transaction is a plain event posted after the
-transaction closed. The queues are first in, first out, so the event's
-task runs after the batch's steps and its worker callback after the
-batch's callback; the callback only emits a signal, and a queued slot in
-the GUI thread continues (request, signal, continue, as `TSheet`'s
-`transportStopped`).
+What it is for: doing something once the audio thread applied a change or
+let go of something. For example: taking a removed clip's stream out of the
+read scheduler, ending a writer's input, freeing what the audio thread used.
 
-The rule: never post an event of your own while a `TRtTransaction` is
-open; only the outermost commit posts then. An event posted inside an
-open transaction overtakes that transaction's batch, which the commit
-posts later. The object whose signal a callback emits outlives the audio
-thread's use of the project (the recording session goes with its sheet,
-after the project left the device). Tested in
-`tests/audioruntime/test_rt_event_order.cpp`. What needs "after the audio
-thread applied it" first looks for a step in the batch itself: a step is
-deleted in the worker after the batch was applied, so its destructor can
-hand work on (`TRecordingSession::InputsToEnd`: the writers' end of input
-to the write scheduler).
+The mechanism exists; use it. Do not build a second one. Pattern name:
+Hoppy (the round trip GUI, audio thread, worker, and back to the GUI or on
+to an io-scheduler). Versions that went because of this:
+`TRtTransaction::after_applied()` (T138, built 2026-11-14, removed
+2026-11-15), a `when_applied()` (proposed 2026-11-16), a member box per
+owner (proposed 2026-11-17), the first design's `delete_after_swap()`
+(2026-10-13, never built).
+
+Where it comes from: the message queue (`TAudioThreadMessageQueue.h`).
+An event goes one of two ways:
+- The GUI asks (`post_rt_task()`): `rtTask` runs in the audio thread, then
+  `afterRealTime` says it is done or frees what the audio thread let go of.
+- The audio thread tells the GUI something (`post_after_real_time()`):
+  `afterRealTime` only.
+
+Until 2026-11-17 `afterRealTime` was named `guiCallback` (and
+`post_after_real_time()` `post_to_gui_thread()`), which misled readers and
+agents: it does not run in the GUI thread. Which thread runs it, an
+implementation fact: the queue's worker thread.
+
+Why "after" holds: the queues are first in, first out. The worker gets an
+event only after the audio thread ran it, in the order of posting.
+
+Inside a `TRtTransaction`: the box, `TRtAfterRealTime` (two static
+functions, `TRtAfterRealTime.h`).
+- `TRtAfterRealTime::add(transaction, work)`: work runs in the GUI thread,
+  as a queued call to `qApp`, once the real-time thread applied the batch.
+- `TRtAfterRealTime::add_io(transaction, items, &Item::function)`: the
+  worker calls the function of each item, once the real-time thread applied
+  the batch. Only for functions documented as "any thread". No stop in the
+  GUI: such work does not wait for the GUI event loop. A member function,
+  not a free lambda, so no GUI code ends up in the worker.
+- Each call makes a small publishable on the heap that joins the
+  transaction; at the commit it hands its work to its step and deletes
+  itself. The step does nothing in the real-time thread and runs the work
+  when the worker deletes it.
+
+After the transaction closed: a plain event whose `afterRealTime` does the
+work (request, signal, continue, as `TSheet`'s `transportStopped`).
+
+What the worker may do: free plain memory, emit a signal or make a queued
+call to a GUI object, and make an io-scheduler request that takes any
+thread. It never calls GUI or model functions itself, and never deletes a
+QObject of the GUI thread.
+
+The rules:
+- Never post an event of your own while a `TRtTransaction` is open: only
+  the outermost commit posts, later, so the event would overtake the batch.
+- `afterRealTime` can be dropped, in theory: when the worker's queue is
+  full, the audio thread drops it rather than wait, and counts it
+  (`queueOverflowDetected()`). Then the batch's steps are not deleted and
+  their work does not run. In practice not: the worker would have to stall
+  for seconds. Waiting instead would make the audio thread wait for the
+  worker.
+
+Tested in `tests/audioruntime/test_rt_event_order.cpp` and
+`tests/audioruntime/test_after_real_time.cpp`.
 
 ## 3. Markers
 

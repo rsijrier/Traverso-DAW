@@ -144,6 +144,10 @@ void TRtTransaction::commit()
     auto* batch = new TRtStepBatch;
     batch->steps.reserve(m_toPublish.size());
 
+    // Once per publishable, and its pointer is not touched after: a
+    // publishable may delete itself in create_publish_step()
+    // (TRtAfterRealTimeWork). Its withdraw() leaves this list alone, because
+    // ~TRtTransaction() reset the open transaction before it commits
     for (TRtPublishable* publishable : std::as_const(m_toPublish)) {
         batch->steps.push_back(publishable->create_publish_step());
     }

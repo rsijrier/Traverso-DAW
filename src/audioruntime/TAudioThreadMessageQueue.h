@@ -33,27 +33,48 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * @brief An event passed between the GUI thread, the audio thread and the
  *        message queue worker thread (TAudioThreadMessageQueueThread).
  *
- * rtTask runs in the audio thread. afterRealTime does NOT run
- * in the GUI thread: it runs in the message queue worker thread, after the
- * audio thread processed rtTask (or directly, for events posted by the audio
- * thread via post_after_real_time()).
+ * What it is for: the two directions between the GUI and the audio thread.
+ *   - The GUI asks: rtTask runs in the audio thread, then afterRealTime says
+ *     it is done, or frees what the audio thread let go of (post_rt_task()).
+ *   - The audio thread tells the GUI something: afterRealTime only
+ *     (post_after_real_time()).
+ * afterRealTime is the last step of an event. It is how Traverso says "once
+ * the audio thread applied it" or "once the audio thread let go of it".
+ * Inside a transaction, say it with TRtAfterRealTime::add() or
+ * TRtAfterRealTime::add_io() (TRtAfterRealTime.h); do not build a second
+ * mechanism for it (doc/design/realtime-audio-path.md, 2.3).
  *
- * afterRealTime may therefore only:
- * - free plain memory that nobody else references any more (this keeps freeing
- *   out of both the audio thread and the GUI thread)
- * - emit signals; Qt delivers them queued to receivers living in the GUI thread
- * - hand work to an io-scheduler, whose requests take any thread
- *   (TIOScheduler::end_input(): a batch's step, TRecordingSession)
+ * Which thread runs what (an implementation fact, not a promise of the
+ * names):
+ *   - rtTask: the audio thread.
+ *   - afterRealTime: the message queue's worker thread, not the GUI thread.
+ *     It reaches the GUI thread through a signal or a queued call.
  *
- * It must not call GUI or model functions directly, and must not delete
- * QObjects that live in the GUI thread. Such objects have to be deleted in the
- * GUI thread, e.g. by calling deleteLater() on them.
+ * Why "after" holds: the queues are first in, first out. The worker gets an
+ * event only after the audio thread ran it, and in the order they were
+ * posted.
  *
- * The order: the queues are first in, first out. An event posted after a
- * TRtTransaction closed comes after that transaction's batch, in the audio
- * thread and in the worker; that is how "after the audio thread applied
- * it" is said (an event whose callback emits a signal, a queued slot in the
- * GUI continues). Never post an event of your own while a transaction is
+ * What afterRealTime may do:
+ *   - free plain memory nobody references any more: it keeps freeing out of
+ *     the audio thread and out of the GUI thread;
+ *   - emit a signal, or make a queued call (QMetaObject::invokeMethod with
+ *     Qt::QueuedConnection) to an object in the GUI thread;
+ *   - hand work to an io-scheduler request that takes any thread
+ *     (TIOScheduler::end_input()).
+ *
+ * What it must not do:
+ *   - call GUI or model functions directly: they belong to the GUI thread;
+ *   - delete a QObject of the GUI thread: use deleteLater() or a queued call.
+ *
+ * It can be dropped, in theory: when the worker's queue is full, the audio
+ * thread drops afterRealTime (it must not wait) and counts it
+ * (queueOverflowDetected()). In practice not: the worker would have to stall
+ * for seconds.
+ *
+ * Inside a TRtTransaction: the transaction's batch is one such event, and
+ * its afterRealTime deletes the batch's steps, so a TRtStep's destructor
+ * runs in the worker after the audio thread applied the batch
+ * (TRtTransaction.h). Never post an event of your own while a transaction is
  * open: the outermost commit posts its batch later, so the event would
  * overtake it.
  */
@@ -74,12 +95,15 @@ class TAudioThreadMessageQueue : public QObject
 
 public:
     /**
-     * rtTask runs in the audio thread: a TRealTimeClosure, whose type checks
-     * at compile time that it is real-time safe. afterRealTime becomes a
-     * TAfterRealTimeClosure (it passes through the audio thread, which may drop it) and
-     * runs afterwards in the message queue worker thread, not in the GUI
-     * thread. See
-     * TAudioThreadMessageQueueEvent for what afterRealTime may and may not do.
+     * GUI thread. Posts a change for the audio thread and, optionally, what
+     * follows once the audio thread made it.
+     *   - rtTask runs in the audio thread: a TRealTimeClosure, whose type
+     *     checks at compile time that it is real-time safe.
+     *   - afterRealTime, the last step, runs afterwards in the message
+     *     queue's worker thread: a TAfterRealTimeClosure. It passes through
+     *     the audio thread, which may drop it (in theory: a full queue).
+     * What afterRealTime may and may not do: TAudioThreadMessageQueueEvent.
+     * Not while a transaction is open: use TRtAfterRealTime there.
      */
     template<typename RTTask, typename AfterRealTime = std::nullptr_t>
     void post_rt_task(RTTask&& rtTask, AfterRealTime&& afterRealTime = nullptr)
@@ -91,8 +115,9 @@ public:
     }
 
     void post_gui_event(TAudioThreadMessageQueueEvent &&event);
-    // Called from the audio thread. event.afterRealTime runs in the
-    // message queue worker thread, see TAudioThreadMessageQueueEvent.
+    // Audio thread. Tells the GUI something: event.afterRealTime runs in the
+    // message queue's worker thread, which reaches the GUI thread through a
+    // signal (TAudioThreadMessageQueueEvent)
     void post_after_real_time(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE;
 
     // The events dropped in this session: what the worker reported plus what
