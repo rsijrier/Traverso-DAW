@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QMessageBox>
 #include <QFileSystemWatcher>
 #include <QTextStream>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -432,6 +433,12 @@ TCommand* TProjectManager::exit()
         }
 
         if (m_currentProject->is_save_to_close()) {
+            if (m_currentProject->has_recording_takes()) {
+                // A recording stopped just before: its takes still write
+                // their files. Close once they are written
+                when_takes_written([this]() { exit(); });
+                return 0;
+            }
             m_exitInProgress = true;
             set_current_project(0);
             QApplication::exit();
@@ -450,6 +457,21 @@ void TProjectManager::exit_without_questions()
 {
     m_closeWithoutQuestions = true;
     exit();
+}
+
+void TProjectManager::when_takes_written(std::function<void()> then)
+{
+    bool busy = false;
+    if (m_currentProject) {
+        for (TSheet* sheet : m_currentProject->get_sheets()) {
+            busy = busy || (sheet->is_recording() && sheet->is_transport_rolling()) || sheet->has_unfinished_takes();
+        }
+    }
+    if (busy) {
+        QTimer::singleShot(20, this, [this, then = std::move(then)]() mutable { when_takes_written(std::move(then)); });
+    } else {
+        then();
+    }
 }
 
 void TProjectManager::scheduled_for_deletion( TSheet * sheet )
