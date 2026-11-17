@@ -1861,6 +1861,16 @@ From the GPU waveform test program, clip edges in variant A (branch
   - To decide: where the discard lives (T131, freeing what leaves the
     project for good, is the planned home), and whether a discard action
     comes back, without a question.
+- **T174 A sample-rate change during a recording goes through the normal
+  stop** (Remon, 2026-11-17, work order "after real-time (Hoppy) and
+  recording decisions"). Today a rate change while recording goes through
+  its own seek, which Traverso cannot refuse: `TSheet::seek_finished()`
+  (`TSheet.cpp`, "A locate Traverso cannot refuse") ends the takes there,
+  turns record mode off and rolls on. Wanted: the recording stops the
+  normal way first (the files are finished at the old rate), then the rate
+  changes. Then only JACK as a slave is left on that path in
+  `seek_finished()` and in the comment of
+  `TRecordingSession::detach_running_takes()`.
 - **T131 Free what leaves the project for good, not at its close**
   (2026-10-13 decision, written down 2026-11-08): a clip removed from its
   track stays alive on the undo stack and in `TResourcesManager`, discarded
