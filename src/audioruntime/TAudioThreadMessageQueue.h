@@ -120,6 +120,15 @@ public:
     // signal (TAudioThreadMessageQueueEvent)
     void post_after_real_time(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE;
 
+    // GUI thread, once, at the end of the application, before the
+    // application object goes (Main.cpp): the worker runs what came back
+    // from the audio thread, then stops. After that no after real-time work
+    // is posted to an owner the application's end already deleted.
+    // Precondition: the audio thread still runs; its cycles wake the
+    // worker (TAudioDevice::run_cycle()), so no second producer is needed on
+    // the audio thread's queue (T171)
+    void stop();
+
     // The events dropped in this session: what the worker reported plus what
     // it has not yet. For the exit line, which main() writes before the log
     // stops (the queue itself is destroyed after main())
@@ -142,6 +151,9 @@ private:
 
     void process_posted_gui_events() T_REALTIME_SAFE;
     void process_processed_events_by_rt_thread_queue();
+    // Worker thread: runs the afterRealTime of every event that came back,
+    // without waiting
+    void run_returned_events();
 
     std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TAudioThreadMessageQueueEvent>> m_postedFromGuiThreadQueue;
     std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TAudioThreadMessageQueueEvent>> m_postedFromRTThreadQueue;

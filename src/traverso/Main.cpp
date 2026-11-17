@@ -247,7 +247,13 @@ int main( int argc, char **argv )
 #endif
 
 	traverso->exec();
-	
+
+	// The message queue's worker runs what came back from the audio thread
+	// and stops, while the application and the audio thread still exist:
+	// after real-time work is never posted to an owner that delete traverso
+	// removed (Remon, 2026-11-17)
+	tsmp().stop();
+
 	delete traverso;
 
 	// Here, not in the queue's destructor: the queue is destroyed after

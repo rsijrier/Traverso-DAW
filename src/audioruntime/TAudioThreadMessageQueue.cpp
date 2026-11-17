@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioThreadMessageQueue.h"
 #include "Debugger.h"
 #include "TRtTransaction.h"
+#include "TAudioDevice.h"
 
 /**
  * @brief Continuous background execution loop for processing thread-safe events.
@@ -32,6 +33,9 @@ void TAudioThreadMessageQueueThread::run()
     while (tsmp().m_running) {
         tsmp().process_processed_events_by_rt_thread_queue();
     }
+    // Stopped (stop()): what came back meanwhile still runs, then the
+    // thread ends
+    tsmp().run_returned_events();
 }
 
 /**
@@ -88,8 +92,27 @@ TAudioThreadMessageQueue::TAudioThreadMessageQueue()
  * @brief Destructor orchestrating deadlock-free lifecycle termination
  *        by awaking the blocking thread with a dummy payload.
  */
+void TAudioThreadMessageQueue::stop()
+{
+    Q_ASSERT_X(TRtPublishable::is_gui_thread(), "TSMP::stop", "not on the GUI thread");
+    Q_ASSERT_X(m_TAudioThreadMessageQueueThread, "TSMP::stop", "stopped twice");
+    Q_ASSERT_X(audiodevice().is_driver_loaded(), "TSMP::stop", "no audio thread to wake the worker");
+
+    m_running = false;
+    // The next cycle's wake ends the worker's wait; it runs what came back
+    // and ends
+    m_TAudioThreadMessageQueueThread->wait();
+    delete m_TAudioThreadMessageQueueThread;
+    m_TAudioThreadMessageQueueThread = nullptr;
+}
+
 TAudioThreadMessageQueue::~TAudioThreadMessageQueue()
 {
+    // Stopped at the application's end already (stop()); a test or a tool
+    // that never called it stops here
+    if (!m_TAudioThreadMessageQueueThread) {
+        return;
+    }
     m_running = false;
 
     // Dispatch a hollow dummy payload to immediately break the blocking wait_dequeue state
@@ -178,6 +201,23 @@ void TAudioThreadMessageQueue::process_posted_gui_events() T_REALTIME_SAFE
     }
 }
 
+void TAudioThreadMessageQueue::run_returned_events()
+{
+    TAudioThreadMessageQueueEvent event;
+
+    // The events the audio thread processed, then those it posted
+    while (m_processedByRTThreadQueue->try_dequeue(event)) {
+        if (event.afterRealTime) {
+            event.afterRealTime();
+        }
+    }
+    while (m_postedFromRTThreadQueue->try_dequeue(event)) {
+        if (event.afterRealTime) {
+            event.afterRealTime();
+        }
+    }
+}
+
 /**
  * @brief Processes feedback and event loops inside the decoupled signaling background thread.
  *        Maintains optimal zero-CPU usage via blocking semantics, but respects immediate exit signals.
@@ -187,21 +227,9 @@ void TAudioThreadMessageQueue::process_processed_events_by_rt_thread_queue()
     Q_ASSERT_X(m_TAudioThreadMessageQueueThread->thread() == QThread::currentThread(),
                "TSMP::process_processed_events_by_rt_thread_queue", "Runs in wrong thread");
 
+    run_returned_events();
+
     TAudioThreadMessageQueueEvent event;
-
-    // 1. Process asynchronous processing signals finalized by the RT engine
-    while (m_processedByRTThreadQueue->try_dequeue(event)) {
-        if (event.afterRealTime) {
-            event.afterRealTime();
-        }
-    }
-
-    // 2. Clear out immediate state feedback metrics
-    while (m_postedFromRTThreadQueue->try_dequeue(event)) {
-        if (event.afterRealTime) {
-            event.afterRealTime();
-        }
-    }
 
     // 3. Fall back to high-efficiency hardware sleep mode until awakened by another transaction cycle
     m_postedFromRTThreadQueue->wait_dequeue(event);
