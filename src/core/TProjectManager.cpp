@@ -28,9 +28,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QMessageBox>
 #include <QFileSystemWatcher>
 #include <QTextStream>
-#include <QTimer>
 
 #include <algorithm>
+#include <memory>
 
 #include "TProject.h"
 #include "TSheet.h"
@@ -461,16 +461,19 @@ void TProjectManager::exit_without_questions()
 
 void TProjectManager::when_takes_written(std::function<void()> then)
 {
-    bool busy = false;
-    if (m_currentProject) {
-        for (TSheet* sheet : m_currentProject->get_sheets()) {
-            busy = busy || (sheet->is_recording() && sheet->is_transport_rolling()) || sheet->has_unfinished_takes();
-        }
-    }
-    if (busy) {
-        QTimer::singleShot(20, this, [this, then = std::move(then)]() mutable { when_takes_written(std::move(then)); });
-    } else {
+    TProject* project = m_currentProject;
+    if (!project || !project->has_recording_takes()) {
         then();
+    } else {
+        // Each finished take emits it (TRecordingSession::takesChanged,
+        // through its sheet); the emit that leaves none runs then, once
+        auto connection = std::make_shared<QMetaObject::Connection>();
+        *connection = connect(project, &TProject::recordingTakesChanged, this, [project, connection, then = std::move(then)]() {
+            if (!project->has_recording_takes()) {
+                disconnect(*connection);
+                then();
+            }
+        });
     }
 }
 

@@ -70,8 +70,9 @@ public:
     // As exit(), for SIGTERM and SIGHUP: no questions, "ask" on close saves
     void exit_without_questions();
 
-    // GUI thread. Runs then once no take of the current project records or
-    // writes its file: at once, or after polling every 20 ms. The one way to
+    // GUI thread. Runs then once the current project has no take that
+    // records or writes its file: at once, or at the emit of
+    // TProject::recordingTakesChanged() that leaves none. The one way to
     // wait for takes before a close: a close right after a stop would lose
     // their last part (both exit paths: exit(), Traverso's signal close)
     void when_takes_written(std::function<void()> then);
