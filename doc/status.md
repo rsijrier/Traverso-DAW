@@ -1891,6 +1891,17 @@ From the GPU waveform test program, clip edges in variant A (branch
   it among the versions that stay until a project close goes through the
   box; the dead loop and its message go. Not in it: moving the close onto
   the box.
+- **T176 `TCurve::get_state()` const, instead of `std::as_const`**
+  (Remon, 2026-11-18, from the inventory on `cleanup/key-value-loops`;
+  after the audio-recorder merge; rank: Remon to place). A range-for over a
+  Qt container that the loop does not change goes through a const view;
+  where the function can be const, that is the fix, not `std::as_const`.
+  `TCurve::get_state()` reads `m_nodes` and `m_defaultValue` only and is
+  not virtual: make it const and drop the `std::as_const` on `m_nodes`
+  (`TCurve.cpp:86`). It waits for the merge because this branch changes
+  `TCurve`. The inventory's other plaster in a file of this branch, the
+  local `armedTracks` in master's `TSheet::start_takes()`, goes with the
+  merge: this branch has no `start_takes()`. Its own diff first.
 - **T131 Free what leaves the project for good, not at its close**
   (2026-10-13 decision, written down 2026-11-08): a clip removed from its
   track stays alive on the undo stack and in `TResourcesManager`, discarded
