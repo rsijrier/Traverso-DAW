@@ -1876,6 +1876,21 @@ From the GPU waveform test program, clip edges in variant A (branch
   changes. Then only JACK as a slave is left on that path in
   `seek_finished()` and in the comment of
   `TRecordingSession::detach_running_takes()`.
+- **T175 The project close: say what it does, and remove its dead wait**
+  (Remon, 2026-11-18, Fable review of b42801dc..85f8dd95, minor 10; rank:
+  Remon to place). `doc/design/realtime-audio-path.md` 2.3 says a project
+  close is "one final transaction; after it came back, the GUI deletes the
+  tree", as if it went the Hoppy way. What runs: `TAudioDevice::remove_client()`
+  posts the removal and waits with `wait_until_changes_applied()`
+  (`TAudioDevice.cpp`), a poll on the cycle counter until two cycles
+  passed, then sets the client not connected. After it,
+  `TProject::disconnect_from_audio_device()` (`TProject.cpp`) polls
+  `is_connected()` for up to a second, which is already false: that loop
+  never waits, and its "Unable to disconnect" message cannot come. Do:
+  2.3 describes the close as it is (a poll, older than the box) and names
+  it among the versions that stay until a project close goes through the
+  box; the dead loop and its message go. Not in it: moving the close onto
+  the box.
 - **T131 Free what leaves the project for good, not at its close**
   (2026-10-13 decision, written down 2026-11-08): a clip removed from its
   track stays alive on the undo stack and in `TResourcesManager`, discarded
