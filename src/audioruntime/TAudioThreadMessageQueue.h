@@ -121,16 +121,19 @@ public:
     void post_after_real_time(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE;
 
     // GUI thread, once, at the end of the application, before the
-    // application object goes (Main.cpp): the worker runs what came back
-    // from the audio thread, then stops. After that no after real-time work
+    // application object goes (Main.cpp). After it no after real-time work
     // is posted to an owner the application's end already deleted.
-    // Precondition: the audio thread still runs; its cycles wake the
-    // worker (TAudioDevice::run_cycle()), so no second producer is needed on
-    // the audio thread's queue (T171). At the application's end a driver is
-    // always loaded: when a driver fails, TAudioDevice falls back to the
-    // Dummy driver, which runs cycles too, and the device shuts down only in
-    // ~Traverso, after stop(). The assert in stop() is off in a release
-    // build: a missing driver there would hang the end
+    // One question decides how: does the audio thread still run cycles
+    // (TAudioDevice::audio_thread_stalled(), the watchdog's answer, also
+    // the route to audioThreadDead)?
+    //   - Yes: the worker runs what came back from the audio thread, then
+    //     stops. A cycle wakes it (TAudioDevice::run_cycle()).
+    //   - No: the worker stops at once, without running what came back.
+    //     No cycle would wake it, so stop() does, with an empty event on
+    //     the audio thread's queue: a second producer (T171), allowed here
+    //     because the audio thread posts nothing any more.
+    // Asked again while it waits: a thread that dies meanwhile is seen
+    // within the watchdog's stall time
     void stop();
 
     // The events dropped in this session: what the worker reported plus what
@@ -170,6 +173,8 @@ private:
     // reports (dropped_events_in_session())
     std::atomic<int64_t> m_droppedRtEventsTotal{0};
     std::atomic<bool> m_running{true};
+    // stop() without a running audio thread: the worker skips what came back
+    std::atomic<bool> m_stopAtOnce{false};
 
 public slots:
     void trigger_batch_start() { emit batchTransactionStarted(); }

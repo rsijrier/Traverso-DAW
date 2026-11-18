@@ -53,3 +53,10 @@ add_test(NAME rt_event_order COMMAND traverso_rt_event_order_test)
 add_executable(traverso_after_real_time_test test_after_real_time.cpp)
 target_link_libraries(traverso_after_real_time_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME after_real_time COMMAND traverso_after_real_time_test)
+
+# The message queue's stop() at the application's end: with a running audio
+# thread it drains, without one (the watchdog says so) it stops at once
+add_executable(traverso_message_queue_stop_test test_message_queue_stop.cpp)
+target_link_libraries(traverso_message_queue_stop_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME message_queue_stop_running COMMAND traverso_message_queue_stop_test running)
+add_test(NAME message_queue_stop_dead COMMAND traverso_message_queue_stop_test dead)

@@ -22,6 +22,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "Debugger.h"
 #include "TRtTransaction.h"
 #include "TAudioDevice.h"
+#include "TLog.h"
+
+#include <QDeadlineTimer>
 
 /**
  * @brief Continuous background execution loop for processing thread-safe events.
@@ -34,8 +37,11 @@ void TAudioThreadMessageQueueThread::run()
         tsmp().process_processed_events_by_rt_thread_queue();
     }
     // Stopped (stop()): what came back meanwhile still runs, then the
-    // thread ends
-    tsmp().run_returned_events();
+    // thread ends. Not when the audio thread runs no cycles any more: stop()
+    // ends the worker at once then
+    if (!tsmp().m_stopAtOnce) {
+        tsmp().run_returned_events();
+    }
 }
 
 /**
@@ -96,12 +102,24 @@ void TAudioThreadMessageQueue::stop()
 {
     Q_ASSERT_X(TRtPublishable::is_gui_thread(), "TSMP::stop", "not on the GUI thread");
     Q_ASSERT_X(m_TAudioThreadMessageQueueThread, "TSMP::stop", "stopped twice");
-    Q_ASSERT_X(audiodevice().is_driver_loaded(), "TSMP::stop", "no audio thread to wake the worker");
 
     m_running = false;
-    // The next cycle's wake ends the worker's wait; it runs what came back
-    // and ends
-    m_TAudioThreadMessageQueueThread->wait();
+    // Drain and stop: the next cycle's wake ends the worker's wait; it runs
+    // what came back and ends. The watchdog is asked first and again every
+    // 50 ms, in case no cycle comes (TAudioDevice::audio_thread_stalled())
+    bool stopped = false;
+    while (!stopped) {
+        if (audiodevice().audio_thread_stalled()) {
+            TLOG_W("mq", "the audio thread runs no cycles: the worker stops without running what came back");
+            m_stopAtOnce = true;
+            // The wake no cycle gives (see the header: T171)
+            m_postedFromRTThreadQueue->try_enqueue(TAudioThreadMessageQueueEvent{});
+            m_TAudioThreadMessageQueueThread->wait();
+            stopped = true;
+        } else {
+            stopped = m_TAudioThreadMessageQueueThread->wait(QDeadlineTimer(50));
+        }
+    }
     delete m_TAudioThreadMessageQueueThread;
     m_TAudioThreadMessageQueueThread = nullptr;
 }
@@ -242,8 +260,9 @@ void TAudioThreadMessageQueue::process_processed_events_by_rt_thread_queue()
         emit queueOverflowDetected(dropped);
     }
 
-    // Execute callback patterns strictly when operating active run states
-    if (m_running && event.afterRealTime) {
+    // Also the event whose arrival woke the worker after stop() (an xrun's
+    // report): stop() says it runs what came back. Not when it stops at once
+    if (!m_stopAtOnce && event.afterRealTime) {
         event.afterRealTime();
     }
 }
