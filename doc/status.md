@@ -529,6 +529,11 @@ Other open tasks:
     fails silently).
   Done when the GUI timer and `WatchDogThread` are gone, one thread
   watches every driver, and a GUI blocked for seconds trips nothing.
+  Since 2026-11-18 the stall answer has one place,
+  `TAudioDevice::audio_thread_stalled()`: the GUI timer and
+  `tsmp().stop()` at the application's end ask it. T150 changes its
+  inside (the new thread's verdict); `stop()` and its test
+  `message_queue_stop_dead` stay.
 - **T151 PipeWire: the main loop in a thread of its own
   (`pw_thread_loop`)** (Remon, 2026-11-13; rank: Remon to place). Today
   `pw_loop_new()` with its fd on a `QSocketNotifier` iterates the main
