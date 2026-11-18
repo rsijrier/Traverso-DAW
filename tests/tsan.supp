@@ -47,6 +47,19 @@ race_top:TIOScheduler::start_task_step
 # Qt is not built with TSan; remove when T169 (Qt built with TSan) is done
 race:QPostEventList::addEvent
 
+# Qt: a queued signal's event (QQueuedMetaCallEvent), made by Qt in the
+# emitting thread (queued_activate(), qobject.cpp) and read and freed by Qt
+# in the receiver's thread (sendPostedEvents()). Qt hands it over under its
+# posted-event mutex, which TSan does not see in an uninstrumented Qt.
+# Seen 2026-11-18 (night run): rt_event_order (the worker's emit of
+# Receiver::applied) and audio_recorder (the writer's fileFinished from
+# DiskIO). The pattern is the Qt function that makes the event: it is on a
+# report only through Qt's own activate(), never as one of our frames. What
+# it would also hide: a signal argument Qt copies there while our code
+# writes it (pass values, not references to shared fields).
+# Remove when T169 (Qt built with TSan) is done
+race:queued_activate
+
 # glibc's time zone state: with TZ unset, every local-time conversion frees
 # and copies the zone name again (tzset_internal), under glibc's own
 # tzset_lock, which TSan cannot see in the uninstrumented libc. Seen between
