@@ -2065,6 +2065,18 @@ From the GPU waveform test program, clip edges in variant A (branch
   - later, with the unified process signatures (clip plan step 5), a fade
     becomes a step in the clip's chain instead of
     `process(context, start, end)`.
+  Consider with T146 (Remon, 2026-11-18; a consideration, not a task): the
+  fades as two pointers in `TAudioClip::ProcessView`
+  (`const TFadeCurve* fadeIn, fadeOut; // borrowed: clip lifetime`),
+  published in the transaction of `add_fade()`, instead of the `TRtList`
+  `m_fades`. The list holds at most two fixed fades, next to the GUI
+  pointers `m_fadeIn`/`m_fadeOut`. Each fade keeps its own
+  `TRtSnapshot<TFadeState>`: the fade owns its shape, and a shape change
+  need not republish the clip's view. The fade values themselves cannot go
+  into `ProcessView`: it must be trivially copyable and `TFadeState` holds
+  a `shared_ptr`. Condition: a fade is never removed apart from its clip
+  (`reset_fade_in/out` only set the length to 0); check this, also for undo
+  of `create_fade()`. Decided when T146 is taken up.
 - **T147 The stream reader's window as a snapshot for the DiskIO thread**
   (Remon, 2026-11-12; milestone: the DiskIO work after `timeline-index`).
   An existing race, so a silent error: `TBufferedAudioStreamReader`'s
@@ -2152,6 +2164,12 @@ From the GPU waveform test program, clip edges in variant A (branch
     `apply_mute_gain(context, bus)`;
   - the project's meters, `SpectralMeter::process(bus, nframes)` and
     `CorrelationMeter::process(bus, nframes)`.
+  Also for that session (Remon, 2026-11-18): `TCurve::process()` takes its
+  curve buffer through `m_session->get_curve_buffer()` (`TCurve.cpp:161`):
+  a hidden dependency on the session in the audio thread.
+  `TFadeCurve::process()` takes the same buffer from the `TProcessContext`.
+  The fader's signature changes in this session anyway: give it the
+  context (or the buffer) the same way.
   Already `int process(TProcessContext&)`: `TProject`, `TSheet`,
   `TAudioTrack`, `TBusTrack`, `TAudioClip`, `TAudioRecorder`.
 - **T140 Headless tests of the real `TAudioTrack` and `TAudioClip`**
