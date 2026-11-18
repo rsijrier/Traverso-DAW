@@ -65,8 +65,10 @@ public :
     // Any thread. The recording stopped: nothing more comes in. Its next
     // steps write what is left and finish the file; only the io-scheduler's
     // side acts on it. Called after real-time (TRtAfterRealTime::add_io(),
-    // TRecordingSession), when no recorder writes into it any more
-    void end_input();
+    // TRecordingSession), when no recorder writes into it any more.
+    // Real-time safe: one atomic store (a test ends the input from its
+    // audio thread)
+    void end_input() T_REALTIME_SAFE;
     // Before add_stream(): the first frames are not written
     // (latency compensation, TRecordingLatency)
     void set_frames_to_drop(qint64 frames) { m_framesToDrop = frames; }

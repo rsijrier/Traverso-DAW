@@ -282,7 +282,7 @@ void TBufferedAudioStreamWriter::start_recording()
     m_peaksAreRead = true;
 }
 
-void TBufferedAudioStreamWriter::end_input()
+void TBufferedAudioStreamWriter::end_input() T_REALTIME_SAFE
 {
     // Release: what came in before is seen by the step that sees the end.
     // The next tick's dispatch finds the work (disk_state()); the audio
