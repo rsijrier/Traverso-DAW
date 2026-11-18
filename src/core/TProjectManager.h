@@ -45,6 +45,9 @@ public:
     TProject* create_new_project(int numSheet, int numTracks, const QString& projectName);
     TProject* create_new_project(const QString& templatefile, const QString& projectName);
 
+    // -1: not loaded (no such project, a load error, or a recording that
+    // rolls in the current one). 1: loaded. 0: later, once the current
+    // project's takes are written (when_takes_written())
     int load_project(const QString& projectName);
     int load_renamed_project(const QString& name);
 
@@ -74,7 +77,8 @@ public:
     // records or writes its file: at once, or at the emit of
     // TProject::recordingTakesChanged() that leaves none. The one way to
     // wait for takes before a close: a close right after a stop would lose
-    // their last part (both exit paths: exit(), Traverso's signal close)
+    // their last part. Its callers: exit(), Traverso's signal close,
+    // load_project() and close_current_project()
     void when_takes_written(std::function<void()> then);
 
     TProject* get_project();

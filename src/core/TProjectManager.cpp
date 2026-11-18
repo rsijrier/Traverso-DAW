@@ -299,6 +299,19 @@ int TProjectManager::load_project(const QString& projectName)
 		return -1;
 	}
 
+	if (m_currentProject && m_currentProject->has_recording_takes()) {
+		// A recording that rolls is refused, as at the quit
+		// (is_save_to_close() tells the user)
+		if (!m_currentProject->is_save_to_close()) {
+			return -1;
+		}
+		// A recording stopped just before: its takes still write their
+		// files. The current project closes once they are written; the
+		// load follows then
+		when_takes_written([this, projectName]() { load_project(projectName); });
+		return 0;
+	}
+
 	int err = 0;
 
 	TProject* newProject = new TProject(audiodevice(), projectName);
@@ -755,8 +768,18 @@ int TProjectManager::create_projectfilebackup_dir(const QString& rootDir)
 
 TCommand* TProjectManager::close_current_project()
 {
-        set_current_project(nullptr);
+    if (m_currentProject && m_currentProject->has_recording_takes()) {
+        // A recording that rolls is refused, as at the quit
+        // (is_save_to_close() tells the user)
+        if (!m_currentProject->is_save_to_close()) {
+            return nullptr;
+        }
+        // A recording stopped just before: close once its takes are written
+        when_takes_written([this]() { close_current_project(); });
         return nullptr;
+    }
+    set_current_project(nullptr);
+    return nullptr;
 }
 
 QStringList TProjectManager::get_projects_list()
