@@ -123,17 +123,15 @@ public:
     // GUI thread, once, at the end of the application, before the
     // application object goes (Main.cpp). After it no after real-time work
     // is posted to an owner the application's end already deleted.
-    // One question decides how: does the audio thread still run cycles
-    // (TAudioDevice::audio_thread_stalled(), the watchdog's answer, also
-    // the route to audioThreadDead)?
+    // One question, asked once, decides how: does the audio thread still
+    // run cycles (TAudioDevice::audio_thread_stalled(), the watchdog's
+    // answer, also the route to audioThreadDead)?
     //   - Yes: the worker runs what came back from the audio thread, then
-    //     stops. A cycle wakes it (TAudioDevice::run_cycle()).
-    //   - No: the worker stops at once, without running what came back.
-    //     No cycle would wake it, so stop() does, with an empty event on
-    //     the audio thread's queue: a second producer (T171), allowed here
-    //     because the audio thread posts nothing any more.
-    // Asked again while it waits: a thread that dies meanwhile is seen
-    // within the watchdog's stall time
+    //     stops.
+    //   - No: the worker stops without running what came back.
+    // Either way the worker sees the stop itself, at its next wake: a cycle
+    // or its wait's deadline (50 ms). stop() posts nothing on the audio
+    // thread's queue, which has one producer (T171)
     void stop();
 
     // The events dropped in this session: what the worker reported plus what

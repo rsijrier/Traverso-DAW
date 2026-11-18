@@ -24,7 +24,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioDevice.h"
 #include "TLog.h"
 
-#include <QDeadlineTimer>
 
 /**
  * @brief Continuous background execution loop for processing thread-safe events.
@@ -94,32 +93,21 @@ TAudioThreadMessageQueue::TAudioThreadMessageQueue()
     m_TAudioThreadMessageQueueThread->moveToThread(m_TAudioThreadMessageQueueThread);
 }
 
-/**
- * @brief Destructor orchestrating deadlock-free lifecycle termination
- *        by awaking the blocking thread with a dummy payload.
- */
+// The end of the worker at the application's end (the header says how)
 void TAudioThreadMessageQueue::stop()
 {
     Q_ASSERT_X(TRtPublishable::is_gui_thread(), "TSMP::stop", "not on the GUI thread");
     Q_ASSERT_X(m_TAudioThreadMessageQueueThread, "TSMP::stop", "stopped twice");
 
-    m_running = false;
-    // Drain and stop: the next cycle's wake ends the worker's wait; it runs
-    // what came back and ends. The watchdog is asked first and again every
-    // 50 ms, in case no cycle comes (TAudioDevice::audio_thread_stalled())
-    bool stopped = false;
-    while (!stopped) {
-        if (audiodevice().audio_thread_stalled()) {
-            TLOG_W("mq", "the audio thread runs no cycles: the worker stops without running what came back");
-            m_stopAtOnce = true;
-            // The wake no cycle gives (see the header: T171)
-            m_postedFromRTThreadQueue->try_enqueue(TAudioThreadMessageQueueEvent{});
-            m_TAudioThreadMessageQueueThread->wait();
-            stopped = true;
-        } else {
-            stopped = m_TAudioThreadMessageQueueThread->wait(QDeadlineTimer(50));
-        }
+    // Asked once, before the worker is told: it ends within its wait's
+    // deadline (50 ms), so a thread that dies meanwhile changes nothing
+    if (audiodevice().audio_thread_stalled()) {
+        TLOG_W("mq", "the audio thread runs no cycles: the worker stops without running what came back");
+        // Before m_running: the worker reads both after its wait
+        m_stopAtOnce = true;
     }
+    m_running = false;
+    m_TAudioThreadMessageQueueThread->wait();
     delete m_TAudioThreadMessageQueueThread;
     m_TAudioThreadMessageQueueThread = nullptr;
 }
@@ -133,11 +121,8 @@ TAudioThreadMessageQueue::~TAudioThreadMessageQueue()
     }
     m_running = false;
 
-    // Dispatch a hollow dummy payload to immediately break the blocking wait_dequeue state
-    TAudioThreadMessageQueueEvent dummyEvent{};
-    m_postedFromRTThreadQueue->try_enqueue(std::move(dummyEvent));
-
-    // Wait until the thread breaks its loop execution flow and release handles safely
+    // The worker sees it at its wait's deadline (50 ms): nothing is posted
+    // on the audio thread's queue
     m_TAudioThreadMessageQueueThread->quit();
     m_TAudioThreadMessageQueueThread->wait();
     delete m_TAudioThreadMessageQueueThread;
@@ -249,8 +234,12 @@ void TAudioThreadMessageQueue::process_processed_events_by_rt_thread_queue()
 
     TAudioThreadMessageQueueEvent event;
 
-    // 3. Fall back to high-efficiency hardware sleep mode until awakened by another transaction cycle
-    m_postedFromRTThreadQueue->wait_dequeue(event);
+    // Sleeps until the audio thread's next cycle posts (TAudioDevice::
+    // run_cycle()), or 50 ms at most. The deadline is how stop() and the
+    // destructor end the worker: it sees m_running off itself, so neither
+    // posts on this queue. It is a one-producer queue: the audio thread
+    // (JACK's notification thread is a second one today, T171)
+    const bool woken = m_postedFromRTThreadQueue->wait_dequeue_timed(event, std::chrono::milliseconds(50));
 
     // Asynchronously evaluate if the real-time loop registered any dropped transactions
     // Taken at once, so a drop between a read and a reset is not lost
@@ -262,7 +251,7 @@ void TAudioThreadMessageQueue::process_processed_events_by_rt_thread_queue()
 
     // Also the event whose arrival woke the worker after stop() (an xrun's
     // report): stop() says it runs what came back. Not when it stops at once
-    if (!m_stopAtOnce && event.afterRealTime) {
+    if (woken && !m_stopAtOnce && event.afterRealTime) {
         event.afterRealTime();
     }
 }

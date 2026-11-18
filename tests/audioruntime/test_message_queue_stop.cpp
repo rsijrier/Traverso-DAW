@@ -6,10 +6,12 @@
 // (stop() runs once): the argument says which.
 //   running: the audio thread runs cycles. stop() drains: work committed
 //            just before it still runs, then the worker ends.
-//   dead:    the audio thread runs no cycles (the device shut down). stop()
-//            asks the watchdog (TAudioDevice::audio_thread_stalled()) and
-//            ends the worker at once, within the stall time, without
-//            running what is pending.
+//   dead:    the audio thread runs no cycles (the device shut down, then
+//            the watchdog's stall time). stop() asks the watchdog
+//            (TAudioDevice::audio_thread_stalled()) and the worker ends at
+//            its wait's deadline, without running what came back. What is
+//            not seen here: that nothing that came back ran (nothing can
+//            come back without an audio thread).
 // With the Dummy driver, so cycles run as in the application.
 
 #include "TAudioDevice.h"
@@ -62,8 +64,15 @@ int main(int argc, char** argv)
 
     Item item;
     if (dead) {
-        // No audio thread any more: nothing applies the transaction below
+        // No audio thread any more: nothing applies the transaction below.
+        // Then the watchdog's stall time (2 s), so it says "stalled"
         device.shutdown();
+        QElapsedTimer stall;
+        stall.start();
+        while (!device.audio_thread_stalled() && stall.elapsed() < 5000) {
+            QThread::msleep(50);
+        }
+        check(device.audio_thread_stalled(), "dead: the watchdog says the audio thread runs no cycles");
     }
     {
         TRtTransaction transaction;
@@ -77,8 +86,8 @@ int main(int argc, char** argv)
     std::printf("stop() took %lld ms\n", static_cast<long long>(elapsed));
 
     if (dead) {
-        // The watchdog's stall time is 2 s; stop() asks every 50 ms
-        check(elapsed < 4000, "dead: stop() returns within the watchdog's stall time");
+        // No cycle wakes the worker: its wait's deadline (50 ms) does
+        check(elapsed < 500, "dead: stop() returns at the worker's wait deadline");
         check(item.calls.load() == 0, "dead: pending work does not run");
     } else {
         check(elapsed < 1000, "running: stop() returns at the next cycles");
