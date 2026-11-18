@@ -22,6 +22,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TProjectManager.h"
 
 #include <QApplication>
+#include <QDateTime>
+#include <QLocale>
 #include <QFileInfo>
 #include <QDir>
 #include <QFileDialog>
@@ -694,11 +696,11 @@ int TProjectManager::restore_project_from_backup(const QString& projectname, qin
             return -1;
         }
         // A recording stopped just before: its takes still write their
-        // files. The restore follows once they are written, and loads the
-        // project as the dialog does after a restore at once
+        // files. The restore follows once they are written; it loads the
+        // project and tells the user, as a restore at once does
         when_takes_written([this, projectname, restoretime]() {
-            if (restore_project_from_backup(projectname, restoretime) == 1) {
-                load_project(projectname);
+            if (restore_project_from_backup(projectname, restoretime) < 0) {
+                tInformUser().critical(tr("Unable to restore the backup of project %1").arg(projectname));
             }
         });
         return 0;
@@ -746,6 +748,18 @@ int TProjectManager::restore_project_from_backup(const QString& projectname, qin
     stream << a;
 
     writer.close();
+
+    // Here, not in the dialog: a restore that waited for the takes comes
+    // back through this function too
+    load_project(projectname);
+
+    QString timeFormatWithSeconds = QLocale::system().timeFormat(QLocale::ShortFormat);
+    timeFormatWithSeconds.replace("mm", "mm:ss");
+    const QDateTime restoredDateTime = QDateTime::fromMSecsSinceEpoch(restoretime);
+    const QString localizedDateTime = QString("%1 %2").arg(
+        QLocale::system().toString(restoredDateTime.date(), QLocale::ShortFormat),
+        restoredDateTime.time().toString(timeFormatWithSeconds));
+    tInformUser().information(tr("Succesfully restored backup from %1").arg(localizedDateTime));
     return 1;
 }
 

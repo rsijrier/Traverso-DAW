@@ -66,8 +66,9 @@ public:
     void remove_wrong_project_path(const QString& path);
 
     int rename_project_dir(const QString& olddir, const QString& newdir);
-    // 1: restored (the caller loads it). -1: not. 0: later, once the
-    // current project's takes are written; it restores and loads then
+    // 1: restored, loaded, and the user told. -1: not restored (the caller
+    // tells the user). 0: later, once the current project's takes are
+    // written; it restores, loads and tells the user then, also a failure
     int restore_project_from_backup(const QString& projectdir, qint64 restoretime);
 
     QList<qint64> get_backup_date_times(const QString& projectdir);
