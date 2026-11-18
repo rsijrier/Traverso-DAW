@@ -383,7 +383,7 @@ bool TIOScheduler::start_steps()
         }
         const bool playing = work->group && work->group->m_playing.load(std::memory_order_relaxed);
         if (work->seek) {
-            states.push_back(TIOStream::State{false, false, 100, true, playing});
+            states.push_back(TIOStream::State{.seekPending = true, .playing = playing});
         } else {
             const TTimeRef transport = work->group ? TTimeRef(work->group->m_transportLocation.load(std::memory_order_relaxed)) : TTimeRef();
             TIOStream::State state = work->stream->disk_state(transport);

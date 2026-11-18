@@ -23,7 +23,8 @@ public:
         bool needsWork{false};
         // A reader whose fill decides about idle work: not a writer, not a
         // reader out of its window (nothing to read there, it would keep the
-        // idle work away for good). Only the readers of songs that play count.
+        // idle work away for good). The planner counts it only while the
+        // stream's song plays.
         bool countsForFill{false};
         int fill{100};      // percent of the ring that holds data
         // Its seek step is to come (its song seeks)

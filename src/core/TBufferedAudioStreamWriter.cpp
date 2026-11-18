@@ -262,7 +262,7 @@ TIOStream::State TBufferedAudioStreamWriter::disk_state(const TTimeRef& /*transp
     // The fill is the free part: the fullest queue goes first
     const bool inputEnded = !m_isRecording.load(std::memory_order_acquire);
     const bool work = m_rtBufferSlotsQueue->size_approx() > 0 || (inputEnded && !m_fileFinished);
-    return TIOStream::State{work, false, get_buffer_status().get_fill_status()};
+    return TIOStream::State{.needsWork = work, .countsForFill = false, .fill = get_buffer_status().get_fill_status()};
 }
 
 void TBufferedAudioStreamWriter::set_process_peaks(bool process)

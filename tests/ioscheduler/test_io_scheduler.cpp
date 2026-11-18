@@ -38,7 +38,7 @@ public:
     explicit FakeStream(bool needsWork, int fill = 100, int stepMicroseconds = 0)
         : m_needsWork(needsWork), m_fill(fill), m_stepMicroseconds(stepMicroseconds) {}
 
-    TIOStream::State disk_state(const TTimeRef&) override { return {m_needsWork, true, m_fill}; }
+    TIOStream::State disk_state(const TTimeRef&) override { return {.needsWork = m_needsWork, .countsForFill = true, .fill = m_fill}; }
     int step(const StepInfo& info) override
     {
         return step_body(info);

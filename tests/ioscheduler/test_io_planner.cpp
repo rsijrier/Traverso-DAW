@@ -30,19 +30,19 @@ static std::vector<qint64> tasks(int n)
 // the threshold
 static State reader(int fill)
 {
-    return State{fill <= TIOPlanner::IdleStartThreshold, true, fill, false, true};
+    return State{.needsWork = fill <= TIOPlanner::IdleStartThreshold, .countsForFill = true, .fill = fill, .playing = true};
 }
 
 // A reader of a song that does not play
 static State stopped(int fill)
 {
-    return State{fill <= TIOPlanner::IdleStartThreshold, true, fill, false, false};
+    return State{.needsWork = fill <= TIOPlanner::IdleStartThreshold, .countsForFill = true, .fill = fill, .playing = false};
 }
 
 // A reader whose song seeks
 static State seeking(bool playing)
 {
-    return State{false, true, 100, true, playing};
+    return State{.countsForFill = true, .seekPending = true, .playing = playing};
 }
 
 int main()
@@ -79,9 +79,9 @@ int main()
         // A reader out of its window does not count, also not with an empty
         // ring, and when the transport came close it gets its step
         TIOPlanner planner;
-        const State away{false, false, 0};
+        const State away{.needsWork = false, .countsForFill = false, .fill = 0};
         check(planner.plan({reader(100), away}, false, tasks(1), -1, true, 4, 4).idleTasks.size() == 1, "out of the window: no reason to wait");
-        const State entered{true, false, 0};
+        const State entered{.needsWork = true, .countsForFill = false, .fill = 0};
         const TIOPlanner::Plan round = planner.plan({reader(100), entered}, false, tasks(1), -1, true, 4, 4);
         check(round.streams == std::vector<int>({1}), "a reader whose window the transport entered gets a step");
         check(round.idleTasks.size() == 1, "and does not hold the idle work back");
@@ -157,8 +157,8 @@ int main()
     {
         // Writers: only those with something to write, no fill rule
         TIOPlanner planner;
-        const State full{true, false, 30};
-        const State empty{false, false, 100};
+        const State full{.needsWork = true, .countsForFill = false, .fill = 30};
+        const State empty{.needsWork = false, .countsForFill = false, .fill = 100};
         const TIOPlanner::Plan round = planner.plan({empty, full, empty}, false, tasks(0), -1, false, 2, 1);
         check(round.streams == std::vector<int>({1}) && round.idleTasks.size() == 0, "writers with data only");
     }

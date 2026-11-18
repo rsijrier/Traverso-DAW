@@ -445,9 +445,9 @@ TIOStream::State TBufferedAudioStreamReader::disk_state(const TTimeRef& transpor
 {
     TBufferedAudioStreamStatus& status = get_buffer_status();
     if (status.get_sync_status() == TBufferedAudioStreamStatus::OUT_OF_WINDOW) {
-        return TIOStream::State{transport_in_window(transportLocation), false, status.get_fill_status()};
+        return TIOStream::State{.needsWork = transport_in_window(transportLocation), .countsForFill = false, .fill = status.get_fill_status()};
     }
-    return TIOStream::State{status.needs_disk_work(), true, status.get_fill_status()};
+    return TIOStream::State{.needsWork = status.needs_disk_work(), .countsForFill = true, .fill = status.get_fill_status()};
 }
 
 void TBufferedAudioStreamReader::process_realtime_buffers(TAudioBuffer& fileDecodeBuffer)
