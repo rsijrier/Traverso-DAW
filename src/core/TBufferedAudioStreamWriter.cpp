@@ -177,6 +177,14 @@ int TBufferedAudioStreamWriter::rb_file_write(TQueueBufferSlot* slot, TAudioBuff
 
 nframes_t TBufferedAudioStreamWriter::ringbuffer_write(TProcessContext &context) T_REALTIME_SAFE
 {
+    // Precondition: the input has not ended. The route: end_input() comes
+    // only through TRtAfterRealTime::add_io() (TRecordingSession), after the
+    // audio thread applied the batch that detached the recorder, so no
+    // write follows it. A write after it would be lost without a word, and
+    // the take is deleted at fileFinished() while the audio thread still
+    // writes into it
+    Q_ASSERT_X(m_isRecording.load(std::memory_order_relaxed), "TBufferedAudioStreamWriter::ringbuffer_write",
+               "a write after end_input()");
     Q_ASSERT(m_rtBufferSlotsQueue);
     Q_ASSERT(m_freeBufferSlotsQueue);
 

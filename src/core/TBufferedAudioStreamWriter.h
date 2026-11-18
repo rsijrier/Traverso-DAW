@@ -41,6 +41,8 @@ public :
     TBufferedAudioStreamWriter(const QString& exportDir, const QString &exportFileName);
     ~TBufferedAudioStreamWriter();
 
+    // Audio thread. Precondition (an assert): the input has not ended
+    // (end_input())
     nframes_t ringbuffer_write(TProcessContext &context) T_REALTIME_SAFE;
     int rb_file_write(TQueueBufferSlot* slot, TAudioBuffer& fileIOBuffer);
 

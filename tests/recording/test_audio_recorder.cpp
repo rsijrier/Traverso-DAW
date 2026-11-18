@@ -8,8 +8,9 @@
 // holds. Checked: the length while it records (the count past the latency
 // compensation), the frames in the file and the first of them (the
 // compensation dropped), an empty take (stopped at once, or within the
-// compensation), finished() once. The session around it (TSheet) is
-// runtime-tested.
+// compensation), finished() once. A write after the input's end stops a
+// debug build (the precondition of ringbuffer_write(), in a child process
+// of this test). The session around it (TSheet) is runtime-tested.
 
 #include "AudioBus.h"
 #include "TAudioBusConfiguration.h"
@@ -34,12 +35,15 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QThread>
 
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <sys/resource.h>
 
 // What the writer needs of core. TExportSpecification's project export
 // (prepare_export(), the CD's table of contents) and its warnings for a
@@ -263,6 +267,8 @@ static TAudioDeviceSetup dummy_setup()
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The child of the death test: its recorder writes after its input ended
+    const bool writeAfterEnd = argc == 2 && std::strcmp(argv[1], "--write-after-end") == 0;
     QTemporaryDir dir;
     if (!dir.isValid()) {
         std::printf("no temporary directory\n");
@@ -294,6 +300,53 @@ int main(int argc, char** argv)
         device.add_client(&client);
 
         const QString takeDir = dir.path() + QLatin1Char('/');
+        if (writeAfterEnd) {
+            // The input ends before the audio thread's last write: the
+            // assert at the top of ringbuffer_write() aborts this process
+            const TRecordingSettings settings;
+            const TRecordingDevice recordingDevice{Rate, BufferSize, CaptureLatency, PlaybackLatency};
+            std::unique_ptr<TAudioRecorder> recorder = TAudioRecorder::create(takeDir, QStringLiteral("write after end"), &bus, Rate,
+                                                                              settings, recordingDevice, false);
+            if (!recorder) {
+                std::printf("the recorder does not prepare its file\n");
+                return 2;
+            }
+            // As record(): on the scheduler, which prepares its ring buffers
+            scheduler.add_stream(recorder->writer());
+            recorder->writer()->end_input();
+            input.cyclesLeft.store(3);
+            input.recorder.store(recorder.get(), std::memory_order_release);
+            QElapsedTimer timer;
+            timer.start();
+            while (input.cyclesLeft.load() > 0 && timer.elapsed() < 2000) {
+                QThread::msleep(2);
+            }
+            // Not aborted: the assert is off (a release build) or missing
+            input.recorder.store(nullptr);
+            scheduler.remove_stream(recorder->writer());
+            device.remove_client(&client);
+            std::printf("wrote after the input's end without an abort\n");
+            return 0;
+        }
+
+#if defined(QT_NO_DEBUG)
+        std::printf("a write after the input's end: not checked, the assert is off in a release build\n");
+#else
+        // The death test: the child writes after the input's end and must
+        // abort (the precondition of ringbuffer_write())
+        {
+            QProcess child;
+            child.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+            // An expected abort: no core dump for it
+            child.setChildProcessModifier([]() {
+                const struct rlimit none{0, 0};
+                setrlimit(RLIMIT_CORE, &none);
+            });
+            child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--write-after-end")});
+            const bool ended = child.waitForFinished(20000);
+            check(ended && child.exitStatus() == QProcess::CrashExit, "a write after the input's end aborts (debug build)");
+        }
+#endif
         // No compensation for a software input: every frame
         record(app, scheduler, input, takeDir, {"software input", false, 10});
         // A hardware input: the first 768 frames dropped, in the third buffer
