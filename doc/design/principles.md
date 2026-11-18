@@ -54,6 +54,14 @@ Rules that follow:
 
 Why: an owner that also coordinates grows into a class with many domains (TSheet), which agents and reviewers work in worse. Data in one place and order in one place keep each readable and testable.
 
+## Qt containers at the Qt boundary, std in the libs below it (Remon, 2026-11-18)
+
+- GUI, QML and code that feeds them (views, signals, the domain objects the GUI reads) use Qt containers: the Qt idiom where the API is Qt.
+- The libs below the GUI (ioscheduler, byteio, audiofileio, dsp, the waveform engine, the real-time side) use std containers: they can take an allocator (the mlocked pool, the RAB), have no implicit sharing across threads (no detach, no atomic refcount on a copy), and build and test without Qt.
+- The boundary is a step that builds the other side's list anyway (clips to streams); build it in the target's type and move it, so the boundary costs no copy.
+- A path that already has a list type keeps it.
+- Swapping containers does not make a lib Qt-free; QObject, QString, QThread and QFile are their own steps (the pool rework, T71 step 2c).
+
 ## Comparing floats (Remon, 2026-11-14)
 
 What it is for: every float comparison on the audio path says which
