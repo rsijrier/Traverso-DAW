@@ -31,6 +31,7 @@ This file is part of Traverso
 #include "TDenormals.h"
 #include "TObjectIdTags.h"
 
+#include <QTimer>
 
 #include <csignal>
 
@@ -141,19 +142,25 @@ void Traverso::close_on_signal(int signal)
     close_without_questions();
 }
 
-// Stops a recording, then closes once its takes are written
-// (TProjectManager::when_takes_written()); "ask" saves
+// Stops a recording and waits until its takes are written (a close right
+// after the stop would lose their last part), then closes; "ask" saves
 void Traverso::close_without_questions()
 {
+    bool waiting = false;
     if (TProject* project = pm().get_project()) {
         for (TSheet* sheet : project->get_sheets()) {
             if (sheet->is_recording() && sheet->is_transport_rolling()) {
                 // Rolling: this stops it
                 sheet->start_transport();
             }
+            waiting = waiting || (sheet->is_recording() && sheet->is_transport_rolling()) || sheet->has_unfinished_takes();
         }
     }
-    pm().when_takes_written([]() { pm().exit_without_questions(); });
+    if (waiting) {
+        QTimer::singleShot(20, this, &Traverso::close_without_questions);
+        return;
+    }
+    pm().exit_without_questions();
 }
 
 void Traverso::saveState(QSessionManager &manager)

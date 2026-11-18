@@ -999,7 +999,7 @@ void TAudioDevice::check_audio_thread_progress()
         return;
     }
 
-    if (!audio_thread_stalled()) {
+    if (!m_watchdog.is_stalled(m_cycleCount.load(std::memory_order_relaxed), m_watchdogClock.elapsed())) {
         return;
     }
 
@@ -1015,12 +1015,6 @@ void TAudioDevice::check_audio_thread_progress()
         PERROR(QString("AudioDevice: the Dummy driver audio thread stopped processing too"));
         emit audioThreadDead();
     }
-}
-
-bool TAudioDevice::audio_thread_stalled()
-{
-    Q_ASSERT_X(TRtPublishable::is_gui_thread(), "TAudioDevice::audio_thread_stalled", "not on the GUI thread");
-    return m_watchdog.is_stalled(m_cycleCount.load(std::memory_order_relaxed), m_watchdogClock.elapsed());
 }
 
 void TAudioDevice::check_jack_shutdown()

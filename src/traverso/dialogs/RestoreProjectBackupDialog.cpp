@@ -89,15 +89,30 @@ void RestoreProjectBackupDialog::accept()
     }
 
     qint64 restoretime = item->data(0, Qt::UserRole).toLongLong();
-    // Restored and loaded (1), or later once the takes are written (0): the
-    // project manager tells the user either way
-    if (pm().restore_project_from_backup(m_projectname, restoretime) < 0) {
+    int sucess = pm().restore_project_from_backup(m_projectname, restoretime);
+
+    if (sucess < 0) {
         // A failure in normal use: the backup file cannot be read, or the
         // project file cannot be written. The dialog stays, for another try
         tInformUser().critical(tr("Unable to restore the backup of project %1").arg(m_projectname));
         return;
     }
-    hide();
+
+    if (sucess) {
+        pm().load_project(m_projectname);
+
+        QString timeFormatWithSeconds = QLocale::system().timeFormat(QLocale::ShortFormat);
+        timeFormatWithSeconds.replace("mm", "mm:ss");
+
+        QDateTime restoredDateTime = QDateTime::fromMSecsSinceEpoch(restoretime);
+        QString localizedDateTime = QString("%1 %2").arg(
+            QLocale::system().toString(restoredDateTime.date(), QLocale::ShortFormat),
+            restoredDateTime.time().toString(timeFormatWithSeconds));
+
+        tInformUser().information(tr("Succesfully restored backup from %1").arg(localizedDateTime));
+
+        hide();
+    }
 }
 
 

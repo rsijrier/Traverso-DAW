@@ -45,18 +45,12 @@ public:
     TProject* create_new_project(int numSheet, int numTracks, const QString& projectName);
     TProject* create_new_project(const QString& templatefile, const QString& projectName);
 
-    // -1: not loaded (no such project, a load error, or a recording that
-    // rolls in the current one). 1: loaded. 0: later, once the current
-    // project's takes are written (when_takes_written())
     int load_project(const QString& projectName);
     int load_renamed_project(const QString& name);
 
     bool project_exists(const QString& title);
 
     int create_projectfilebackup_dir(const QString& rootDir);
-    // 1: removed. -1: not (its files, or a recording that rolls in it).
-    // 0: later, once the current project's takes are written
-    // (when_takes_written())
     int remove_project(const QString& title);
 
     void scheduled_for_deletion(TSheet* sheet);
@@ -66,9 +60,6 @@ public:
     void remove_wrong_project_path(const QString& path);
 
     int rename_project_dir(const QString& olddir, const QString& newdir);
-    // 1: restored, loaded, and the user told. -1: not restored (the caller
-    // tells the user). 0: later, once the current project's takes are
-    // written; it restores, loads and tells the user then, also a failure
     int restore_project_from_backup(const QString& projectdir, qint64 restoretime);
 
     QList<qint64> get_backup_date_times(const QString& projectdir);
@@ -78,15 +69,6 @@ public:
 
     // As exit(), for SIGTERM and SIGHUP: no questions, "ask" on close saves
     void exit_without_questions();
-
-    // GUI thread. Runs then once the current project has no take that
-    // records or writes its file: at once, or at the emit of
-    // TProject::recordingTakesChanged() that leaves none. The one way to
-    // wait for takes before a close: a close right after a stop would lose
-    // their last part. Its callers: exit(), Traverso's signal close,
-    // load_project(), close_current_project(), remove_project() and
-    // restore_project_from_backup()
-    void when_takes_written(std::function<void()> then);
 
     TProject* get_project();
 

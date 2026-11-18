@@ -6,13 +6,9 @@
 // (stop() runs once): the argument says which.
 //   running: the audio thread runs cycles. stop() drains: work committed
 //            just before it still runs, then the worker ends.
-//   dead:    the audio thread runs no cycles (the device shut down, then
-//            the watchdog's stall time). The test asks the watchdog
-//            (TAudioDevice::audio_thread_stalled()), as main() does, and
-//            passes the answer to stop(); the worker ends at its wait's
-//            deadline, without running what came back. What is
-//            not seen here: that nothing that came back ran (nothing can
-//            come back without an audio thread).
+//   dead:    the audio thread runs no cycles (the device shut down). The
+//            worker ends at its wait's deadline; nothing came back, so
+//            nothing runs.
 // With the Dummy driver, so cycles run as in the application.
 
 #include "TAudioDevice.h"
@@ -65,15 +61,8 @@ int main(int argc, char** argv)
 
     Item item;
     if (dead) {
-        // No audio thread any more: nothing applies the transaction below.
-        // Then the watchdog's stall time (2 s), so it says "stalled"
+        // No audio thread any more: nothing applies the transaction below
         device.shutdown();
-        QElapsedTimer stall;
-        stall.start();
-        while (!device.audio_thread_stalled() && stall.elapsed() < 5000) {
-            QThread::msleep(50);
-        }
-        check(device.audio_thread_stalled(), "dead: the watchdog says the audio thread runs no cycles");
     }
     {
         TRtTransaction transaction;
@@ -82,9 +71,7 @@ int main(int argc, char** argv)
 
     QElapsedTimer timer;
     timer.start();
-    tsmp().stop(device.audio_thread_stalled()
-                    ? TAudioThreadMessageQueue::WhatCameBack::Skip
-                    : TAudioThreadMessageQueue::WhatCameBack::Run);
+    tsmp().stop();
     const qint64 elapsed = timer.elapsed();
     std::printf("stop() took %lld ms\n", static_cast<long long>(elapsed));
 

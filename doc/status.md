@@ -529,11 +529,9 @@ Other open tasks:
     fails silently).
   Done when the GUI timer and `WatchDogThread` are gone, one thread
   watches every driver, and a GUI blocked for seconds trips nothing.
-  Since 2026-11-18 the stall answer has one place,
-  `TAudioDevice::audio_thread_stalled()`: the GUI timer and
-  `tsmp().stop()` at the application's end ask it. T150 changes its
-  inside (the new thread's verdict); `stop()` and its test
-  `message_queue_stop_dead` stay.
+  `tsmp().stop()` at the application's end does not ask the watchdog
+  (Remon, 2026-11-18): its worker waits with a deadline (50 ms) and ends
+  also without an audio thread (test `message_queue_stop_dead`).
 - **T151 PipeWire: the main loop in a thread of its own
   (`pw_thread_loop`)** (Remon, 2026-11-13; rank: Remon to place). Today
   `pw_loop_new()` with its fd on a `QSocketNotifier` iterates the main
@@ -1902,6 +1900,36 @@ From the GPU waveform test program, clip edges in variant A (branch
   `TCurve`. The inventory's other plaster in a file of this branch, the
   local `armedTracks` in master's `TSheet::start_takes()`, goes with the
   merge: this branch has no `start_takes()`. Its own diff first.
+- **T177 A close right after a recording's stop: wait until the takes are
+  written** (Remon, 2026-11-18, review of audio-recorder; rank: Remon to
+  place). After a stop the writers still finish their files on the write
+  scheduler's thread. Closing, loading another project, removing or
+  restoring the project at once deletes the session: `TRecordingSession::close()`
+  takes the writers out before their files are finished, and the last part
+  of the takes is lost. Only the signal path (SIGTERM, SIGHUP) waits, with a
+  20 ms poll in `Traverso::close_without_questions()`.
+  - Tried and taken out (review 2026-11-18): `TProjectManager::when_takes_written(then)`,
+    a deferred close on `TProject::recordingTakesChanged`, at six callers
+    with 0 = "later" as a return value. Too much code in the project
+    manager for one question.
+  - Direction (Remon): ask the io-scheduler whether writers are still
+    active; a blocking wait with a timeout (`while (!timeout) { sleep;
+    check }`).
+  - Facts for that design: a writer leaves the write scheduler only in
+    `TRecordingSession::finish_take()`, on the GUI thread (the queued
+    `fileFinished`); a blocking wait on the GUI thread never sees it leave.
+    Whether a writer has work (`disk_state()`) is no answer either: right
+    after the stop, before `end_input()` runs after real-time, a writer with
+    an empty queue reports no work. What does answer it is the writer's own
+    state, its file finished (`m_fileFinished`, a plain bool of the io
+    thread today). After such a wait `finish_take()` does not run before the
+    close: the files are complete, the peak post-processing waits for the
+    next load (not checked).
+  - Checked on the PoC `poc/atomic-add` (7c8fe037): the same, its scheduler
+    has no question for active writers.
+  Runtime check when built: record, stop, then at once close, open another
+  project, remove the project (Open Project dialog), restore a backup; the
+  files play to the end.
 - **T131 Free what leaves the project for good, not at its close**
   (2026-10-13 decision, written down 2026-11-08): a clip removed from its
   track stays alive on the undo stack and in `TResourcesManager`, discarded

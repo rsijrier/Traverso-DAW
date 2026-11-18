@@ -35,11 +35,8 @@ void TAudioThreadMessageQueueThread::run()
         tsmp().process_processed_events_by_rt_thread_queue();
     }
     // Stopped (stop()): what came back meanwhile still runs, then the
-    // thread ends. Not when the audio thread runs no cycles any more: stop()
-    // ends the worker at once then
-    if (!tsmp().m_stopAtOnce) {
-        tsmp().run_returned_events();
-    }
+    // thread ends
+    tsmp().run_returned_events();
 }
 
 /**
@@ -93,19 +90,13 @@ TAudioThreadMessageQueue::TAudioThreadMessageQueue()
 }
 
 // The end of the worker at the application's end (the header says how)
-void TAudioThreadMessageQueue::stop(WhatCameBack whatCameBack)
+void TAudioThreadMessageQueue::stop()
 {
     Q_ASSERT_X(TRtPublishable::is_gui_thread(), "TSMP::stop", "not on the GUI thread");
     Q_ASSERT_X(m_TAudioThreadMessageQueueThread, "TSMP::stop", "stopped twice");
 
-    // The caller asked once, before the worker is told: the worker ends
-    // within its wait's deadline (50 ms), so a thread that dies meanwhile
-    // changes nothing
-    if (whatCameBack == WhatCameBack::Skip) {
-        TLOG_W("mq", "the audio thread runs no cycles: the worker stops without running what came back");
-        // Before m_running: the worker reads both after its wait
-        m_stopAtOnce = true;
-    }
+    // The worker sees it at its next wake: a cycle's post or its wait's
+    // deadline (50 ms)
     m_running = false;
     m_TAudioThreadMessageQueueThread->wait();
     delete m_TAudioThreadMessageQueueThread;
@@ -250,8 +241,8 @@ void TAudioThreadMessageQueue::process_processed_events_by_rt_thread_queue()
     }
 
     // Also the event whose arrival woke the worker after stop() (an xrun's
-    // report): stop() says it runs what came back. Not when it stops at once
-    if (woken && !m_stopAtOnce && event.afterRealTime) {
+    // report): stop() says it runs what came back
+    if (woken && event.afterRealTime) {
         event.afterRealTime();
     }
 }

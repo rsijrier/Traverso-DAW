@@ -22,8 +22,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TProjectManager.h"
 
 #include <QApplication>
-#include <QDateTime>
-#include <QLocale>
 #include <QFileInfo>
 #include <QDir>
 #include <QFileDialog>
@@ -32,7 +30,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QTextStream>
 
 #include <algorithm>
-#include <memory>
 
 #include "TProject.h"
 #include "TSheet.h"
@@ -301,19 +298,6 @@ int TProjectManager::load_project(const QString& projectName)
 		return -1;
 	}
 
-	if (m_currentProject && m_currentProject->has_recording_takes()) {
-		// A recording that rolls is refused, as at the quit
-		// (is_save_to_close() tells the user)
-		if (!m_currentProject->is_save_to_close()) {
-			return -1;
-		}
-		// A recording stopped just before: its takes still write their
-		// files. The current project closes once they are written; the
-		// load follows then
-		when_takes_written([this, projectName]() { load_project(projectName); });
-		return 0;
-	}
-
 	int err = 0;
 
 	TProject* newProject = new TProject(audiodevice(), projectName);
@@ -364,18 +348,6 @@ int TProjectManager::load_renamed_project(const QString & name)
 
 int TProjectManager::remove_project( const QString& name )
 {
-	if (project_is_current(name) && m_currentProject->has_recording_takes()) {
-		// A recording that rolls is refused, as at the quit
-		// (is_save_to_close() tells the user)
-		if (!m_currentProject->is_save_to_close()) {
-			return -1;
-		}
-		// A recording stopped just before: its takes still write their
-		// files. The project closes and goes once they are written
-		when_takes_written([this, name]() { remove_project(name); });
-		return 0;
-	}
-
 	// check if we are removing the currentProject, and delete it before removing its files
 	if (project_is_current(name)) {
 		PMESG("removing current project\n");
@@ -460,12 +432,6 @@ TCommand* TProjectManager::exit()
         }
 
         if (m_currentProject->is_save_to_close()) {
-            if (m_currentProject->has_recording_takes()) {
-                // A recording stopped just before: its takes still write
-                // their files. Close once they are written
-                when_takes_written([this]() { exit(); });
-                return 0;
-            }
             m_exitInProgress = true;
             set_current_project(0);
             QApplication::exit();
@@ -484,24 +450,6 @@ void TProjectManager::exit_without_questions()
 {
     m_closeWithoutQuestions = true;
     exit();
-}
-
-void TProjectManager::when_takes_written(std::function<void()> then)
-{
-    TProject* project = m_currentProject;
-    if (!project || !project->has_recording_takes()) {
-        then();
-    } else {
-        // Each finished take emits it (TRecordingSession::takesChanged,
-        // through its sheet); the emit that leaves none runs then, once
-        auto connection = std::make_shared<QMetaObject::Connection>();
-        *connection = connect(project, &TProject::recordingTakesChanged, this, [project, connection, then = std::move(then)]() {
-            if (!project->has_recording_takes()) {
-                disconnect(*connection);
-                then();
-            }
-        });
-    }
 }
 
 void TProjectManager::scheduled_for_deletion( TSheet * sheet )
@@ -689,23 +637,6 @@ int TProjectManager::restore_project_from_backup(const QString& projectname, qin
     QString project_path = project_dir + "/" + projectname;
     QString backupDir = project_path + "/projectfilebackup";
 
-    if (m_currentProject && m_currentProject->has_recording_takes()) {
-        // A recording that rolls is refused, as at the quit
-        // (is_save_to_close() tells the user)
-        if (!m_currentProject->is_save_to_close()) {
-            return -1;
-        }
-        // A recording stopped just before: its takes still write their
-        // files. The restore follows once they are written; it loads the
-        // project and tells the user, as a restore at once does
-        when_takes_written([this, projectname, restoretime]() {
-            if (restore_project_from_backup(projectname, restoretime) < 0) {
-                tInformUser().critical(tr("Unable to restore the backup of project %1").arg(projectname));
-            }
-        });
-        return 0;
-    }
-
     if (m_currentProject) {
         m_currentProject->save();
         set_current_project(0);
@@ -748,18 +679,6 @@ int TProjectManager::restore_project_from_backup(const QString& projectname, qin
     stream << a;
 
     writer.close();
-
-    // Here, not in the dialog: a restore that waited for the takes comes
-    // back through this function too
-    load_project(projectname);
-
-    QString timeFormatWithSeconds = QLocale::system().timeFormat(QLocale::ShortFormat);
-    timeFormatWithSeconds.replace("mm", "mm:ss");
-    const QDateTime restoredDateTime = QDateTime::fromMSecsSinceEpoch(restoretime);
-    const QString localizedDateTime = QString("%1 %2").arg(
-        QLocale::system().toString(restoredDateTime.date(), QLocale::ShortFormat),
-        restoredDateTime.time().toString(timeFormatWithSeconds));
-    tInformUser().information(tr("Succesfully restored backup from %1").arg(localizedDateTime));
     return 1;
 }
 
@@ -811,18 +730,8 @@ int TProjectManager::create_projectfilebackup_dir(const QString& rootDir)
 
 TCommand* TProjectManager::close_current_project()
 {
-    if (m_currentProject && m_currentProject->has_recording_takes()) {
-        // A recording that rolls is refused, as at the quit
-        // (is_save_to_close() tells the user)
-        if (!m_currentProject->is_save_to_close()) {
-            return nullptr;
-        }
-        // A recording stopped just before: close once its takes are written
-        when_takes_written([this]() { close_current_project(); });
+        set_current_project(nullptr);
         return nullptr;
-    }
-    set_current_project(nullptr);
-    return nullptr;
 }
 
 QStringList TProjectManager::get_projects_list()
