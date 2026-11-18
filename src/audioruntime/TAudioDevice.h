@@ -131,8 +131,9 @@ public:
     // GUI thread. Does the audio thread still run cycles? The watchdog's
     // answer (TAudioThreadWatchdog): no cycle completed during its stall
     // time (2 s). The one place this is decided: the watchdog's timer
-    // (check_audio_thread_progress(), the route to audioThreadDead) and the
-    // message queue's stop() at the application's end both ask here.
+    // (check_audio_thread_progress(), the route to audioThreadDead) and
+    // main(), for the message queue's stop() at the application's end, both
+    // ask here.
     // A loaded driver is no answer: a driver whose thread is dead or whose
     // loop ended stays loaded until the GUI switches to the Dummy driver
     bool audio_thread_stalled();

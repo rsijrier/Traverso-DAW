@@ -21,7 +21,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioThreadMessageQueue.h"
 #include "Debugger.h"
 #include "TRtTransaction.h"
-#include "TAudioDevice.h"
 #include "TLog.h"
 
 
@@ -94,14 +93,15 @@ TAudioThreadMessageQueue::TAudioThreadMessageQueue()
 }
 
 // The end of the worker at the application's end (the header says how)
-void TAudioThreadMessageQueue::stop()
+void TAudioThreadMessageQueue::stop(WhatCameBack whatCameBack)
 {
     Q_ASSERT_X(TRtPublishable::is_gui_thread(), "TSMP::stop", "not on the GUI thread");
     Q_ASSERT_X(m_TAudioThreadMessageQueueThread, "TSMP::stop", "stopped twice");
 
-    // Asked once, before the worker is told: it ends within its wait's
-    // deadline (50 ms), so a thread that dies meanwhile changes nothing
-    if (audiodevice().audio_thread_stalled()) {
+    // The caller asked once, before the worker is told: the worker ends
+    // within its wait's deadline (50 ms), so a thread that dies meanwhile
+    // changes nothing
+    if (whatCameBack == WhatCameBack::Skip) {
         TLOG_W("mq", "the audio thread runs no cycles: the worker stops without running what came back");
         // Before m_running: the worker reads both after its wait
         m_stopAtOnce = true;

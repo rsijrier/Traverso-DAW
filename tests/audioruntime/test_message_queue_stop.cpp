@@ -7,9 +7,10 @@
 //   running: the audio thread runs cycles. stop() drains: work committed
 //            just before it still runs, then the worker ends.
 //   dead:    the audio thread runs no cycles (the device shut down, then
-//            the watchdog's stall time). stop() asks the watchdog
-//            (TAudioDevice::audio_thread_stalled()) and the worker ends at
-//            its wait's deadline, without running what came back. What is
+//            the watchdog's stall time). The test asks the watchdog
+//            (TAudioDevice::audio_thread_stalled()), as main() does, and
+//            passes the answer to stop(); the worker ends at its wait's
+//            deadline, without running what came back. What is
 //            not seen here: that nothing that came back ran (nothing can
 //            come back without an audio thread).
 // With the Dummy driver, so cycles run as in the application.
@@ -81,7 +82,9 @@ int main(int argc, char** argv)
 
     QElapsedTimer timer;
     timer.start();
-    tsmp().stop();
+    tsmp().stop(device.audio_thread_stalled()
+                    ? TAudioThreadMessageQueue::WhatCameBack::Skip
+                    : TAudioThreadMessageQueue::WhatCameBack::Run);
     const qint64 elapsed = timer.elapsed();
     std::printf("stop() took %lld ms\n", static_cast<long long>(elapsed));
 

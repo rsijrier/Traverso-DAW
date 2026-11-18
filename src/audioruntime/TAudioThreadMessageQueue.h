@@ -120,19 +120,27 @@ public:
     // signal (TAudioThreadMessageQueueEvent)
     void post_after_real_time(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE;
 
+    // What stop() does with the work that came back from the audio thread
+    enum class WhatCameBack {
+        // The audio thread still runs cycles: the worker runs what came
+        // back, then stops
+        Run,
+        // The audio thread runs no cycles: the worker stops without
+        // running what came back
+        Skip
+    };
+
     // GUI thread, once, at the end of the application, before the
     // application object goes (Main.cpp). After it no after real-time work
     // is posted to an owner the application's end already deleted.
-    // One question, asked once, decides how: does the audio thread still
-    // run cycles (TAudioDevice::audio_thread_stalled(), the watchdog's
-    // answer, also the route to audioThreadDead)?
-    //   - Yes: the worker runs what came back from the audio thread, then
-    //     stops.
-    //   - No: the worker stops without running what came back.
+    // The caller decides whatCameBack: it asks the audio device whether its
+    // thread still runs cycles (TAudioDevice::audio_thread_stalled(), the
+    // watchdog's answer, also the route to audioThreadDead). The queue does
+    // not ask the device itself: it knows no audio device.
     // Either way the worker sees the stop itself, at its next wake: a cycle
     // or its wait's deadline (50 ms). stop() posts nothing on the audio
     // thread's queue, which has one producer (T171)
-    void stop();
+    void stop(WhatCameBack whatCameBack);
 
     // The events dropped in this session: what the worker reported plus what
     // it has not yet. For the exit line, which main() writes before the log
