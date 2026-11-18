@@ -317,6 +317,8 @@ int main(int argc, char** argv)
     std::vector<QPointer<TAudioRecorder>> recorders;
     std::atomic<int> filesFinished{0};
     std::atomic<int> filesMissingFrames{0};
+    // The frames of the last file that finished (fileFinished's argument)
+    std::atomic<qint64> lastWrittenFrames{-1};
     TRecordingServices services{
         .readScheduler = &readScheduler,
         .writeScheduler = &writeScheduler,
@@ -349,9 +351,10 @@ int main(int argc, char** argv)
             // At the emit, on the DiskIO side, before the session's queued
             // slot deletes the take: the count comes with the signal
             QObject::connect(recorder->writer(), &TBufferedAudioStreamWriter::fileFinished, recorder->writer(),
-                             [&audio, &filesFinished, &filesMissingFrames, recorder](qint64 writtenFrames) {
+                             [&audio, &filesFinished, &filesMissingFrames, &lastWrittenFrames, recorder](qint64 writtenFrames) {
                                  audio.finishing.add(recorder);
                                  filesFinished.fetch_add(1);
+                                 lastWrittenFrames.store(writtenFrames);
                                  const TTimeRef written(uint64_t(writtenFrames), Rate);
                                  if (written != recorder->captured_length()) {
                                      filesMissingFrames.fetch_add(1);
@@ -434,6 +437,9 @@ int main(int argc, char** argv)
     check(session.start({TrackA}, context) == 1, "empty: one take");
     session.end_takes();
     check(wait_for(app, [&] { return !session.has_takes(); }), "empty: the file finished");
+    // As after a JACK relocate right after the start: the file has no
+    // frames, finish_take() gets writtenFrames == 0
+    check(lastWrittenFrames.load() == 0, "empty: fileFinished() carries 0 frames");
     check(undoStack.count() == 2 && seen.saves == 1, "empty: its undo step stays, saved");
 
     // No track records: none started, no step; the unarmed one is not
