@@ -116,7 +116,8 @@ private:
     void detach_running_takes(TRtTransaction& transaction);
     // Why target's track does not record, to the user (not for NotArmed)
     void tell_failure(const TTakeTarget& target, TAudioTake::Failure failure);
-    void finish_take(TAudioTake* take);
+    // At the writer's fileFinished(writtenFrames), queued
+    void finish_take(TAudioTake* take, qint64 writtenFrames);
 
     TRecordingServices                       m_services;
     // Recording or finishing their files; a take goes once its file is

@@ -119,7 +119,7 @@ void TBufferedAudioStreamWriter::finish_file()
     }
 
     m_fileFinished = true;
-    emit fileFinished();
+    emit fileFinished(m_writtenFrames);
 }
 
 int TBufferedAudioStreamWriter::rb_file_write(TQueueBufferSlot* slot, TAudioBuffer& fileIOBuffer)

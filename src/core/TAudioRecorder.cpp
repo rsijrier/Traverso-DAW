@@ -113,8 +113,3 @@ void TAudioRecorder::file_opened()
     emit finished();
 }
 
-bool TAudioRecorder::is_empty() const
-{
-    Q_ASSERT(m_finishing);
-    return m_writer->get_written_frames() == 0;
-}

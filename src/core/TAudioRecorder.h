@@ -88,9 +88,6 @@ public:
     bool is_finishing() const { return m_finishing; }
     // The take's clip reads the file now (step 4): emits finished()
     void file_opened();
-    // After fileFinished(): the file has no frames (the take stopped at once,
-    // or within the latency compensation), so the session drops the take
-    bool is_empty() const;
 
 private:
     TAudioRecorder(std::unique_ptr<TBufferedAudioStreamWriter> writer, AudioBus* inputBus, qint64 compensation, uint rate);

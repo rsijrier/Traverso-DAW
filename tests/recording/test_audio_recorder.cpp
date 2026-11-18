@@ -189,7 +189,11 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
 
     TBufferedAudioStreamWriter* writer = recorder->writer();
     bool fileFinished = false;
-    QObject::connect(writer, &TBufferedAudioStreamWriter::fileFinished, &app, [&fileFinished]() { fileFinished = true; });
+    qint64 writtenFrames = -1;
+    QObject::connect(writer, &TBufferedAudioStreamWriter::fileFinished, &app, [&fileFinished, &writtenFrames](qint64 frames) {
+        fileFinished = true;
+        writtenFrames = frames;
+    });
     int finished = 0;
     QObject::connect(recorder.get(), &TAudioRecorder::finished, &app, [&finished]() { ++finished; });
     scheduler.add_stream(writer);
@@ -214,8 +218,7 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
         writer->end_input();
     }
     check(wait_for(app, [&] { return fileFinished; }), "the writer finishes the file");
-    check(recorder->is_empty() == (expected == 0), expected == 0 ? "the take is empty" : "the take is not empty");
-    check(writer->get_written_frames() == expected, "the file holds the length's frames");
+    check(writtenFrames == expected, "fileFinished() carries the file's frames: the length's frames");
     const QString fileName = recorder->file_name();
     check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length stays after the file is finished");
 

@@ -56,7 +56,7 @@ int TRecordingSession::start(const QList<TAudioTrack*>& armedTracks, const TTake
         m_services.writeScheduler->add_stream(take->writer());
         // From the DiskIO thread
         connect(take->writer(), &TBufferedAudioStreamWriter::fileFinished, this,
-                [this, t = take.get()]() { finish_take(t); }, Qt::QueuedConnection);
+                [this, t = take.get()](qint64 writtenFrames) { finish_take(t, writtenFrames); }, Qt::QueuedConnection);
         newClips.append(take->clip());
         started.push_back(std::move(take));
     }
@@ -141,7 +141,7 @@ bool TRecordingSession::has_take_on(const TAudioTrack* track) const
 }
 
 // The writer wrote the take's file to its end (DiskIO, queued)
-void TRecordingSession::finish_take(TAudioTake* finished)
+void TRecordingSession::finish_take(TAudioTake* finished, qint64 writtenFrames)
 {
     auto it = std::find_if(m_running.begin(), m_running.end(),
                            [finished](const std::unique_ptr<TAudioTake>& take) { return take.get() == finished; });
@@ -163,7 +163,9 @@ void TRecordingSession::finish_take(TAudioTake* finished)
         m_services.peakBuilds->post_process(peaks, m_services.readScheduler);
     }
 
-    const bool empty = recorder->is_empty();
+    // No frames: the take stopped at once, or within the latency
+    // compensation
+    const bool empty = writtenFrames == 0;
     if (!finished->open_file()) {
         if (empty) {
             TLOG_W("recording", "{}: no frames recorded", finished->name().toStdString());

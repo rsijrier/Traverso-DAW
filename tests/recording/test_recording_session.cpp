@@ -347,12 +347,12 @@ int main(int argc, char** argv)
                 audio.finishing.remove(recorder);
             });
             // At the emit, on the DiskIO side, before the session's queued
-            // slot deletes the take: the writer's own thread reads its count
+            // slot deletes the take: the count comes with the signal
             QObject::connect(recorder->writer(), &TBufferedAudioStreamWriter::fileFinished, recorder->writer(),
-                             [&audio, &filesFinished, &filesMissingFrames, recorder]() {
+                             [&audio, &filesFinished, &filesMissingFrames, recorder](qint64 writtenFrames) {
                                  audio.finishing.add(recorder);
                                  filesFinished.fetch_add(1);
-                                 const TTimeRef written(uint64_t(recorder->writer()->get_written_frames()), Rate);
+                                 const TTimeRef written(uint64_t(writtenFrames), Rate);
                                  if (written != recorder->captured_length()) {
                                      filesMissingFrames.fetch_add(1);
                                  }

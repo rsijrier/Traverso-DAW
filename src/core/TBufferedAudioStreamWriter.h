@@ -73,10 +73,6 @@ public :
     // (latency compensation, TRecordingLatency)
     void set_frames_to_drop(qint64 frames) { m_framesToDrop = frames; }
 
-    // The frames in the file, after the dropped ones. Written by the
-    // writer's steps; read after fileFinished() (queued), when the writing
-    // is over
-    qint64 get_written_frames() const { return m_writtenFrames; }
 
 private:
     std::unique_ptr<TAudioWriter>           m_audioWriter;
@@ -107,5 +103,9 @@ private:
     TIOStream::State disk_state(const TTimeRef& transportLocation) final;
 
 signals:
-    void fileFinished();
+    // From the writer's own thread (DiskIO), once: the file is complete.
+    // writtenFrames: the frames in the file, after the dropped ones. An
+    // argument, not a getter: it travels with the queued signal, so a
+    // receiver in another thread reads no field the writer's steps write
+    void fileFinished(qint64 writtenFrames);
 };

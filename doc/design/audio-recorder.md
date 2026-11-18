@@ -58,8 +58,9 @@ master.
     clip's recorder (`TAudioClip::recorder()`) and asks it
     (`is_finishing()`); the recorder is a `QObject` and emits
     `finished()` once its clip reads the file (decision 12). What is the recorder's is in the recorder (`peaks()`,
-    `file_name()`, `is_empty()`, the captured length; `TCapturedLength`
-    goes), the settings read themselves
+    `file_name()`, the captured length; `TCapturedLength`
+    goes; `is_empty()` went 2026-11-18: the written frames come with
+    `fileFinished(writtenFrames)`), the settings read themselves
     (`TRecordingSettings::from_config()`), and `TTrack::rt_input_bus()`
     goes.
 12. The recorder is a `QObject` with a signal `finished()` (Remon,
