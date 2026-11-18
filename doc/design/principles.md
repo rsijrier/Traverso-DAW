@@ -36,6 +36,24 @@ Two layers, with a different weight:
 
 Its application on the audio path: `realtime-audio-path.md`, section 2.1.
 
+## Data stays with its owner; logic and coordination get their own place (Remon, 2026-11-18)
+
+Code spread over classes moves by one question: does it hold domain data?
+
+| Answer | Where it goes | Examples |
+|---|---|---|
+| Yes: it is the domain's state | Stays with its owner | m_clips in TAudioTrack; the ProcessView in TAudioClip |
+| No: it only computes | A header of its own, pure, tested headless | TClipPlacement, TTimeLineSearch, TIOPlanner |
+| No: it orders work between owners | A class of its own in a layer above them, owning nothing | TAudioRecorder, TRecordingSession; next the sheet graph and transport |
+
+Rules that follow:
+- A coordinating class holds no domain data. It borrows what it needs (raw pointers, borrowed by contract) and calls the owners' small functions.
+- An owner does not know the order of a change across owners; the coordinating class does, in one function, so the life of a change is visible in one place.
+- Pure logic gets no interface and no test-only abstraction: it takes plain values and functions, as TIOPlanner does.
+- When coordination first appears inside an owner (as clip mutation did in TSheet), it may stay there while it is visible in one function; moving it into its own class is then a move, not a redesign.
+
+Why: an owner that also coordinates grows into a class with many domains (TSheet), which agents and reviewers work in worse. Data in one place and order in one place keep each readable and testable.
+
 ## Comparing floats (Remon, 2026-11-14)
 
 What it is for: every float comparison on the audio path says which
