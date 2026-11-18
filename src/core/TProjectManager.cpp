@@ -362,6 +362,18 @@ int TProjectManager::load_renamed_project(const QString & name)
 
 int TProjectManager::remove_project( const QString& name )
 {
+	if (project_is_current(name) && m_currentProject->has_recording_takes()) {
+		// A recording that rolls is refused, as at the quit
+		// (is_save_to_close() tells the user)
+		if (!m_currentProject->is_save_to_close()) {
+			return -1;
+		}
+		// A recording stopped just before: its takes still write their
+		// files. The project closes and goes once they are written
+		when_takes_written([this, name]() { remove_project(name); });
+		return 0;
+	}
+
 	// check if we are removing the currentProject, and delete it before removing its files
 	if (project_is_current(name)) {
 		PMESG("removing current project\n");
@@ -674,6 +686,23 @@ int TProjectManager::restore_project_from_backup(const QString& projectname, qin
     QString project_dir = config().get_property("Project", "directory", "/directory/unknown").toString();
     QString project_path = project_dir + "/" + projectname;
     QString backupDir = project_path + "/projectfilebackup";
+
+    if (m_currentProject && m_currentProject->has_recording_takes()) {
+        // A recording that rolls is refused, as at the quit
+        // (is_save_to_close() tells the user)
+        if (!m_currentProject->is_save_to_close()) {
+            return -1;
+        }
+        // A recording stopped just before: its takes still write their
+        // files. The restore follows once they are written, and loads the
+        // project as the dialog does after a restore at once
+        when_takes_written([this, projectname, restoretime]() {
+            if (restore_project_from_backup(projectname, restoretime) == 1) {
+                load_project(projectname);
+            }
+        });
+        return 0;
+    }
 
     if (m_currentProject) {
         m_currentProject->save();

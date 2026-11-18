@@ -125,8 +125,21 @@ void NewProjectDialog::accept( )
             QMessageBox::StandardButton::Cancel))
 		{
             case QMessageBox::StandardButton::Yes:
-				pm().remove_project(title);
+			{
+				// Not removed now: no new project with its name. 0: the
+				// project is the current one and its takes still write their
+				// files, its removal follows (a new project made now would go
+				// with it). -1: a recording rolls in it (the user was told),
+				// or its files could not be removed
+				const int removed = pm().remove_project(title);
+				if (removed == 0) {
+					tInformUser().information(tr("The project \"%1\" is still being written. Try again in a moment.").arg(title));
+				}
+				if (removed != 1) {
+					return;
+				}
 				break;
+			}
 			default:
 				return;
 				break;

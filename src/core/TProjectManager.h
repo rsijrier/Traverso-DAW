@@ -54,6 +54,9 @@ public:
     bool project_exists(const QString& title);
 
     int create_projectfilebackup_dir(const QString& rootDir);
+    // 1: removed. -1: not (its files, or a recording that rolls in it).
+    // 0: later, once the current project's takes are written
+    // (when_takes_written())
     int remove_project(const QString& title);
 
     void scheduled_for_deletion(TSheet* sheet);
@@ -63,6 +66,8 @@ public:
     void remove_wrong_project_path(const QString& path);
 
     int rename_project_dir(const QString& olddir, const QString& newdir);
+    // 1: restored (the caller loads it). -1: not. 0: later, once the
+    // current project's takes are written; it restores and loads then
     int restore_project_from_backup(const QString& projectdir, qint64 restoretime);
 
     QList<qint64> get_backup_date_times(const QString& projectdir);
@@ -78,7 +83,8 @@ public:
     // TProject::recordingTakesChanged() that leaves none. The one way to
     // wait for takes before a close: a close right after a stop would lose
     // their last part. Its callers: exit(), Traverso's signal close,
-    // load_project() and close_current_project()
+    // load_project(), close_current_project(), remove_project() and
+    // restore_project_from_backup()
     void when_takes_written(std::function<void()> then);
 
     TProject* get_project();
