@@ -24,6 +24,19 @@ struct TRtStepBatch
     std::chrono::nanoseconds              applyDuration{0};
     cycle_t                               cycle{0};
 
+    // Message queue worker thread, after real-time. Front to back, in the
+    // order the publishables joined the transaction: a step's destructor
+    // runs its after real-time work (TRtAfterRealTimeStep), and that work
+    // runs in the order it was added. Not left to std::vector: the standard
+    // leaves the order in which it destroys its elements open (libc++
+    // destroys back to front)
+    ~TRtStepBatch()
+    {
+        for (std::unique_ptr<TRtStep>& step : steps) {
+            step.reset();
+        }
+    }
+
     void apply_in_audio_thread() T_REALTIME_SAFE
     {
         // Reading the monotonic clock does not block (the vDSO): real-time

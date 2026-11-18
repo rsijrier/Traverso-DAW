@@ -3,7 +3,8 @@
 
 // Headless test of the after real-time box (TRtAfterRealTime.h): the work of
 // TRtAfterRealTime::add() runs once, in its owner's thread (the GUI), after the
-// real-time thread applied the transaction; also when the call was made in a
+// real-time thread applied the transaction; works added to one transaction
+// run in the order added; also when the call was made in a
 // nested transaction, where the publishable deletes itself inside the
 // outermost commit's loop. TRtAfterRealTime::add_io() calls the item's
 // function once per item, in order, in the message queue's worker. With
@@ -112,6 +113,21 @@ int main(int argc, char** argv)
         settle(app);
         check(runs == 1, "one transaction: the work runs exactly once");
         check(guiThread, "one transaction: the work runs in the GUI thread");
+    }
+
+    // Two calls in one transaction: their works run in the order added
+    // (~TRtStepBatch destroys its steps front to back)
+    {
+        std::vector<int> order;
+        {
+            TRtTransaction transaction;
+            TRtAfterRealTime::add(transaction, &owner, [&order]() { order.push_back(1); });
+            TRtAfterRealTime::add(transaction, &owner, [&order]() { order.push_back(2); });
+            TRtAfterRealTime::add(transaction, &owner, [&order]() { order.push_back(3); });
+        }
+        check(wait_for(app, [&] { return order.size() >= 3; }), "one transaction, three calls: all works run");
+        settle(app);
+        check(order == std::vector<int>({1, 2, 3}), "one transaction, three calls: in the order added");
     }
 
     // Nested: two calls, one in the inner and one in the outer transaction.
