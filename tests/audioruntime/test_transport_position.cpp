@@ -5,7 +5,7 @@
 // publish/read pair never hands out a mix of two cycles, and the estimate of
 // the heard position follows the audio clock within its clamps.
 
-#include "TRtTransportPosition.h"
+#include "TRealTimeTransportPosition.h"
 #include "TTransportPositionEstimator.h"
 #include "TTimeRef.h"
 
@@ -46,7 +46,7 @@ static int64_t frame_of(const TTimeRef& position)
 
 static void test_publish_read()
 {
-    TRtTransportPosition published;
+    TRealTimeTransportPosition published;
 
     check(published.read().sampleRate == 0, "nothing published yet");
 

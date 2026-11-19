@@ -561,7 +561,7 @@ int TSheet::process(TProcessContext &context) T_REALTIME_SAFE
         TLOG_RT_I("transport", "stopped at {} universal frames", m_transportLocation.universal_frame());
         tsmp().post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
-            .afterRealTime = [this]() { emit transportStopped(); }
+            .afterApplied = [this]() { emit transportStopped(); }
         });
 
         return 0;
@@ -820,7 +820,7 @@ int TSheet::transport_control(TTransportControl *transportControl) T_REALTIME_SA
                 Q_ASSERT(!TRealTimePublishable::is_gui_thread());
                 tsmp().post_from_audio_thread(TRealTimeMessage{
                     .rtTask = nullptr,
-                    .afterRealTime = [this]() { emit prepareRecording(); }
+                    .afterApplied = [this]() { emit prepareRecording(); }
                 });
                 TLOG_RT_D("transport", "starting: asking the GUI thread to prepare the recording");
                 return false;
@@ -934,7 +934,7 @@ void TSheet::start_transport_rolling(bool realtime) T_REALTIME_SAFE
     if (realtime) {
         tsmp().post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
-            .afterRealTime = [this]() { emit transportStarted(); }
+            .afterApplied = [this]() { emit transportStarted(); }
         });
     } else {
         emit transportStarted();
@@ -963,7 +963,7 @@ void TSheet::set_recording(bool recording, bool realtime) T_REALTIME_SAFE
     if (realtime) {
         tsmp().post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
-            .afterRealTime = [this]() { emit recordingStateChanged(); }
+            .afterApplied = [this]() { emit recordingStateChanged(); }
         });
     } else {
         emit recordingStateChanged();

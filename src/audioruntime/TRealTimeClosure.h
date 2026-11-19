@@ -23,8 +23,8 @@
 //   real-time safe where it is made. A lambda that is not marked
 //   T_REALTIME_SAFE is a Clang warning (-Wfunction-effects), an error once
 //   step 5 of doc/design/realtime-audio-path.md is done.
-// - TAfterRealTimeClosure is an event's last step
-//   (TRealTimeMessage::afterRealTime): it says a task is done,
+// - TAfterAppliedClosure is a message's last hop
+//   (TRealTimeMessage::afterApplied): it says a task is done,
 //   frees what the audio thread let go of, or tells the GUI something. It
 //   passes through the audio thread, which may drop it, and runs in the
 //   messenger's worker thread: making, copying and dropping it are
@@ -80,7 +80,7 @@ private:
 };
 
 using TRealTimeClosure = TInlineClosure<true>;
-using TAfterRealTimeClosure = TInlineClosure<false>;
+using TAfterAppliedClosure = TInlineClosure<false>;
 
 static_assert(std::is_trivially_copyable_v<TRealTimeClosure> && std::is_trivially_destructible_v<TRealTimeClosure>);
-static_assert(std::is_trivially_copyable_v<TAfterRealTimeClosure> && std::is_trivially_destructible_v<TAfterRealTimeClosure>);
+static_assert(std::is_trivially_copyable_v<TAfterAppliedClosure> && std::is_trivially_destructible_v<TAfterAppliedClosure>);

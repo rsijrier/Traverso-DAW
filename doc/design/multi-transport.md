@@ -239,7 +239,7 @@ private:
     TTimeRef            m_location;
     TTimeRef            m_seekLocation;
     std::atomic<bool>   m_rolling, m_seeking, m_locateRequested, m_stopRequested;
-    TRtTransportPosition        m_published;
+    TRealTimeTransportPosition        m_published;
     TTransportPositionEstimator m_heard;
 };
 ```
@@ -353,7 +353,7 @@ keymaps are keyed by command name, so they do not change.
 `TProjectManager::m_transport` is dead and goes with the rename.
 
 Kept: `TIOGroup` (seen from the scheduler: streams that seek together and
-share a position), `TTransportPosition`, `TRtTransportPosition`,
+share a position), `TTransportPosition`, `TRealTimeTransportPosition`,
 `TTransportPositionEstimator`, `TPlayHeadView` (the view of a transport's
 position), `PlayHeadMove`, `TSheet` (Traverso's word for a song; renaming
 it is a product choice).

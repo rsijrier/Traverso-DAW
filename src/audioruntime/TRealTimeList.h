@@ -20,35 +20,35 @@
  * list in the TRealTimeTransaction it is given, which builds a new snapshot in the
  * GUI thread and lets the audio thread swap it in.
  *
- * Replaced TRealTimeLinkedList: the audio thread only swaps a pointer, so the
- * cost in the audio thread does not depend on the size of the list.
+ * The audio thread only swaps a pointer, so the cost in the audio thread
+ * does not depend on the size of the list.
  *
  * Like TRealTimeSnapshot, the list may be destroyed while a change is pending, but not
  * while the audio thread still iterates it.
  */
 template <class T>
-class TRtList final
+class TRealTimeList final
 {
 public:
     using LessThan = std::function<bool(const T*, const T*)>;
 
-    TRtList() : TRtList(LessThan()) {}
+    TRealTimeList() : TRealTimeList(LessThan()) {}
 
     // Keeps the list sorted by lessThan, e.g. clips by start location. The
     // order is fixed for the list's lifetime, so it never changes unpublished.
-    explicit TRtList(LessThan lessThan)
+    explicit TRealTimeList(LessThan lessThan)
         : m_lessThan(std::move(lessThan))
         , m_snapshot([this]() { return build_snapshot(); }, std::make_shared<std::vector<T*>>())
     {}
 
-    TRtList(const TRtList&) = delete;
-    TRtList& operator=(const TRtList&) = delete;
+    TRealTimeList(const TRealTimeList&) = delete;
+    TRealTimeList& operator=(const TRealTimeList&) = delete;
 
     // GUI thread
 
     const QList<T*>& gui_items() const
     {
-        Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRtList::gui_items", "GUI side used outside the GUI thread");
+        Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeList::gui_items", "GUI side used outside the GUI thread");
         return m_guiItems;
     }
 

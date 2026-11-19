@@ -30,8 +30,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include "TChannelBuffer.h"
 #include "TLocation.h"
-#include "TRtList.h"
-#include "TRtTransportPosition.h"
+#include "TRealTimeList.h"
+#include "TRealTimeTransportPosition.h"
 #include "TTransportPositionEstimator.h"
 #include "TTimeRef.h"
 
@@ -135,8 +135,8 @@ protected:
     TAudioDevice& m_device;
 	TSession*               m_parentSession;
 	QList<TWorkspace*>      m_childSessions;
-    TRtList<TAudioTrack>    m_audioTracks;
-    TRtList<TBusTrack>      m_busTracks;
+    TRealTimeList<TAudioTrack>    m_audioTracks;
+    TRealTimeList<TBusTrack>      m_busTracks;
     TBusTrack*              m_masterOutBusTrack;
     QHash<TrackId, TTrack*> m_tracks;
     QHash<TrackId, int>     m_trackHeights;
@@ -157,7 +157,7 @@ protected:
     TTimeRef            m_workLocation;
     TTimeRef            m_seekTransportLocation;
 
-    TRealTimeChannelBuffer     	m_curveProcessBuffer;
+    TLockedChannelBuffer     	m_curveProcessBuffer;
 
     bool get_transport_rolling_state() const {
         return m_transportRolling.load();
@@ -189,7 +189,7 @@ protected:
 
 private:
     TSession(TAudioDevice& device, TSession* parentSession);
-    TRtTransportPosition        m_rtTransportPosition;
+    TRealTimeTransportPosition        m_rtTransportPosition;
     // GUI thread
     TTransportPositionEstimator m_heardPositionEstimator;
     // The frame time of m_heardPosition, none yet

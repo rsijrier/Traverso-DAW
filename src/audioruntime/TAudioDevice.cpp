@@ -969,7 +969,7 @@ void TAudioDevice::xrun( )
     TLOG_RT_W("audio", "xrun {}", count);
     tsmp().post_from_audio_thread(TRealTimeMessage{
         .rtTask = nullptr,
-        .afterRealTime = [this]() { emit bufferUnderRun(); }
+        .afterApplied = [this]() { emit bufferUnderRun(); }
     });
 
     // A storm: the GUI's watchdog timer sees the flag within half a second

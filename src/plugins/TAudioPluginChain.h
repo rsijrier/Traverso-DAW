@@ -27,7 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <QDomNode>
 #include "TAudioPlugin.h"
 #include "GainEnvelope.h"
-#include "TRtList.h"
+#include "TRealTimeList.h"
 
 class TSession;
 class AudioBus;
@@ -57,7 +57,7 @@ public:
     GainEnvelope*   get_fader() const {return m_fader;}
 
 private:
-    TRtList<TAudioPlugin> m_plugins;
+    TRealTimeList<TAudioPlugin> m_plugins;
     GainEnvelope*	m_fader;
     TSession*	m_session{};
 

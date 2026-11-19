@@ -28,7 +28,7 @@ class TRealTimeTransaction;
  *   - applied in the audio thread, at the start of a cycle
  *     (apply_in_audio_thread());
  *   - deleted in the messenger's worker thread, after the audio thread
- *     applied the whole batch (the batch's afterRealTime,
+ *     applied the whole batch (the batch's afterApplied,
  *     TRealTimeMessage). So a change may own memory that has to
  *     be freed once the audio thread no longer uses it.
  *
@@ -81,7 +81,7 @@ private:
 
 /**
  * @brief Base class for state that a TRealTimeTransaction publishes to the audio
- *        thread, see TRtList and TRealTimeSnapshot.
+ *        thread, see TRealTimeList and TRealTimeSnapshot.
  */
 class TRealTimePublishable
 {
@@ -112,7 +112,7 @@ private:
  *        and publishes them to the audio thread as a single message.
  *
  * Create one on the stack in the GUI thread and pass it to every function that
- * changes real-time state; a TRtList can only be changed with a transaction.
+ * changes real-time state; a TRealTimeList can only be changed with a transaction.
  * It publishes when it goes out of scope.
  *
  *     {
@@ -134,7 +134,7 @@ private:
  *     TRtAfterRealTime::add_io() (TRtAfterRealTime.h), the Hoppy pattern.
  *     No change class of your own;
  *   - from outside, after the transaction closed: a plain message whose
- *     afterRealTime does it; the queue is first in, first out, so it comes
+ *     afterApplied does it; the queue is first in, first out, so it comes
  *     after the batch (TRealTimeMessenger).
  * Never post a message of your own while a transaction is open: it would
  * overtake that transaction's batch, which the outermost commit posts later.

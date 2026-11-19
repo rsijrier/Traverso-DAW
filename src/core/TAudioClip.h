@@ -32,7 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TClipPlacement.h"
 #include "TClipPosition.h"
 #include "TProcessContext.h"
-#include "TRtList.h"
+#include "TRealTimeList.h"
 #include "TRealTimeValue.h"
 #include "TTimeRef.h"
 
@@ -226,9 +226,9 @@ public:
 private:
     TAudioProcessingNode            m_audio;
     QString                         m_name;
-    // Its fades, as the audio thread walks them (TRtList: the GUI changes the
+    // Its fades, as the audio thread walks them (TRealTimeList: the GUI changes the
     // list in a transaction, process() reads the published one)
-    TRtList<TFadeCurve>             m_fades;
+    TRealTimeList<TFadeCurve>             m_fades;
     // GUI thread. Also read by process() for the track's process bus: a race,
     // clip plan step 5 (the bus comes through the TProcessContext)
     TAudioTrack*                    m_track;

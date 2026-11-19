@@ -25,7 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioProcessingNode.h"
 #include "TContextItem.h"
 #include "TObjectIdTags.h"
-#include "TRtList.h"
+#include "TRealTimeList.h"
 #include "TRealTimeValue.h"
 #include "TTypes.h"
 
@@ -141,8 +141,8 @@ protected:
     bool            m_isSolo;
     bool		m_showTrackVolumeAutomation;
 
-    TRtList<TSend>   m_postSends;
-    TRtList<TSend>   m_preSends;
+    TRealTimeList<TSend>   m_postSends;
+    TRealTimeList<TSend>   m_preSends;
 
     // Changed in set_input_bus()
     TRealTimeValue<AudioBus*>  m_inputBus;

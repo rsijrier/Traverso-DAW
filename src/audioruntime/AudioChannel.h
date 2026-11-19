@@ -27,7 +27,7 @@ $Id: AudioChannel.h,v 1.8 2008/11/24 21:11:04 r_sijrier Exp $
 #include "TRealTime.h"
 #include <QString>
 #include <QObject>
-#include "TRtList.h"
+#include "TRealTimeList.h"
 
 class TVUMonitor;
 
@@ -66,8 +66,8 @@ public:
     int get_type() const {return m_type;}
 
 private:
-    TRtList<TVUMonitor>     m_monitors;
-    TRealTimeChannelBuffer    m_audioBuffer;
+    TRealTimeList<TVUMonitor>     m_monitors;
+    TLockedChannelBuffer    m_audioBuffer;
     uint 			m_latency;
     uint 			m_number;
     int                     m_type;

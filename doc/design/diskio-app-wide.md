@@ -323,7 +323,7 @@ Instrumentation and Buffer Design.md` (requirements R19 to R28 in §0):
   it; not a task of this work order.
 - **An architecture without lock-free atomics may block the audio thread**
   on an atomic; positions and block numbers are 64 bit (R2, R21). The
-  `static_assert` on lock-free 64-bit atomics in `TRtTransportPosition.h`
+  `static_assert` on lock-free 64-bit atomics in `TRealTimeTransportPosition.h`
   follows this decision when it is touched next.
 - **The audio thread waits only with a timeout** (R2).
 - **No heap allocation on the audio thread**, also not for logging (R19).

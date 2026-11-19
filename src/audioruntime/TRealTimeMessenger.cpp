@@ -168,8 +168,8 @@ void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
 {
     // Real-time safe by contract: the queues' try_ calls do not allocate or
     // wait, and moving or overwriting a message frees nothing: its rtTask is
-    // trivially copyable, and so is its afterRealTime, also when a full return
-    // queue drops it here (TAfterRealTimeClosure). The rtTask is real-time safe by its type
+    // trivially copyable, and so is its afterApplied, also when a full return
+    // queue drops it here (TAfterAppliedClosure). The rtTask is real-time safe by its type
     // (TRealTimeClosure)
     T_REALTIME_SAFE_BY_CONTRACT(TRealTimeMessage message;)
 
@@ -183,7 +183,7 @@ void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
             message.rtTask();
         }
 
-        if (message.afterRealTime) {
+        if (message.afterApplied) {
             // Real-time Safety: Utilize strict non-blocking try-semantics. Dropping an overflowing
             // callback message prevents kernel locks from disrupting the audio streaming deadline.
             bool enqueued = false;
@@ -201,13 +201,13 @@ void TRealTimeMessenger::run_after_applied()
 
     // The messages the audio thread processed, then those it posted
     while (m_processedByRTThreadQueue->try_dequeue(message)) {
-        if (message.afterRealTime) {
-            message.afterRealTime();
+        if (message.afterApplied) {
+            message.afterApplied();
         }
     }
     while (m_postedFromRTThreadQueue->try_dequeue(message)) {
-        if (message.afterRealTime) {
-            message.afterRealTime();
+        if (message.afterApplied) {
+            message.afterApplied();
         }
     }
 }
@@ -242,7 +242,7 @@ void TRealTimeMessenger::release_applied_events()
 
     // Also the message whose arrival woke the worker after stop() (an xrun's
     // report): stop() says it runs what came back
-    if (woken && message.afterRealTime) {
-        message.afterRealTime();
+    if (woken && message.afterApplied) {
+        message.afterApplied();
     }
 }

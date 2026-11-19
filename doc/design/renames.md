@@ -10,6 +10,10 @@ forks and agents: a name in an older text means what it meant then.
 
 | Date | Before | Now | Note |
 |---|---|---|---|
+| 2026-11-19 | `TRtList` (`TRtList.h`) | `TRealTimeList` (`TRealTimeList.h`) | |
+| 2026-11-19 | `TRtTransportPosition` (`TRtTransportPosition.h`) | `TRealTimeTransportPosition` (`TRealTimeTransportPosition.h`) | |
+| 2026-11-19 | `TAfterRealTimeClosure`, the message's `afterRealTime` | `TAfterAppliedClosure`, `afterApplied` | the pair of `TRealTimeClosure`, which keeps its name |
+| 2026-11-19 | `TRealTimeChannelBuffer` (`src/dsp/TChannelBuffer.h`) | `TLockedChannelBuffer` | a `TChannelBuffer` with its memory locked, not a cross-thread type |
 | 2026-11-19 | `TAudioThreadMessageQueue` (`TAudioThreadMessageQueue.h`, `.cpp`) | `TRealTimeMessenger` (`TRealTimeMessenger.h`, `.cpp`) | "the messenger"; `tsmp()` stays |
 | 2026-11-19 | `TAudioThreadMessageQueueEvent`, `TAudioThreadMessageQueueThread` | `TRealTimeMessage`, `TRealTimeMessengerWorker` | the worker becomes `TRealTimeMessenger::Worker` in phase A (T180) |
 | 2026-11-19 | `post_gui_event()`, `post_after_real_time()` | `post_from_gui_thread()`, `post_from_audio_thread()` | |

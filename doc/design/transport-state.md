@@ -25,7 +25,7 @@ read scheduler thread); **worker** (the messenger's worker thread).
 | `m_transportRolling` | `atomic<bool>`, seq_cst | RT: `start_transport_rolling()` (`TSheet.cpp:983`), stop in `process()` (`:543`), `rt_inititate_seek()` (`:939`). Constructor (`TSession.cpp:75`) | RT: `process()`, `transport_control()`, the posted tasks. GUI: `start_transport()` toggle (`:759`), `transport_control_from_gui()` (`:859, :881`), `set_recordable()` (`:707`), `get_transport_location()` and `get_heard_transport_location()` (`TSession.cpp:278-304`), `TProject::is_recording()`, `Traverso.cpp:152-156`, views |
 | `m_transportLocation` | `TTimeRef`, plain | RT: `process()` adds the cycle (`:581`). **GUI**: `seek_finished()` (`:951`). Constructor | RT: `process()`, `transport_control()` (`:785, :806`), tasks (`:868, :886`), logs. GUI: `get_transport_location()` when stopped and not seeking (`TSession.cpp:284`), `start_transport()` passes it to `transport_stop()` (`:761`), `audiodevice_params_changed()` (`:636`), logs. **Two writers, plain** |
 | `m_seekTransportLocation` | `TTimeRef`, plain | RT only since commit 3: `initiate_seek_start()` (`:920`), from a task or JACK | RT: `rt_inititate_seek()` (`:944`). GUI: `seek_finished()` (`:951`), `get_transport_location()` while seeking (`TSession.cpp:284, 304`), `get_seek_transport_location()`. Plain, read across threads |
-| `m_rtTransportPosition` | seqlock (`TRtTransportPosition.h`) | RT: `publish_transport_position()` in `process()`, only while rolling (`:572-578`) | GUI: `get_transport_location()` while rolling, `get_heard_transport_location()` |
+| `m_rtTransportPosition` | seqlock (`TRealTimeTransportPosition.h`) | RT: `publish_transport_position()` in `process()`, only while rolling (`:572-578`) | GUI: `get_transport_location()` while rolling, `get_heard_transport_location()` |
 | `m_workLocation` | plain | GUI (`TSheet.cpp:224, 438`) | GUI. Not transport state of the audio thread |
 
 ### TSheet (`TSheet.h:219-251`)
@@ -79,7 +79,7 @@ GUI reads), `m_transportLocation` (both), `m_resumeTransport`,
   `m_seekRequested` (release) for the request, `m_seeking` cleared by the
   scheduler for the answer: the answer exists already, only nobody in the
   audio thread reads it.
-- **Actual state to the GUI.** `TRtTransportPosition` (seqlock), published
+- **Actual state to the GUI.** `TRealTimeTransportPosition` (seqlock), published
   only while rolling.
 - **Requested state to the audio thread.** The queue (commit 3).
 
@@ -107,7 +107,7 @@ thread reads it at the start of `TSheet::process()` while it seeks.
 ### 2.2 `m_transportLocation` and how the GUI reads it (Remon's answer)
 
 Only the audio thread writes it: every rolling cycle, and at seek done. The
-GUI reads the location through `TRtTransportPosition` only, also stopped
+GUI reads the location through `TRealTimeTransportPosition` only, also stopped
 and after a seek.
 
 - Today the audio thread publishes only while rolling
@@ -177,7 +177,7 @@ thread would know at once, at the price of two record states).
 
 - Requested state to the audio thread: the queue (since `audio-recorder`)
   and `TRealTimeValue` for a value both threads read.
-- Actual state to the GUI: `TRtTransportPosition`, a seqlock the audio
+- Actual state to the GUI: `TRealTimeTransportPosition`, a seqlock the audio
   thread publishes once per cycle.
 - Request and answer between threads: `TIOGroup::request_seek()` /
   `m_seekRequested` (release/acquire) and `m_seeking` cleared by the

@@ -29,7 +29,7 @@ public:
                                std::function<void()> undoMethod,
                                const QString& des);
 
-    // For owners whose lists are TRtLists: the methods change them in the GUI
+    // For owners whose lists are TRealTimeLists: the methods change them in the GUI
     // thread with the transaction they are given.
     using TransactionMethod = std::function<void(TRealTimeTransaction& transaction)>;
 

@@ -27,8 +27,8 @@ set(TRAVERSO_AUDIORUNTIME_SOURCES
     TRtAfterRealTime.h TRtAfterRealTime.cpp
     TRealTimeSnapshot.h
     TRealTimeValue.h
-    TRtList.h
-    TRtTransportPosition.h
+    TRealTimeList.h
+    TRealTimeTransportPosition.h
     TTransportPositionEstimator.h
 )
 

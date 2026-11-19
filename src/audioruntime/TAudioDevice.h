@@ -34,7 +34,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 
 #include "TAudioChannelConfiguration.h"
-#include "TRtList.h"
+#include "TRealTimeList.h"
 #include "TAudioBusConfiguration.h"
 #include "TAudioDeviceSetup.h"
 #include "TTimeRef.h"
@@ -186,7 +186,7 @@ private:
 #if defined (PIPEWIRE_SUPPORT)
     friend class TPipeWireDriver;
 #endif
-    TRtList<TAudioDeviceClient> m_clients;
+    TRealTimeList<TAudioDeviceClient> m_clients;
 
     TProcessContext    m_processCallBackData;
     TTransportControl   m_transportControl;

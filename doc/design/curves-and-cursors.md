@@ -15,7 +15,7 @@ analysis, master b6c83933. Companion of `input-and-viewport-flow.md`.
 
 | Class | Role |
 |---|---|
-| `TCurve` (TContextItem) | Automation/gain curve: a TRealTimeLinkedList of nodes, spline solving (`solve()`), evaluation (`get_vector()`, `multipoint_eval()` with a lookup cache), `process()` in the audio thread, makeup gain ramping. |
+| `TCurve` (TContextItem) | Automation/gain curve: a list of nodes (published to the audio thread as a solved `TCurveSnapshot`, a `TRealTimeSnapshot`), spline solving (`solve()`), evaluation (`get_vector()`, `multipoint_eval()` with a lookup cache), `process()` in the audio thread, makeup gain ramping. |
 | `TFadeCurve` : `TCurve` | Fade in/out of a clip. Regenerates its own nodes from shape parameters (bend, strength, mode) in `solve_node_positions()`. |
 | `TCurveNode` | Light value type, not a QObject (2007 choice): `when`, `value`, spline coefficients `coeff[4]`, intrusive `next`, back pointer to its curve. Changes are signalled by the curve (`nodePositionChanged`). |
 | `TCurveView`, `TFadeCurveView` | Draw a curve. Each owns a **second `TCurve`** (`m_guicurve`) in pixel units, kept in sync with the model curve by signals. |
@@ -26,7 +26,7 @@ analysis, master b6c83933. Companion of `input-and-viewport-flow.md`.
 
 | Data | Clips and tracks (after RT migration) | Gain, mute, solo values | Curves today |
 |---|---|---|---|
-| List of elements | GUI owns, audio thread reads an immutable snapshot (TRtList) | — | TRealTimeLinkedList, shared |
+| List of elements | GUI owns, audio thread reads an immutable snapshot (TRealTimeList) | — | TRealTimeLinkedList, shared |
 | Element values | written in place by the GUI (clip location) | handed over with `post_rt_task` (`TAudioProcessingNode.cpp:116`) | written in place by the GUI (`MoveCurveNode.cpp:91`, `TFadeCurve::solve_node_positions` at `TFadeCurve.cpp:246`) |
 | Derived/cached data | none shared | none shared | **written by both threads**: `coeff[4]` (`TCurveNode.h:55`), `m_lookup_cache`, `m_changed`, recomputed by whichever thread evaluates first (`TCurve.cpp:470` → `solve()` at `TCurve.cpp:225`, cache at `TCurve.cpp:605`) |
 | Who evaluates | — | — | audio thread (`TCurve.cpp:192`, `TFadeCurve.cpp:192`) **and** GUI waveform painting on the same objects (`TAudioClipView.cpp:320, 336, 360`) |
@@ -64,7 +64,7 @@ TSheetView::context_changed (no hold) → type Default + letter                 
 ## 5. Proposals
 
 ### Curves (TCurve step of the RT migration)
-1. The GUI owns the nodes in a TRtList ordered by `when`; node edits go through a
+1. The GUI owns the nodes in a TRealTimeList ordered by `when`; node edits go through a
    transaction, like clips and tracks.
 2. Solving happens in the GUI thread when a transaction publishes: the audio thread
    receives an immutable snapshot of solved segments and keeps its own lookup cache.

@@ -31,7 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TObjectFactory.h"
 #include "TObjectIdTags.h"
 #include "TSession.h"
-#include "TRtList.h"
+#include "TRealTimeList.h"
 #include "TProcessContext.h"
 #include "TAudioDeviceSetup.h"
 #include "TRealTime.h"
@@ -211,7 +211,7 @@ private:
     TObjectFactory           m_objects{m_idGenerator, m_objectPool};
     TResourcesManager*       m_resourcesManager;
     std::unique_ptr<TPeakBuildService> m_peakBuilds;
-    TRtList<TSheet>          m_sheets;
+    TRealTimeList<TSheet>          m_sheets;
     TSheet*                  m_activeSheet;
     TSession*               m_activeSession;
     TAudioDeviceClient*     m_audiodeviceClient;

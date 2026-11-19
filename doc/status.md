@@ -85,7 +85,7 @@ After the release, pulled by a use case
 | Area | Status | Branch | Design doc | Next step |
 |---|---|---|---|---|
 | Library split (support, dsp, audioruntime, audiofileio, waveform, ioscheduler) | done | master | — | T15: each lib and a headless test on its own |
-| RT state (TRtList, TRealTimeValue, TRealTimeTransaction, curves, fades, owners) | done | master (2026-10-14…17) | `rt-transaction-design` (agent notes; not in the repo) **(check)** | processing-node graph design (not now); JACK port lists with the JACK revision |
+| RT state (TRealTimeList, TRealTimeValue, TRealTimeTransaction, curves, fades, owners) | done | master (2026-10-14…17) | `rt-transaction-design` (agent notes; not in the repo) **(check)** | processing-node graph design (not now); JACK port lists with the JACK revision |
 | DSP: buffer operations (portable and AVX2), `TGain`, `TFaderLaw`, `TDenormals`, `TCpuFeatures` | done | master (T52, T51 `28216d8e`; T20 `9ab838d7`) | `t20-buffer-operations-measurement.md` | denormals on ARM (FPCR.FZ, later); T15 |
 | Audio runtime: `TAudioDevice` races, ownership, the singletons | T58 step 2 done | master (`73dad650`, `02b39fcc`) | — | T59–T61; for the release T34, T41 |
 | Session log (TLog) | done | master (2026-10-17) | — | — |
@@ -96,7 +96,7 @@ After the release, pulled by a use case
 | IO scheduler (lib, thread, app-wide schedulers, dispatcher) | done | master (review stack, 2026-10-25) | `diskio-app-wide.md`, `diskio-rounds.md` | T4 (stream-window race); requirements R1–R18 of `diskio-app-wide.md` §0 still marked concept **(check)** |
 | Recording latency compensation | done, not runtime-tested with a loopback | master (review stack) | `recording-latency.md` | loopback test |
 | Recording session (`TRecordingSession`) | done | master (review stack) | `recording-session.md` | writer ownership by the session (`ioscheduler-taak.md` "Later") **(check)** |
-| Real-time path (markers, `TRealTimeClosure` / `TAfterRealTimeClosure` (was `TGuiClosure`), RTSan, mlock) | done (reviewed 2026-10-25; the commits after that review, incl. f7a782d6 and 654144c6 of 2026-10-27, not yet seen by Remon; and `run_cycle()` changed again on 2026-10-28: T51 denormals, T53 races, T54 storm flag, not yet checked against the note) | master (2026-10-27, `654144c6`) | `doc/design/realtime-audio-path.md` | Clang: 7 `-Wfunction-effects` reports left (split `transport_control()`: 3; JACK port lists: 4), then step 5 (`-Werror=function-effects`) and 6 of the note |
+| Real-time path (markers, `TRealTimeClosure` / `TAfterAppliedClosure` (was `TGuiClosure`), RTSan, mlock) | done (reviewed 2026-10-25; the commits after that review, incl. f7a782d6 and 654144c6 of 2026-10-27, not yet seen by Remon; and `run_cycle()` changed again on 2026-10-28: T51 denormals, T53 races, T54 storm flag, not yet checked against the note) | master (2026-10-27, `654144c6`) | `doc/design/realtime-audio-path.md` | Clang: 7 `-Wfunction-effects` reports left (split `transport_control()`: 3; JACK port lists: 4), then step 5 (`-Werror=function-effects`) and 6 of the note |
 | Headless core tests: scenario decoder | steps 1–4 done (reviewed by Remon 2026-10-27, merged `184eca11`); also peak builds through the reader tested | master | `Work order fake decoder for headless core tests (revised).md` (outside the repo; status note and "Step 3 check" inside) | step 5 waits for O1 (wanted behaviour per fault); steps 6–8 wait for T6, `TTestProject`, a scheduler seam |
 | Controllers / input layer (branch 3) | awaiting answers | `input-controllers` (design only, 2026-10-18) | `input-controllers.md` (on the branch), `actions-and-controllers.md` (outside) | Remon answers §10 (11 questions; 1, 2, 3, 5, 6, 8 block the fader reference port); the fader port takes `TFaderLaw` (the position mapping, dsp since T52) along to the controllers, headless tested there (2026-10-28) |
 | Shortcut system | first part done (action registry, 2026-10-14) | master | — | the rest after branch 3 (explicit items, marker classes, hold-tool factories, QML) |
@@ -548,7 +548,7 @@ Other open tasks:
   of seconds does not delay the stream's start.
 - **T152 A memory pool for locked audio memory, in the ioscheduler**
   (Remon, 2026-11-13; rank: Remon to place). Today every slot of every
-  stream allocates and `mlock()`s its own `TRealTimeChannelBuffer` per
+  stream allocates and `mlock()`s its own `TLockedChannelBuffer` per
   channel (`TBufferedAudioStream::prepare_ring_buffers()`,
   `TQueueBufferSlot`): 1 s per stream, `rate / bufferSize` slots. With
   2000 clips at 48 kHz / 64 frames that is about 3 million `new` +
@@ -750,7 +750,7 @@ Other open tasks:
   real-time safe.
 - **T40 Internal routing and routing via JACK/PipeWire** (incl. JACK transport
   slave); **PipeWire as a graph client**; **JACK revision** (port lists as
-  `TRtList`).
+  `TRealTimeList`).
 - **T41 Export through a `TAudioRecorder` on the master** (own branch;
   Remon, 2026-11-12 and 2026-11-14). The export records the song's master
   output with a `TAudioRecorder`. Points for it: the recorder runs in every
@@ -2002,7 +2002,7 @@ From the GPU waveform test program, clip edges in variant A (branch
     or the controller wants (rolling, recording, location); only the GUI
     writes it and the GUI decides on it. *Actual*: what the audio thread
     does; only the audio thread writes it; the GUI reads it afterwards
-    through `TRtTransportPosition`, also when stopped and after a seek, and
+    through `TRealTimeTransportPosition`, also when stopped and after a seek, and
     no longer reads `m_transportLocation` directly.
   - Seek while playing: the audio thread reads the existing
     `TIOGroup::m_seeking` at the start of a cycle; when the seek is done it
@@ -2021,7 +2021,7 @@ From the GPU waveform test program, clip edges in variant A (branch
     asked, the audio thread on what it does; the pattern of the JACK path
     (`transport_control()` polls `is_seeking()` in the audio thread), no
     second mechanism; no GUI hop from seek done to playing on; reuse the
-    queue (requested) and `TRtTransportPosition` (actual).
+    queue (requested) and `TRealTimeTransportPosition` (actual).
   - Ask Remon first, with options, advice and consequence: record mode at
     a JACK stop; every case where behaviour changes (a seek during a seek,
     a stop during a seek, a toggle right after a stop or a start,
@@ -2115,7 +2115,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   Consider with T146 (Remon, 2026-11-18; a consideration, not a task): the
   fades as two pointers in `TAudioClip::ProcessView`
   (`const TFadeCurve* fadeIn, fadeOut; // borrowed: clip lifetime`),
-  published in the transaction of `add_fade()`, instead of the `TRtList`
+  published in the transaction of `add_fade()`, instead of the `TRealTimeList`
   `m_fades`. The list holds at most two fixed fades, next to the GUI
   pointers `m_fadeIn`/`m_fadeOut`. Each fade keeps its own
   `TRealTimeSnapshot<TFadeState>`: the fade owns its shape, and a shape change
@@ -2517,6 +2517,16 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     messenger, more than a rename.
   - Phase A nests it (nested and private), when the messenger gets its io
     routes anyway.
+- **T181 `TRealTimeCallBack` is renamed for what it is, with the process
+  callbacks** (Remon, 2026-11-18, the rename of the real-time names; rank:
+  Remon to place).
+  - It keeps its name in this rename (the work order). The naming rule
+    gives `TRealTime...` only to a type that carries state between
+    threads, so it gets a name for what it is.
+  - It already has its own header (`src/audioruntime/TRealTimeCallBack.h`,
+    included by `TAudioDevice.h`).
+  - When the process callbacks move into that header, it gets the name of
+    what it is.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
@@ -2599,7 +2609,7 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     `T_BLOCKING_BY_DESIGN` exception; core and GUI: a reference through
     constructors); then the bridge goes.
   - `tsmp()` after it, by composition: the device owns its queue. Map
-    first who uses it directly and through `TRealTimeTransaction`/`TRtList`; a
+    first who uses it directly and through `TRealTimeTransaction`/`TRealTimeList`; a
     queue per device also gives tests a queue they apply on demand. Then a
     callback the audio thread posted that captures the device (`xrun()`'s
     `bufferUnderRun`) can no longer run after the device is gone: the

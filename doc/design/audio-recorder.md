@@ -38,7 +38,7 @@ master.
    decision 11.*
 8. A take's clip is not processed while it records or finishes: it does
    not belong in the track's real-time list until its file is open
-   (Remon, after the step 2 review). `TRtList` gets a filter for its
+   (Remon, after the step 2 review). `TRealTimeList` gets a filter for its
    snapshot, with three conditions (Remon): it runs only in the GUI thread
    when the snapshot is built; it reads only GUI state that changes in a
    transaction; `republish()` publishes again when that state changed and
@@ -48,7 +48,7 @@ master.
    (`TRealTimeValue<const TAudioRecorder*>`); `TAudioClip::process()` returns
    while it has one, and the clip's length is the recorder's captured
    length. `finish_take()` takes the recorder from the clip in the
-   transaction that sets its source. `TRtList` stays as on master.
+   transaction that sets its source. `TRealTimeList` stays as on master.
 10. The transport changes go to a branch of their own (Remon,
     2026-11-09, T134): the GUI's transport through the queue,
     `test_transport_order` and the locate fix are taken off this branch

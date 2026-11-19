@@ -10,7 +10,7 @@ the same day.
 - `TAudioTrack::m_clips` is a plain `QList<TAudioClip*>`, sorted by
   start (stable), GUI thread only. Since `timeline-index` it is a
   `TTimeLineEntityIndex<TAudioClip>`.
-  `TRtList` is no longer used by the track.
+  `TRealTimeList` is no longer used by the track.
 - `TAudioTrack::m_processCallbacks`, a
   `TRealTimeValue<std::vector<TProcessCallBack>>`, holds what the audio thread
   calls. `process()` walks it without a condition: `processResult |=

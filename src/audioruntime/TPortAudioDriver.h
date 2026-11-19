@@ -63,8 +63,8 @@ protected:
 
 private:
     PaStream* m_paStream;
-    TRealTimeChannelBuffer m_paInputBuffer;
-    TRealTimeChannelBuffer m_paOutputBuffer;
+    TLockedChannelBuffer m_paInputBuffer;
+    TLockedChannelBuffer m_paOutputBuffer;
 
 
     static int _xrun_callback(void *arg);

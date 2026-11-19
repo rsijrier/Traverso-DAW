@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of TRealTimeClosure and TAfterRealTimeClosure: it runs its captures, a
+// Headless test of TRealTimeClosure and TAfterAppliedClosure: it runs its captures, a
 // copy runs the same, and an empty one says so. What may not be captured is checked by the
 // compiler (static_assert), not here.
 
@@ -53,11 +53,11 @@ int main()
     // The after real-time kind: its call need not be real-time safe (not noexcept here)
     int afterTarget = 0;
     int* afterWhere = &afterTarget;
-    TAfterRealTimeClosure after([afterWhere]() { *afterWhere = 7; });
-    TAfterRealTimeClosure afterCopy = after;
+    TAfterAppliedClosure after([afterWhere]() { *afterWhere = 7; });
+    TAfterAppliedClosure afterCopy = after;
     afterCopy();
     check(afterTarget == 7, "an after real-time closure runs its captures, also as a copy");
-    TAfterRealTimeClosure afterEmpty = nullptr;
+    TAfterAppliedClosure afterEmpty = nullptr;
     check(!afterEmpty, "an after real-time closure from nullptr is empty");
 
     return failures == 0 ? 0 : 1;

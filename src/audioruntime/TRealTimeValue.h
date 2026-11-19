@@ -10,7 +10,7 @@
 //   ├─ TRealTimeSnapshot   building block: RCU, grace period
 //   └─ TRealTimeAtomic     building block: atomic, no grace period
 //   TRealTimeValue         one whole value, holds a TRealTimeSnapshot
-//   TRtList          a list, holds a TRealTimeSnapshot
+//   TRealTimeList          a list, holds a TRealTimeSnapshot
 
 #include "TRealTimeSnapshot.h"
 
@@ -24,7 +24,7 @@
  * The GUI thread owns the value: set() changes it at once for the GUI and
  * publishes it in the TRealTimeTransaction it is given; the audio thread sees it
  * from the start of the cycle that applies the transaction. A TRealTimeSnapshot
- * holds the audio thread's copy, as TRtList does for a list.
+ * holds the audio thread's copy, as TRealTimeList does for a list.
  *
  * For a pointer the value is the pointer only: what it points to must live
  * as long as the audio thread can still read the old value.

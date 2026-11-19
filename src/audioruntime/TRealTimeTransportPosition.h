@@ -32,7 +32,7 @@ struct TTransportPosition
  * busy meanwhile (sequence lock), so it never sees fields of two different
  * cycles. The writer never waits: a publish is a few relaxed stores.
  */
-class TRtTransportPosition
+class TRealTimeTransportPosition
 {
 public:
     static_assert(std::atomic<int64_t>::is_always_lock_free && std::atomic<uint32_t>::is_always_lock_free,

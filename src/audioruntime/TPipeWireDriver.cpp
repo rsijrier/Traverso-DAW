@@ -353,7 +353,7 @@ int TPipeWireDriver::process_callback()
 
         tsmp().post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
-            .afterRealTime = [this]() { emit latencyChanged(); }
+            .afterApplied = [this]() { emit latencyChanged(); }
         });
     }
 

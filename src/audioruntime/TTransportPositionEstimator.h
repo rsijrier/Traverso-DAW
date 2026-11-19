@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "TRtTransportPosition.h"
+#include "TRealTimeTransportPosition.h"
 #include "TTimeRef.h"
 
 /**

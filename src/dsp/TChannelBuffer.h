@@ -42,7 +42,7 @@ public:
     TChannelBuffer& operator=(const TChannelBuffer&) = delete;
 
     // Whether the buffer's memory is kept in RAM (mlock()), so that the audio
-    // thread never faults a page of it in: a TRealTimeChannelBuffer asks for it
+    // thread never faults a page of it in: a TLockedChannelBuffer asks for it
     enum class MemoryLock { No, Yes };
 
     explicit TChannelBuffer(nframes_t size)
@@ -175,7 +175,7 @@ public:
     }
 
 protected:
-    // For TRealTimeChannelBuffer
+    // For TLockedChannelBuffer
     TChannelBuffer(nframes_t size, MemoryLock memoryLock)
         : m_memoryLock(memoryLock)
     {
@@ -197,9 +197,9 @@ private:
 // A buffer of the audio processing path: its memory locked in RAM. The type
 // says so where the buffer is declared; it adds nothing else, and is never
 // deleted through a TChannelBuffer pointer (no virtual destructor)
-class TRealTimeChannelBuffer final : public TChannelBuffer
+class TLockedChannelBuffer final : public TChannelBuffer
 {
 public:
-    explicit TRealTimeChannelBuffer(nframes_t size) : TChannelBuffer(size, MemoryLock::Yes) {}
+    explicit TLockedChannelBuffer(nframes_t size) : TChannelBuffer(size, MemoryLock::Yes) {}
 };
 

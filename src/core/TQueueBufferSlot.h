@@ -32,7 +32,7 @@ public:
         : m_slotNumber(slotNumber), m_bufferSize(bufferSize)
     {
         for (uint chan=0; chan < channelCount; ++chan) {
-            m_buffers.push_back(std::make_unique<TRealTimeChannelBuffer>(bufferSize));
+            m_buffers.push_back(std::make_unique<TLockedChannelBuffer>(bufferSize));
         }
     }
 
@@ -91,7 +91,7 @@ private:
     TTimeRef            m_fileLocation{};
     TTimeRef            m_transportLocation{};
     int                 m_slotNumber{-1};
-    std::vector<std::unique_ptr<TRealTimeChannelBuffer>> m_buffers;
+    std::vector<std::unique_ptr<TLockedChannelBuffer>> m_buffers;
     nframes_t           m_bufferSize{0};
     nframes_t           m_bufferWriteOffset{0};
 };

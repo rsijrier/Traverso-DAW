@@ -34,11 +34,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *        messenger's worker thread (TRealTimeMessengerWorker).
  *
  * What it is for: the two directions between the GUI and the audio thread.
- *   - The GUI asks: rtTask runs in the audio thread, then afterRealTime says
+ *   - The GUI asks: rtTask runs in the audio thread, then afterApplied says
  *     it is done, or frees what the audio thread let go of (post_rt_task()).
- *   - The audio thread tells the GUI something: afterRealTime only
+ *   - The audio thread tells the GUI something: afterApplied only
  *     (post_from_audio_thread()).
- * afterRealTime is the last step of a message. It is how Traverso says "once
+ * afterApplied is the last hop of a message. It is how Traverso says "once
  * the audio thread applied it" or "once the audio thread let go of it".
  * Inside a transaction, say it with TRtAfterRealTime::add() or
  * TRtAfterRealTime::add_io() (TRtAfterRealTime.h); do not build a second
@@ -47,14 +47,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * Which thread runs what (an implementation fact, not a promise of the
  * names):
  *   - rtTask: the audio thread.
- *   - afterRealTime: the messenger's worker thread, not the GUI thread.
+ *   - afterApplied: the messenger's worker thread, not the GUI thread.
  *     It reaches the GUI thread through a signal or a queued call.
  *
  * Why "after" holds: the queues are first in, first out. The worker gets an
  * message only after the audio thread ran it, and in the order they were
  * posted.
  *
- * What afterRealTime may do:
+ * What afterApplied may do:
  *   - free plain memory nobody references any more: it keeps freeing out of
  *     the audio thread and out of the GUI thread;
  *   - emit a signal, or make a queued call (QMetaObject::invokeMethod with
@@ -67,12 +67,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *   - delete a QObject of the GUI thread: use deleteLater() or a queued call.
  *
  * It can be dropped, in theory: when the worker's queue is full, the audio
- * thread drops afterRealTime (it must not wait) and counts it
+ * thread drops afterApplied (it must not wait) and counts it
  * (messengerOverflowDetected()). In practice not: the worker would have to stall
  * for seconds.
  *
  * Inside a TRealTimeTransaction: the transaction's batch is one such message, and
- * its afterRealTime deletes the batch's changes, so a TRealTimeChange's destructor
+ * its afterApplied deletes the batch's changes, so a TRealTimeChange's destructor
  * runs in the worker after the audio thread applied the batch
  * (TRealTimeTransaction.h). Never post a message of your own while a transaction is
  * open: the outermost commit posts its batch later, so the message would
@@ -80,7 +80,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  */
 struct TRealTimeMessage {
     TRealTimeClosure rtTask;
-    TAfterRealTimeClosure afterRealTime;
+    TAfterAppliedClosure afterApplied;
 };
 
 class TRealTimeMessengerWorker : public QThread
@@ -102,23 +102,23 @@ public:
      * follows once the audio thread made it.
      *   - rtTask runs in the audio thread: a TRealTimeClosure, whose type
      *     checks at compile time that it is real-time safe.
-     *   - afterRealTime, the last step, runs afterwards in the message
-     *     queue's worker thread: a TAfterRealTimeClosure. It passes through
+     *   - afterApplied, the last hop, runs afterwards in the message
+     *     queue's worker thread: a TAfterAppliedClosure. It passes through
      *     the audio thread, which may drop it (in theory: a full queue).
-     * What afterRealTime may and may not do: TRealTimeMessage.
+     * What afterApplied may and may not do: TRealTimeMessage.
      * Not while a transaction is open: use TRtAfterRealTime there.
      */
-    template<typename RTTask, typename AfterRealTime = std::nullptr_t>
-    void post_rt_task(RTTask&& rtTask, AfterRealTime&& afterRealTime = nullptr)
+    template<typename RTTask, typename AfterApplied = std::nullptr_t>
+    void post_rt_task(RTTask&& rtTask, AfterApplied&& afterApplied = nullptr)
     {
         TRealTimeMessage message{};
         message.rtTask = TRealTimeClosure(std::forward<RTTask>(rtTask));
-        message.afterRealTime = TAfterRealTimeClosure(std::forward<AfterRealTime>(afterRealTime));
+        message.afterApplied = TAfterAppliedClosure(std::forward<AfterApplied>(afterApplied));
         post_from_gui_thread(std::move(message));
     }
 
     void post_from_gui_thread(TRealTimeMessage &&message);
-    // Audio thread. Tells the GUI something: message.afterRealTime runs in the
+    // Audio thread. Tells the GUI something: message.afterApplied runs in the
     // messenger's worker thread, which reaches the GUI thread through a
     // signal (TRealTimeMessage)
     void post_from_audio_thread(TRealTimeMessage &&message) T_REALTIME_SAFE;
@@ -154,7 +154,7 @@ private:
 
     void apply_posted_messages() T_REALTIME_SAFE;
     void release_applied_events();
-    // Worker thread: runs the afterRealTime of every message that came back,
+    // Worker thread: runs the afterApplied of every message that came back,
     // without waiting
     void run_after_applied();
 
