@@ -2451,6 +2451,39 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - **If allowed**: the `Q_OS_LINUX` branches fall away there without a word
     (`TAudioDeviceThread.cpp`, `TProject.cpp`, `Main.cpp`, among others), and
     ALSA does not belong there; none of it can be built on this machine.
+- **T178 The death test of `audio_recorder` fails under RTSan** (Remon,
+  2026-11-19; rank: Remon to place). The test "a write after the input's
+  end aborts (debug build)" (`tests/recording/test_audio_recorder.cpp`,
+  since 5522a4c3) starts a child that writes after the input's end and
+  expects it to die on the assert in `ringbuffer_write()` with a crash
+  exit. Under RTSan (`ENABLE_RTSAN=ON`) the assert fires on the audio
+  thread; `qt_assert_x()` -> `QMessageLogger::fatal()` allocates, and RTSan
+  stops the child for that `malloc` with its own error exit: a normal exit
+  with a code, not a crash, so the check fails. The assert itself fires
+  (frame #6 of RTSan's report).
+  - Seen: the night of 2026-11-19 on `poc/atomic-add` (7c8fe037), in the
+    full ctest and again when rerun alone; the test and the code under it
+    are as on `audio-recorder` at 6c38fb24. Output:
+    `~/Development/Traverso/builds/poc-atomic-add-rtsan.night-2026-11-19.ctest.FAILED-keep.log`.
+  - Proposal, to decide: the child runs without RTSan's halt
+    (`RTSAN_OPTIONS=halt_on_error=false` for the child, so the assert's
+    abort ends it), or the check accepts RTSan's exit as "it stopped".
+- **T179 The shutdown race of `rt_event_order` under TSan** (Remon,
+  2026-11-19; rank: Remon to place). The test's `Receiver` is destroyed at
+  the end of `main()` (`tests/audioruntime/test_rt_event_order.cpp`) while
+  the message queue worker is still inside the activate of
+  `Receiver::applied()` (from `TAudioThreadMessageQueue::run_returned_events()`):
+  TSan reports two data races in `QObject::~QObject()` against
+  `QObjectPrivate::ConnectionData::cleanOrphanedConnections()`. All
+  event-order checks pass; it is the order of the test's own shutdown, not
+  the code it tests.
+  - Seen: 2026-11-16 (night run on `recording-session` with Qt built with
+    TSan, 5 of 5 when run alone); again the night of 2026-11-19 on
+    `poc/atomic-add` (7c8fe037), in the full ctest and when rerun alone.
+    Output:
+    `~/Development/Traverso/builds/poc-atomic-add-tsan.night-2026-11-19.ctest.FAILED-keep.log`.
+  - Proposal: the test lets the message queue worker go before the
+    `Receiver` is destroyed.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
