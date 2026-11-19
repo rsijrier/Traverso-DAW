@@ -1874,7 +1874,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   changes. Then only JACK as a slave is left on that path in
   `seek_finished()` and in the comment of
   `TRecordingSession::detach_running_takes()`.
-- **T175 The project close: say what it does, and remove its dead wait**
+- **T175 The project close: say what it does, and its second wait**
   (Remon, 2026-11-18, Fable review of b42801dc..85f8dd95, minor 10; rank:
   Remon to place). `doc/design/realtime-audio-path.md` 2.3 says a project
   close is "one final transaction; after it came back, the GUI deletes the
@@ -1883,12 +1883,16 @@ From the GPU waveform test program, clip edges in variant A (branch
   (`TAudioDevice.cpp`), a poll on the cycle counter until two cycles
   passed, then sets the client not connected. After it,
   `TProject::disconnect_from_audio_device()` (`TProject.cpp`) polls
-  `is_connected()` for up to a second, which is already false: that loop
-  never waits, and its "Unable to disconnect" message cannot come. Do:
+  `is_connected()` for up to a second. When the audio thread applied the
+  removal it is already false and the loop does not wait. "Unable to
+  disconnect" can occur, with an audio thread that no longer responds
+  (corrected 2026-11-18): `wait_until_changes_applied(1000)` times out,
+  `remove_client()` returns without setting the client not connected, and
+  the loop waits a second more and ends the application (`qFatal()`). Do:
   2.3 describes the close as it is (a poll, older than the box) and names
   it among the versions that stay until a project close goes through the
-  box; the dead loop and its message go. Not in it: moving the close onto
-  the box.
+  box. What becomes of the second loop and its message (it is not dead):
+  Remon. Not in it: moving the close onto the box.
 - **T176 `TCurve::get_state()` const, instead of `std::as_const`**
   (Remon, 2026-11-18, from the inventory on `cleanup/key-value-loops`;
   after the audio-recorder merge; rank: Remon to place). A range-for over a
@@ -1908,6 +1912,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   takes the writers out before their files are finished, and the last part
   of the takes is lost. Only the signal path (SIGTERM, SIGHUP) waits, with a
   20 ms poll in `Traverso::close_without_questions()`.
+  - Solved in phase A of the atomic add rebuild (writer leaves io by itself; the close waits for the write scheduler to hold no writers; close() goes). Until then, do not close a project while a take is still finishing.
   - Tried and taken out (review 2026-11-18): `TProjectManager::when_takes_written(then)`,
     a deferred close on `TProject::recordingTakesChanged`, at six callers
     with 0 = "later" as a return value. Too much code in the project
