@@ -28,7 +28,7 @@
 
 #include "TAudioDevice.h"
 #include "AudioChannel.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TTimeRef.h"
 
 

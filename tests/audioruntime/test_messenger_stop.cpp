@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of TAudioThreadMessageQueue::stop(), the end of the
-// application's message queue (Main.cpp). Two cases, one per process
+// Headless test of TRealTimeMessenger::stop(), the end of the
+// application's messenger (Main.cpp). Two cases, one per process
 // (stop() runs once): the argument says which.
 //   running: the audio thread runs cycles. stop() drains: work committed
 //            just before it still runs, then the worker ends.
@@ -13,7 +13,7 @@
 
 #include "TAudioDevice.h"
 #include "TAudioDeviceSetup.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TRtAfterRealTime.h"
 #include "TRealTimeTransaction.h"
 
@@ -88,6 +88,6 @@ int main(int argc, char** argv)
         std::printf("%d check(s) failed\n", failures);
         return 1;
     }
-    std::printf("all message queue stop tests passed\n");
+    std::printf("all messenger stop tests passed\n");
     return 0;
 }

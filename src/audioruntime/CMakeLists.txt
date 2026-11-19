@@ -3,7 +3,7 @@
 
 # The real-time audio runtime: the audio device with its drivers and the
 # audio thread whose period is the clock pulse, buses and channels, getting
-# changes safely into and out of that thread (message queue, transactions,
+# changes safely into and out of that thread (messenger, transactions,
 # published snapshots) and watching it (watchdog, xruns, VU meters).
 set(TRAVERSO_AUDIORUNTIME_SOURCES
     AudioBus.cpp
@@ -18,7 +18,7 @@ set(TRAVERSO_AUDIORUNTIME_SOURCES
     TAudioChannelConfiguration.cpp
     TVUMonitor.cpp
     memops.cpp
-    TAudioThreadMessageQueue.h TAudioThreadMessageQueue.cpp
+    TRealTimeMessenger.h TRealTimeMessenger.cpp
     TRealTimeClosure.h
     TRealTimeCallBack.h
     TTransportControl.h TTransportControl.cpp

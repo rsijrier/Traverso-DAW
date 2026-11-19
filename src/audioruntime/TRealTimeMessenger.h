@@ -30,15 +30,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TRealTimeClosure.h"
 
 /**
- * @brief An event passed between the GUI thread, the audio thread and the
- *        message queue worker thread (TAudioThreadMessageQueueThread).
+ * @brief A message passed between the GUI thread, the audio thread and the
+ *        messenger's worker thread (TRealTimeMessengerWorker).
  *
  * What it is for: the two directions between the GUI and the audio thread.
  *   - The GUI asks: rtTask runs in the audio thread, then afterRealTime says
  *     it is done, or frees what the audio thread let go of (post_rt_task()).
  *   - The audio thread tells the GUI something: afterRealTime only
- *     (post_after_real_time()).
- * afterRealTime is the last step of an event. It is how Traverso says "once
+ *     (post_from_audio_thread()).
+ * afterRealTime is the last step of a message. It is how Traverso says "once
  * the audio thread applied it" or "once the audio thread let go of it".
  * Inside a transaction, say it with TRtAfterRealTime::add() or
  * TRtAfterRealTime::add_io() (TRtAfterRealTime.h); do not build a second
@@ -47,11 +47,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * Which thread runs what (an implementation fact, not a promise of the
  * names):
  *   - rtTask: the audio thread.
- *   - afterRealTime: the message queue's worker thread, not the GUI thread.
+ *   - afterRealTime: the messenger's worker thread, not the GUI thread.
  *     It reaches the GUI thread through a signal or a queued call.
  *
  * Why "after" holds: the queues are first in, first out. The worker gets an
- * event only after the audio thread ran it, and in the order they were
+ * message only after the audio thread ran it, and in the order they were
  * posted.
  *
  * What afterRealTime may do:
@@ -68,28 +68,31 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *
  * It can be dropped, in theory: when the worker's queue is full, the audio
  * thread drops afterRealTime (it must not wait) and counts it
- * (queueOverflowDetected()). In practice not: the worker would have to stall
+ * (messengerOverflowDetected()). In practice not: the worker would have to stall
  * for seconds.
  *
- * Inside a TRealTimeTransaction: the transaction's batch is one such event, and
+ * Inside a TRealTimeTransaction: the transaction's batch is one such message, and
  * its afterRealTime deletes the batch's changes, so a TRealTimeChange's destructor
  * runs in the worker after the audio thread applied the batch
- * (TRealTimeTransaction.h). Never post an event of your own while a transaction is
- * open: the outermost commit posts its batch later, so the event would
+ * (TRealTimeTransaction.h). Never post a message of your own while a transaction is
+ * open: the outermost commit posts its batch later, so the message would
  * overtake it.
  */
-struct TAudioThreadMessageQueueEvent {
+struct TRealTimeMessage {
     TRealTimeClosure rtTask;
     TAfterRealTimeClosure afterRealTime;
 };
 
-class TAudioThreadMessageQueueThread : public QThread
+class TRealTimeMessengerWorker : public QThread
 {
 protected:
     void run() override;
 };
 
-class TAudioThreadMessageQueue : public QObject
+// The postman between threads. Hoppy is the route a transaction takes with it.
+// It carries messages (TRealTimeMessage) between the GUI thread, the audio
+// thread and its worker thread (TRealTimeMessengerWorker).
+class TRealTimeMessenger : public QObject
 {
     Q_OBJECT
 
@@ -102,23 +105,23 @@ public:
      *   - afterRealTime, the last step, runs afterwards in the message
      *     queue's worker thread: a TAfterRealTimeClosure. It passes through
      *     the audio thread, which may drop it (in theory: a full queue).
-     * What afterRealTime may and may not do: TAudioThreadMessageQueueEvent.
+     * What afterRealTime may and may not do: TRealTimeMessage.
      * Not while a transaction is open: use TRtAfterRealTime there.
      */
     template<typename RTTask, typename AfterRealTime = std::nullptr_t>
     void post_rt_task(RTTask&& rtTask, AfterRealTime&& afterRealTime = nullptr)
     {
-        TAudioThreadMessageQueueEvent event{};
-        event.rtTask = TRealTimeClosure(std::forward<RTTask>(rtTask));
-        event.afterRealTime = TAfterRealTimeClosure(std::forward<AfterRealTime>(afterRealTime));
-        post_gui_event(std::move(event));
+        TRealTimeMessage message{};
+        message.rtTask = TRealTimeClosure(std::forward<RTTask>(rtTask));
+        message.afterRealTime = TAfterRealTimeClosure(std::forward<AfterRealTime>(afterRealTime));
+        post_from_gui_thread(std::move(message));
     }
 
-    void post_gui_event(TAudioThreadMessageQueueEvent &&event);
-    // Audio thread. Tells the GUI something: event.afterRealTime runs in the
-    // message queue's worker thread, which reaches the GUI thread through a
-    // signal (TAudioThreadMessageQueueEvent)
-    void post_after_real_time(TAudioThreadMessageQueueEvent &&event) T_REALTIME_SAFE;
+    void post_from_gui_thread(TRealTimeMessage &&message);
+    // Audio thread. Tells the GUI something: message.afterRealTime runs in the
+    // messenger's worker thread, which reaches the GUI thread through a
+    // signal (TRealTimeMessage)
+    void post_from_audio_thread(TRealTimeMessage &&message) T_REALTIME_SAFE;
 
     // GUI thread, once, at the end of the application, before the
     // application object goes (Main.cpp). After it no after real-time work
@@ -129,42 +132,42 @@ public:
     // nothing on the audio thread's queue, which has one producer (T171)
     void stop();
 
-    // The events dropped in this session: what the worker reported plus what
+    // The messages dropped in this session: what the worker reported plus what
     // it has not yet. For the exit line, which main() writes before the log
     // stops (the queue itself is destroyed after main())
-    int64_t dropped_events_in_session() const
+    int64_t dropped_messages_in_session() const
     {
-        return m_droppedRtEventsTotal.load() + m_droppedRtEvents.load();
+        return m_droppedMessagesTotal.load() + m_droppedMessages.load();
     }
 
 private:
-    TAudioThreadMessageQueue();
-    ~TAudioThreadMessageQueue() override;
-    TAudioThreadMessageQueue(const TAudioThreadMessageQueue&) = delete;
+    TRealTimeMessenger();
+    ~TRealTimeMessenger() override;
+    TRealTimeMessenger(const TRealTimeMessenger&) = delete;
 
-    friend TAudioThreadMessageQueue& tsmp() T_REALTIME_SAFE;
-    // The one queue, made by the first call (tsmp())
-    static TAudioThreadMessageQueue& make_instance();
+    friend TRealTimeMessenger& tsmp() T_REALTIME_SAFE;
+    // The one messenger, made by the first call (tsmp())
+    static TRealTimeMessenger& make_instance();
 
     friend class TAudioDevice;
-    friend class TAudioThreadMessageQueueThread;
+    friend class TRealTimeMessengerWorker;
 
-    void process_posted_gui_events() T_REALTIME_SAFE;
-    void process_processed_events_by_rt_thread_queue();
-    // Worker thread: runs the afterRealTime of every event that came back,
+    void apply_posted_messages() T_REALTIME_SAFE;
+    void release_applied_events();
+    // Worker thread: runs the afterRealTime of every message that came back,
     // without waiting
-    void run_returned_events();
+    void run_after_applied();
 
-    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TAudioThreadMessageQueueEvent>> m_postedFromGuiThreadQueue;
-    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TAudioThreadMessageQueueEvent>> m_postedFromRTThreadQueue;
-    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TAudioThreadMessageQueueEvent>> m_processedByRTThreadQueue;
+    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TRealTimeMessage>> m_postedFromGuiThreadQueue;
+    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TRealTimeMessage>> m_postedFromRTThreadQueue;
+    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TRealTimeMessage>> m_processedByRTThreadQueue;
 
-    TAudioThreadMessageQueueThread* m_TAudioThreadMessageQueueThread;
+    TRealTimeMessengerWorker* m_worker;
     // Dropped since the worker last reported them (the audio thread counts)
-    std::atomic<int>  m_droppedRtEvents{0};
+    std::atomic<int>  m_droppedMessages{0};
     // Dropped in this session, reported or not: the worker adds what it
-    // reports (dropped_events_in_session())
-    std::atomic<int64_t> m_droppedRtEventsTotal{0};
+    // reports (dropped_messages_in_session())
+    std::atomic<int64_t> m_droppedMessagesTotal{0};
     std::atomic<bool> m_running{true};
 
 public slots:
@@ -174,8 +177,8 @@ public slots:
 signals:
     void batchTransactionStarted();
     void batchTransactionFinished();
-    // From the worker thread: count events were dropped since the last one
-    void queueOverflowDetected(int count);
+    // From the worker thread: count messages were dropped since the last one
+    void messengerOverflowDetected(int count);
 };
 
-TAudioThreadMessageQueue& tsmp() T_REALTIME_SAFE;
+TRealTimeMessenger& tsmp() T_REALTIME_SAFE;

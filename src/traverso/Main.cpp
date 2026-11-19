@@ -47,7 +47,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TShortCutManager.h"
 #include "Debugger.h"
 #include "TLog.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 
 Traverso* traverso;
 
@@ -248,18 +248,18 @@ int main( int argc, char **argv )
 
 	traverso->exec();
 
-	// The message queue's worker runs what came back from the audio thread
+	// The messenger's worker runs what came back from the audio thread
 	// and stops, while the application and the audio thread still exist:
 	// after real-time work is never posted to an owner that delete traverso
 	// removed (Remon, 2026-11-17)
-	TLOG_I("app", "the message queue's worker stops");
+	TLOG_I("app", "the messenger's worker stops");
 	tsmp().stop();
 
 	delete traverso;
 
 	// Here, not in the queue's destructor: the queue is destroyed after
 	// main(), when the log has stopped
-	TLOG_I("mq", "dropped real time events in this session: {}", tsmp().dropped_events_in_session());
+	TLOG_I("mq", "dropped real time events in this session: {}", tsmp().dropped_messages_in_session());
 	TLOG_I("app", "Thank you for using Traverso !");
 	TLog::stop();
 	return 0;

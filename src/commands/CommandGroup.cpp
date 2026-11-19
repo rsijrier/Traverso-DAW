@@ -4,7 +4,7 @@
 */
 
 #include "CommandGroup.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TRealTimeTransaction.h"
 #include "Debugger.h"
 

@@ -40,12 +40,12 @@ add_executable(traverso_realtime_transaction_test test_realtime_transaction.cpp)
 target_link_libraries(traverso_realtime_transaction_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME realtime_transaction COMMAND traverso_realtime_transaction_test)
 
-# Headless test of the event order through the message queue: an event
+# Headless test of the event order through the messenger: an event
 # posted after a transaction closed comes after its batch, in the audio
 # thread and in the worker, and its signal reaches the GUI queued, in order
-add_executable(traverso_rt_event_order_test test_rt_event_order.cpp)
-target_link_libraries(traverso_rt_event_order_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
-add_test(NAME rt_event_order COMMAND traverso_rt_event_order_test)
+add_executable(traverso_message_order_test test_message_order.cpp)
+target_link_libraries(traverso_message_order_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME message_order COMMAND traverso_message_order_test)
 
 # Headless test of the after real-time box: the work runs once, after the
 # audio thread applied the transaction, also from a nested transaction; the
@@ -54,9 +54,9 @@ add_executable(traverso_after_real_time_test test_after_real_time.cpp)
 target_link_libraries(traverso_after_real_time_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME after_real_time COMMAND traverso_after_real_time_test)
 
-# The message queue's stop() at the application's end: with a running audio
+# The messenger's stop() at the application's end: with a running audio
 # thread it drains, without one (the watchdog says so) it stops at once
-add_executable(traverso_message_queue_stop_test test_message_queue_stop.cpp)
-target_link_libraries(traverso_message_queue_stop_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
-add_test(NAME message_queue_stop_running COMMAND traverso_message_queue_stop_test running)
-add_test(NAME message_queue_stop_dead COMMAND traverso_message_queue_stop_test dead)
+add_executable(traverso_messenger_stop_test test_messenger_stop.cpp)
+target_link_libraries(traverso_messenger_stop_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME messenger_stop_running COMMAND traverso_messenger_stop_test running)
+add_test(NAME messenger_stop_dead COMMAND traverso_messenger_stop_test dead)

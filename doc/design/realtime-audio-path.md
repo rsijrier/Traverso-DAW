@@ -134,7 +134,7 @@ TRealTimeValue<ProcessView> m_processView;
 - During a drag it publishes on every move only when the clip sounds while
   dragged (`SyncDuringDrag`); otherwise once on the drop
   (`set_as_moving(false)`, which opens its transaction first, so that
-  whether the clip plays and where it is arrive in one event). That is a
+  whether the clip plays and where it is arrive in one message). That is a
   different question from the snap
   list and the track's order, which wait for the drop.
 - Code the clip calls on the audio thread gets the view's values as
@@ -161,20 +161,20 @@ to an io-scheduler). Versions that went because of this:
 owner (proposed 2026-11-17), the first design's `delete_after_swap()`
 (2026-10-13, never built).
 
-Where it comes from: the message queue (`TAudioThreadMessageQueue.h`).
-An event goes one of two ways:
+Where it comes from: the messenger (`TRealTimeMessenger.h`).
+A message goes one of two ways:
 - The GUI asks (`post_rt_task()`): `rtTask` runs in the audio thread, then
   `afterRealTime` says it is done or frees what the audio thread let go of.
-- The audio thread tells the GUI something (`post_after_real_time()`):
+- The audio thread tells the GUI something (`post_from_audio_thread()`):
   `afterRealTime` only.
 
 Until 2026-11-17 `afterRealTime` was named `guiCallback` (and
-`post_after_real_time()` `post_to_gui_thread()`), which misled readers and
+`post_from_audio_thread()` `post_to_gui_thread()`), which misled readers and
 agents: it does not run in the GUI thread. Which thread runs it, an
 implementation fact: the queue's worker thread.
 
-Why "after" holds: the queues are first in, first out. The worker gets an
-event only after the audio thread ran it, in the order of posting.
+Why "after" holds: the queues are first in, first out. The worker gets a
+message only after the audio thread ran it, in the order of posting.
 
 Inside a `TRealTimeTransaction`: the box, `TRtAfterRealTime` (two static
 functions, `TRtAfterRealTime.h`).
@@ -200,7 +200,7 @@ adding one is Remon's decision. The tests reach it through
 `TRealTimeChangeTestAccess`, declared in `TRealTimeTransaction.h` and defined in the
 tests only.
 
-After the transaction closed: a plain event whose `afterRealTime` does the
+After the transaction closed: a plain message whose `afterRealTime` does the
 work (request, signal, continue, as `TSheet`'s `transportStopped`).
 
 What the worker may do: free plain memory, emit a signal or make a queued
@@ -215,16 +215,16 @@ after it came back, the GUI deletes the tree. The first path that frees an
 object on its own gets an assert.
 
 The rules:
-- Never post an event of your own while a `TRealTimeTransaction` is open: only
-  the outermost commit posts, later, so the event would overtake the batch.
+- Never post a message of your own while a `TRealTimeTransaction` is open: only
+  the outermost commit posts, later, so the message would overtake the batch.
 - `afterRealTime` can be dropped, in theory: when the worker's queue is
   full, the audio thread drops it rather than wait, and counts it
-  (`queueOverflowDetected()`). Then the batch's changes are not deleted and
+  (`messengerOverflowDetected()`). Then the batch's changes are not deleted and
   their work does not run. In practice not: the worker would have to stall
   for seconds. Waiting instead would make the audio thread wait for the
   worker.
 
-Tested in `tests/audioruntime/test_rt_event_order.cpp` and
+Tested in `tests/audioruntime/test_message_order.cpp` and
 `tests/audioruntime/test_after_real_time.cpp`.
 
 ## 3. Markers

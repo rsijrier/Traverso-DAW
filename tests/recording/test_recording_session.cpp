@@ -28,7 +28,7 @@
 #include "TAudioDevice.h"
 #include "TAudioDeviceClient.h"
 #include "TAudioDeviceSetup.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TAudioTake.h"
 #include "TAudioRecorder.h"
 #include "TBufferedAudioStream.h"
@@ -271,7 +271,7 @@ static TAudioBusConfiguration bus_config(const char* name, int channels)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    // The message queue first, in the GUI thread, as the application makes
+    // The messenger first, in the GUI thread, as the application makes
     // it (Traverso.cpp): the first call decides its thread
     tsmp();
     QTemporaryDir dir;

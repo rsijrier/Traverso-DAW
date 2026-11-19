@@ -17,17 +17,17 @@
 // goes away. This holds with every compiler and standard library. A closure
 // that does not fit is a compile error, not a heap allocation. Two kinds:
 //
-// - TRealTimeClosure runs in the audio thread (TAudioThreadMessageQueue::
+// - TRealTimeClosure runs in the audio thread (TRealTimeMessenger::
 //   post_rt_task()). Calling it is real-time safe too: the closure must be
 //   noexcept, or it does not compile; with Clang it is also checked as
 //   real-time safe where it is made. A lambda that is not marked
 //   T_REALTIME_SAFE is a Clang warning (-Wfunction-effects), an error once
 //   step 5 of doc/design/realtime-audio-path.md is done.
 // - TAfterRealTimeClosure is an event's last step
-//   (TAudioThreadMessageQueueEvent::afterRealTime): it says a task is done,
+//   (TRealTimeMessage::afterRealTime): it says a task is done,
 //   frees what the audio thread let go of, or tells the GUI something. It
 //   passes through the audio thread, which may drop it, and runs in the
-//   message queue's worker thread: making, copying and dropping it are
+//   messenger's worker thread: making, copying and dropping it are
 //   real-time safe, calling it may block (emit a signal, free memory).
 //
 // The type guarantees what its kind says about making, copying and calling,

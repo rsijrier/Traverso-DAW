@@ -6,7 +6,7 @@
 #include "TRealTimeTransaction.h"
 
 #include "TAudioDevice.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TLog.h"
 
 #include <QCoreApplication>
@@ -17,14 +17,14 @@
 static TRealTimeTransaction* s_current = nullptr;
 
 // All changes of one transaction. Applied in the audio thread, deleted in the
-// message queue worker thread, which frees what the changes own.
+// messenger's worker thread, which frees what the changes own.
 struct TRealTimeChangeBatch
 {
     std::vector<std::unique_ptr<TRealTimeChange>> changes;
     std::chrono::nanoseconds              applyDuration{0};
     cycle_t                               cycle{0};
 
-    // Message queue worker thread, after real-time. Front to back, in the
+    // Messenger worker thread, after real-time. Front to back, in the
     // order the publishables joined the transaction: a change's destructor
     // runs its after real-time work (TRtAfterRealTimeStep), and that work
     // runs in the order it was added. Not left to std::vector: the standard
@@ -55,7 +55,7 @@ struct TRealTimeChangeBatch
         cycle = TLog::audio_cycle();
     }
 
-    // Message queue worker thread: how long the audio thread spent on the batch,
+    // Messenger worker thread: how long the audio thread spent on the batch,
     // in which cycle, in the session log, a metric for every build. Written
     // later than the batch was applied, so the cycle tells when it was.
     void report() const

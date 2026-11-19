@@ -7,7 +7,7 @@
 
 // The change of the after real-time box.
 //
-// What it does: nothing in the real-time thread. The message queue's worker
+// What it does: nothing in the real-time thread. The messenger's worker
 // deletes it once the real-time thread applied its batch; its destructor runs
 // the work there.
 class TRtAfterRealTimeStep final : public TRealTimeChange

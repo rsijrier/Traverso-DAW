@@ -10,6 +10,12 @@ forks and agents: a name in an older text means what it meant then.
 
 | Date | Before | Now | Note |
 |---|---|---|---|
+| 2026-11-19 | `TAudioThreadMessageQueue` (`TAudioThreadMessageQueue.h`, `.cpp`) | `TRealTimeMessenger` (`TRealTimeMessenger.h`, `.cpp`) | "the messenger"; `tsmp()` stays |
+| 2026-11-19 | `TAudioThreadMessageQueueEvent`, `TAudioThreadMessageQueueThread` | `TRealTimeMessage`, `TRealTimeMessengerWorker` | the worker becomes `TRealTimeMessenger::Worker` in phase A (T180) |
+| 2026-11-19 | `post_gui_event()`, `post_after_real_time()` | `post_from_gui_thread()`, `post_from_audio_thread()` | |
+| 2026-11-19 | `process_processed_events_by_rt_thread_queue()`, `process_posted_gui_events()`, `run_returned_events()` | `release_applied_events()`, `apply_posted_messages()`, `run_after_applied()` | |
+| 2026-11-19 | `dropped_events_in_session()`, `queueOverflowDetected` | `dropped_messages_in_session()`, `messengerOverflowDetected` | |
+| 2026-11-19 | tests `rt_event_order`, `message_queue_stop_running`, `message_queue_stop_dead` | `message_order`, `messenger_stop_running`, `messenger_stop_dead` | |
 | 2026-11-19 | `TRtTransaction` (`TRtTransaction.h`, `.cpp`) | `TRealTimeTransaction` (`TRealTimeTransaction.h`, `.cpp`) | the words of the real-time path: `doc/design/principles.md` |
 | 2026-11-19 | `TRtStep`, `TRtStepBatch`, `TRtStepTestAccess` | `TRealTimeChange`, `TRealTimeChangeBatch`, `TRealTimeChangeTestAccess` | "step" is for io work only |
 | 2026-11-19 | `SwapStep`, `StoreStep`, `create_publish_step()` | `SwapChange`, `StoreChange`, `create_change()` | |

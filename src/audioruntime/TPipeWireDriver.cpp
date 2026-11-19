@@ -20,7 +20,7 @@
 
 
 #include "TPipeWireDriver.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 
 #if defined (PIPEWIRE_SUPPORT)
 
@@ -351,7 +351,7 @@ int TPipeWireDriver::process_callback()
         m_playbackFrameLatency.store(nframes_t(newPlaybackLatency), std::memory_order_relaxed);
         m_captureFrameLatency.store(nframes_t(newCaptureLatency), std::memory_order_relaxed);
 
-        tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{
+        tsmp().post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
             .afterRealTime = [this]() { emit latencyChanged(); }
         });

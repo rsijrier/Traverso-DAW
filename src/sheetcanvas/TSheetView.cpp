@@ -23,7 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-11  USA.
 #include <QScrollBar>
 #include <QInputDialog>
 
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TClock.h"
 #include "TConfig.h"
 #include "TCurve.h"
@@ -121,11 +121,11 @@ TSheetView::TSheetView(TSheetWidget* sheetwidget,
 	connect(m_session, &TSession::verticalScrollBarValueChanged, this, &TSheetView::session_vertical_scrollbar_position_changed);
 	connect(m_session, &TSession::horizontalScrollBarValueChanged, this, &TSheetView::session_horizontal_scrollbar_position_changed);
 
-    connect(&tsmp(), &TAudioThreadMessageQueue::batchTransactionStarted, this, [this]() {
+    connect(&tsmp(), &TRealTimeMessenger::batchTransactionStarted, this, [this]() {
         m_addRemoveBatchActive = true;
     });
 
-    connect(&tsmp(), &TAudioThreadMessageQueue::batchTransactionFinished, this, [this]() {
+    connect(&tsmp(), &TRealTimeMessenger::batchTransactionFinished, this, [this]() {
         m_addRemoveBatchActive = false;
 
         m_contextPointer->request_viewport_to_detect_items_below_cursor();

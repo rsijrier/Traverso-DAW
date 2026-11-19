@@ -24,7 +24,7 @@
  * the RT side the one the audio thread uses.
  *
  * The audio thread never releases a snapshot: the one it swaps out is released
- * by the message queue worker thread, together with the change that carried the
+ * by the messenger's worker thread, together with the change that carried the
  * new one.
  *
  * A pending change shares the RT side with this object, so this object (and its

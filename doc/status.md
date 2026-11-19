@@ -143,11 +143,11 @@ documents keep their R numbers of the day. The unranked tasks below got
 T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
 `diskio-app-wide.md`, which are that document's own.)
 
-- **T171 (high): a second producer on the message queue's one-producer
+- **T171 (high): a second producer on the messenger's one-producer
   queue** (Remon, 2026-11-15: a bug; found in the research on the queue's
   numbers). `m_postedFromRTThreadQueue` is a
   `moodycamel::BlockingReaderWriterCircularBuffer`: one producer, one
-  consumer. Its producer is the audio thread (`post_after_real_time()`, was `post_to_gui_thread()`).
+  consumer. Its producer is the audio thread (`post_from_audio_thread()`, was `post_to_gui_thread()`).
   JACK calls `_xrun_callback()` (`TJackDriver.cpp:348`) from its
   notification thread, not the process thread, and that calls
   `TAudioDevice::xrun()` (`TAudioDevice.cpp:966`), which posts
@@ -531,7 +531,7 @@ Other open tasks:
   watches every driver, and a GUI blocked for seconds trips nothing.
   `tsmp().stop()` at the application's end does not ask the watchdog
   (Remon, 2026-11-18): its worker waits with a deadline (50 ms) and ends
-  also without an audio thread (test `message_queue_stop_dead`).
+  also without an audio thread (test `messenger_stop_dead`).
 - **T151 PipeWire: the main loop in a thread of its own
   (`pw_thread_loop`)** (Remon, 2026-11-13; rank: Remon to place). Today
   `pw_loop_new()` with its fd on a `QSocketNotifier` iterates the main
@@ -569,7 +569,7 @@ Other open tasks:
   FMA to contract into without `-mfma`; on ARM64 FMA is always there).
 - **T154 The `audio_recorder` test fails rarely under parallel ctest**
   (Remon, 2026-11-14; rank: Remon to place). Assert "TSMP: event from other
-  than GUI thread" (`TAudioThreadMessageQueue::post_gui_event()`), seen once
+  than GUI thread" (`TRealTimeMessenger::post_from_gui_thread()`), seen once
   on `pan-law` (GCC Debug, full `ctest -j6`), 20 runs alone green. Treat it
   as a possible real bug:
   1. reproduce in a loop and count;
@@ -650,7 +650,7 @@ Other open tasks:
   `pan-law` and `timeline-index`, so from before those branches; rank:
   Remon to place). Not investigated yet.
   - At shutdown, intermittent: `log`, `io_scheduler`, `audio_device`. In
-    the destructor of `TAudioThreadMessageQueue` and its ring buffer
+    the destructor of `TRealTimeMessenger` and its ring buffer
     (`readerwritercircularbuffer.h:71`), in `pthread_mutex_destroy` (the
     io_scheduler test) and in a `delete` (the audio_device test). Run 5
     times each, alone, they failed 2 to 5 times. They look like the queue
@@ -1329,7 +1329,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   returned from `main()` without stopping the audio thread, which runs from
   the start; the statics' destruction then took `tsmp()`'s queue from under
   a running cycle (valgrind: an invalid read in
-  `TAudioThreadMessageQueue::process_posted_gui_events()`), 4 times in 10.
+  `TRealTimeMessenger::apply_posted_messages()`), 4 times in 10.
   The dump now quits as an ordinary exit does (`delete traverso`), and
   `check.sh` runs in ctest as `shortcut_parity`. The kind of bug, a static
   gone while a thread uses it, is what T58 removes for good.
@@ -2468,11 +2468,11 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - Proposal, to decide: the child runs without RTSan's halt
     (`RTSAN_OPTIONS=halt_on_error=false` for the child, so the assert's
     abort ends it), or the check accepts RTSan's exit as "it stopped".
-- **T179 The shutdown race of `rt_event_order` under TSan** (Remon,
+- **T179 The shutdown race of `message_order` under TSan** (Remon,
   2026-11-19; rank: Remon to place). The test's `Receiver` is destroyed at
-  the end of `main()` (`tests/audioruntime/test_rt_event_order.cpp`) while
-  the message queue worker is still inside the activate of
-  `Receiver::applied()` (from `TAudioThreadMessageQueue::run_returned_events()`):
+  the end of `main()` (`tests/audioruntime/test_message_order.cpp`) while
+  the messenger's worker is still inside the activate of
+  `Receiver::applied()` (from `TRealTimeMessenger::run_after_applied()`):
   TSan reports two data races in `QObject::~QObject()` against
   `QObjectPrivate::ConnectionData::cleanOrphanedConnections()`. All
   event-order checks pass; it is the order of the test's own shutdown, not
@@ -2482,8 +2482,18 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     `poc/atomic-add` (7c8fe037), in the full ctest and when rerun alone.
     Output:
     `~/Development/Traverso/builds/poc-atomic-add-tsan.night-2026-11-19.ctest.FAILED-keep.log`.
-  - Proposal: the test lets the message queue worker go before the
+  - Proposal: the test lets the messenger's worker go before the
     `Receiver` is destroyed.
+- **T180 The messenger's worker becomes `TRealTimeMessenger::Worker`**
+  (Remon, 2026-11-19, the rename of the real-time names; in phase A of the
+  atomic add rebuild; rank: Remon to place).
+  - Today it is a class of its own, `TRealTimeMessengerWorker`
+    (`src/audioruntime/TRealTimeMessenger.h`). Nobody outside the messenger
+    uses it.
+  - Why not in the rename: nesting it moves its declaration into the
+    messenger, more than a rename.
+  - Phase A nests it (nested and private), when the messenger gets its io
+    routes anyway.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
@@ -2574,7 +2584,7 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     `device-ownership`, 2026-10-28).
     A direct use to replace too (2026-11-12): `Main.cpp` writes the exit
     line of the dropped events through
-    `tsmp().dropped_events_in_session()`, before `TLog::stop()`; with the
+    `tsmp().dropped_messages_in_session()`, before `TLog::stop()`; with the
     device owning its queue, the device (or whoever owns it) writes that
     line before the log stops.
 - **T59 TAudioDevice split** (later, each step isolated).

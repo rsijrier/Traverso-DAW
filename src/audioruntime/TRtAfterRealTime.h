@@ -63,7 +63,7 @@ public:
     static void add_io(TRealTimeTransaction& transaction, std::vector<Item*> items, void (Item::*function)());
 
 private:
-    // inWorker runs in the message queue's worker after real-time
+    // inWorker runs in the messenger's worker after real-time
     static void join(TRealTimeTransaction& transaction, std::function<void()> inWorker);
 };
 

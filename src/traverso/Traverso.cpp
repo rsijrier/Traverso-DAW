@@ -13,7 +13,7 @@ This file is part of Traverso
 
 #include "Traverso.h"
 #include "TBufferOperations.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TInformUser.h"
 #include "TProjectManager.h"
 #include "TTransport.h"

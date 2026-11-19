@@ -55,7 +55,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TResamplerSettings.h"
 #include "TBufferedAudioStreamWriter.h"
 #include "TAudioClipManager.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TSelectionService.h"
 #include "TSnapList.h"
 #include "TBusTrack.h"
@@ -123,7 +123,7 @@ TSheet::TSheet(SongId id, TProject* project, const QDomNode& node)
 TSheet::~TSheet()
 {
     PENTERDES;
-    // At the application's end this line comes before the message queue's
+    // At the application's end this line comes before the messenger's
     // stop (Main.cpp): the project's deferred delete runs before exec()
     // returns
     TLOG_I("app", "sheet {} deleted", get_name().toStdString());
@@ -559,7 +559,7 @@ int TSheet::process(TProcessContext &context) T_REALTIME_SAFE
         set_transport_stop_requested_state(false);
         m_ioGroup.set_playing(false);
         TLOG_RT_I("transport", "stopped at {} universal frames", m_transportLocation.universal_frame());
-        tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{
+        tsmp().post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
             .afterRealTime = [this]() { emit transportStopped(); }
         });
@@ -818,7 +818,7 @@ int TSheet::transport_control(TTransportControl *transportControl) T_REALTIME_SA
                 // RT thread save signal!
                 Q_ASSERT(transportControl->is_realtime());
                 Q_ASSERT(!TRealTimePublishable::is_gui_thread());
-                tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{
+                tsmp().post_from_audio_thread(TRealTimeMessage{
                     .rtTask = nullptr,
                     .afterRealTime = [this]() { emit prepareRecording(); }
                 });
@@ -932,7 +932,7 @@ void TSheet::start_transport_rolling(bool realtime) T_REALTIME_SAFE
     TLOG_RT_I("transport", "rolling from {} universal frames", m_transportLocation.universal_frame());
 
     if (realtime) {
-        tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{
+        tsmp().post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
             .afterRealTime = [this]() { emit transportStarted(); }
         });
@@ -961,7 +961,7 @@ void TSheet::set_recording(bool recording, bool realtime) T_REALTIME_SAFE
     }
 
     if (realtime) {
-        tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{
+        tsmp().post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
             .afterRealTime = [this]() { emit recordingStateChanged(); }
         });

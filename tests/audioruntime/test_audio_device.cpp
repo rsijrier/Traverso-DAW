@@ -47,7 +47,7 @@ struct Probe
     }
 };
 
-// Lets the device and its message queue run until done() or 5 seconds
+// Lets the device and its messenger run until done() or 5 seconds
 template <typename Done>
 static bool wait_for(QCoreApplication& app, Done done)
 {

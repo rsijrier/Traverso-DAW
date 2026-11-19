@@ -23,7 +23,7 @@
 #include "TRealTimeTransaction.h"
 
 #include "TVUMonitor.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "Debugger.h"
 
 #include <QString>

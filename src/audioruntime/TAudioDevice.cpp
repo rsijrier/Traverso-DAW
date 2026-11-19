@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioDevice.h"
 #include "TDenormals.h"
 #include "TAudioDeviceThread.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 
 #if defined (ALSA_SUPPORT)
 #include "TAlsaDriver.h"
@@ -50,7 +50,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TRealTimeTransaction.h"
 #include "TClock.h"
 #include "AudioChannel.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 
 //#include <sys/mman.h>
 #include <QDebug>
@@ -292,7 +292,7 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
     // Apply what the GUI posted before processing, so the cycle sees the
     // current clients and state. A driver that just started then never
     // processes a client whose removal was posted before it started
-    tsmp().process_posted_gui_events();
+    tsmp().apply_posted_messages();
 
     // The sheets publish their transport position with this time
     m_processCallBackData.set_cycle_start_nanoseconds(TClock::now_nanoseconds());
@@ -305,10 +305,10 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
         }
     }
 
-    // Wakes the message queue worker thread, which runs the callbacks of
+    // Wakes the messenger's worker thread, which runs the callbacks of
     // the changes applied this cycle. The GUI follows the transport with
     // TFrameClock, not with an event per cycle
-    tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{});
+    tsmp().post_from_audio_thread(TRealTimeMessage{});
 
     // Only the audio thread writes it. Release: whoever sees the new count
     // also sees the changes applied at the start of this cycle
@@ -967,7 +967,7 @@ void TAudioDevice::xrun( )
 {
     const uint count = m_xrunCount.fetch_add(1, std::memory_order_relaxed) + 1;
     TLOG_RT_W("audio", "xrun {}", count);
-    tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{
+    tsmp().post_from_audio_thread(TRealTimeMessage{
         .rtTask = nullptr,
         .afterRealTime = [this]() { emit bufferUnderRun(); }
     });

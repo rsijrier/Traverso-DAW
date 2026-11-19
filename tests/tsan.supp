@@ -12,7 +12,7 @@
 
 # Qt: a QObject's binding status, made when a QThread starts (on the starting
 # thread) and freed or cleared on that QThread; QThreadData's own clean-up.
-# Reached from TAudioThreadMessageQueue::make_instance() and the end of
+# Reached from TRealTimeMessenger::make_instance() and the end of
 # TAudioDeviceThread::run() (its WatchDogThread).
 race:QtPrivate::BindingStatusOrList
 race:initBindingStatus

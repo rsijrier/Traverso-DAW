@@ -7,12 +7,12 @@
 // run in the order added; also when the call was made in a
 // nested transaction, where the publishable deletes itself inside the
 // outermost commit's loop. TRtAfterRealTime::add_io() calls the item's
-// function once per item, in order, in the message queue's worker. With
+// function once per item, in order, in the messenger's worker. With
 // the Dummy driver, so the batch is applied as in the application.
 
 #include "TAudioDevice.h"
 #include "TAudioDeviceSetup.h"
-#include "TAudioThreadMessageQueue.h"
+#include "TRealTimeMessenger.h"
 #include "TRtAfterRealTime.h"
 #include "TRealTimeTransaction.h"
 
@@ -83,7 +83,7 @@ struct Item
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    // The message queue first, in the GUI thread, as the application makes
+    // The messenger first, in the GUI thread, as the application makes
     // it (Traverso.cpp): the first call decides its thread
     tsmp();
     TAudioDevice device;

@@ -201,7 +201,7 @@ transaction (Remon, 2026-11-15): each track's call graph without its
 recorder, and the writers of the takes that ended, after real-time
 (`TRtAfterRealTime::add_io()`, since 2026-11-17; before: a change of its own,
 `TRecordingSession::InputsToEnd`, and `TIOScheduler::end_input()`). Once
-the audio thread applied the batch the message queue worker calls each
+the audio thread applied the batch the messenger's worker calls each
 writer's `end_input()`: the writer's own state, an atomic that only its
 steps act on (T166). The writer writes what is
 left and emits `fileFinished`; `finish_take()` deletes the take in the GUI
