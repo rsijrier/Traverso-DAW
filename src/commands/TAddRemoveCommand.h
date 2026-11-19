@@ -14,7 +14,7 @@ class TContextItem;
  * @brief An undoable command from a do and an undo function.
  *
  * Both run directly in the GUI thread. Real-time state is changed with the
- * transaction variant, in which each function gets the TRtTransaction to use.
+ * transaction variant, in which each function gets the TRealTimeTransaction to use.
  * Goes away when commands become controllers (branch 3), TUndoCommand is the
  * replacement.
  */
@@ -31,7 +31,7 @@ public:
 
     // For owners whose lists are TRtLists: the methods change them in the GUI
     // thread with the transaction they are given.
-    using TransactionMethod = std::function<void(TRtTransaction& transaction)>;
+    using TransactionMethod = std::function<void(TRealTimeTransaction& transaction)>;
 
     TAddRemoveCommand(TContextItem* parent,
                       TContextItem* item,

@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TContextPointer.h"
 #include <TViewPort.h>
 #include <TFadeCurve.h>
-#include <TRtTransaction.h>
+#include <TRealTimeTransaction.h>
 #include <TFadeCurveView.h>
 #include <TSheet.h>
 #include "TProjectManager.h"
@@ -86,14 +86,14 @@ int FadeBend::prepare_actions()
 
 int FadeBend::do_action()
 {
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 	m_fade->set_bend_factor(newBend, transaction);
 	return 1;
 }
 
 int FadeBend::undo_action()
 {
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 	m_fade->set_bend_factor(origBend, transaction);
 	return 1;
 }
@@ -118,7 +118,7 @@ int FadeBend::jog()
 	
 	float dx = (float(origY - m_contextPointer->mouse_viewport_y()) / CURSOR_SPEED);
 
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 
 	if (m_fade->get_raster()) {
 		float value = round_float(oldValue + dx * direction);
@@ -181,14 +181,14 @@ int FadeStrength::prepare_actions()
 
 int FadeStrength::do_action()
 {
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 	m_fade->set_strength_factor(newStrength, transaction);
 	return 1;
 }
 
 int FadeStrength::undo_action()
 {
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 	m_fade->set_strength_factor(origStrength, transaction);
 	return 1;
 }
@@ -211,7 +211,7 @@ int FadeStrength::jog()
 {
     float dy = float(origY - m_contextPointer->mouse_viewport_y()) / CURSOR_SPEED;
 
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 
 	if (m_fade->get_bend_factor() >= 0.5) {
 		m_fade->set_strength_factor(oldValue + dy, transaction);
@@ -253,14 +253,14 @@ int FadeMode::prepare_actions()
 
 int FadeMode::do_action()
 {
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 	m_fade->set_mode(m_newMode, transaction);
 	return 1;
 }
 
 int FadeMode::undo_action()
 {
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 	m_fade->set_mode(m_oldMode, transaction);
 	return 1;
 }

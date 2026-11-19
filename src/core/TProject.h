@@ -42,7 +42,7 @@ class TAudioBusConfiguration;
 class TTransportControl;
 class TSheet;
 class TIOScheduler;
-class TRtTransaction;
+class TRealTimeTransaction;
 class TTrack;
 class TResourcesManager;
 class TPeakBuildService;
@@ -274,8 +274,8 @@ private:
     friend class TProjectManager;
     
 private:
-    void private_add_sheet(TSheet* sheet, TRtTransaction& transaction);
-    void private_remove_sheet(TSheet* sheet, TRtTransaction& transaction);
+    void private_add_sheet(TSheet* sheet, TRealTimeTransaction& transaction);
+    void private_remove_sheet(TSheet* sheet, TRealTimeTransaction& transaction);
 
 private slots:
     void audiodevice_params_changed();

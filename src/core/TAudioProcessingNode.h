@@ -12,7 +12,7 @@
 #include "TGainRamp.h"
 #include "TPanLaw.h"
 #include "TRealTime.h"
-#include "TRtValue.h"
+#include "TRealTimeValue.h"
 #include "TGainSmoother.h"
 
 #include <QPointer>
@@ -83,16 +83,16 @@ private:
     bool                          m_isMutedBySolo{false};
     // Mute as a gain: the GUI sets the target (0 muted or muted by solo, 1
     // not), the audio thread alone ramps to it (apply_mute_gain())
-    TRtAtomic<float>              m_muteGainTarget{1.0f};
+    TRealTimeAtomic<float>              m_muteGainTarget{1.0f};
     TGainRamp                     m_muteRamp;
 
     void update_mute_gain_target();
 
     // The pan: the GUI sets it, the audio thread reads it once per cycle
     // (apply_pan())
-    TRtAtomic<float>              m_pan{0.0f};
+    TRealTimeAtomic<float>              m_pan{0.0f};
     // Set by the owner when the project or the track changes them
-    TRtAtomic<int>                m_panChannels{2};
+    TRealTimeAtomic<int>                m_panChannels{2};
     // The audio thread's: the left and the right gain, gliding to the gains
     // of the pan; the cycle of the last apply_pan()
     TGainSmoother                m_panLeft;

@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include "TAudioThreadMessageQueue.h"
 #include "Debugger.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "TLog.h"
 
 
@@ -92,7 +92,7 @@ TAudioThreadMessageQueue::TAudioThreadMessageQueue()
 // The end of the worker at the application's end (the header says how)
 void TAudioThreadMessageQueue::stop()
 {
-    Q_ASSERT_X(TRtPublishable::is_gui_thread(), "TSMP::stop", "not on the GUI thread");
+    Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TSMP::stop", "not on the GUI thread");
     Q_ASSERT_X(m_TAudioThreadMessageQueueThread, "TSMP::stop", "stopped twice");
 
     // The worker sees it at its next wake: a cycle's post or its wait's
@@ -146,7 +146,7 @@ void TAudioThreadMessageQueue::post_after_real_time(TAudioThreadMessageQueueEven
 {
     // The queue lives in the GUI thread; not QThread::currentThread(), which
     // makes a QThread object in a thread Qt did not start
-    Q_ASSERT_X(!TRtPublishable::is_gui_thread(), "TSMP::post_after_real_time", "Adding event from NON-RT Thread!!");
+    Q_ASSERT_X(!TRealTimePublishable::is_gui_thread(), "TSMP::post_after_real_time", "Adding event from NON-RT Thread!!");
 
     // Real-time Safety: Never fall back to wait_enqueue. If the queue is entirely full,
     // drop the execution signal to maintain audio integrity and record the failure via an atomic counter.

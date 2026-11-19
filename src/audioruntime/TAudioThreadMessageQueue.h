@@ -71,10 +71,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * (queueOverflowDetected()). In practice not: the worker would have to stall
  * for seconds.
  *
- * Inside a TRtTransaction: the transaction's batch is one such event, and
- * its afterRealTime deletes the batch's steps, so a TRtStep's destructor
+ * Inside a TRealTimeTransaction: the transaction's batch is one such event, and
+ * its afterRealTime deletes the batch's changes, so a TRealTimeChange's destructor
  * runs in the worker after the audio thread applied the batch
- * (TRtTransaction.h). Never post an event of your own while a transaction is
+ * (TRealTimeTransaction.h). Never post an event of your own while a transaction is
  * open: the outermost commit posts its batch later, so the event would
  * overtake it.
  */

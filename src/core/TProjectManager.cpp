@@ -45,7 +45,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TBufferedAudioStreamReader.h"
 #include "TResamplerSettings.h"
 #include "TIOScheduler.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "Debugger.h"
 
 
@@ -236,7 +236,7 @@ TProject* TProjectManager::create_new_project(int numSheets, int numTracks, cons
 
 	{
 		// The whole new project reaches the audio thread as one change
-		TRtTransaction transaction;
+		TRealTimeTransaction transaction;
 
 		newProject = new TProject(audiodevice(), projectName);
 		result = newProject->create(numSheets, numTracks);
@@ -268,7 +268,7 @@ TProject* TProjectManager::create_new_project(const QString& templatefile, const
 
 	{
 		// The whole new project reaches the audio thread as one change
-		TRtTransaction transaction;
+		TRealTimeTransaction transaction;
 
 		newProject = new TProject(audiodevice(), projectName);
 		result = newProject->create(0, 0);
@@ -312,7 +312,7 @@ int TProjectManager::load_project(const QString& projectName)
 		// The whole project reaches the audio thread as one change, applied in
 		// one audio cycle. Load() starts the project's audio driver, so the
 		// change is published to it.
-		TRtTransaction transaction;
+		TRealTimeTransaction transaction;
 
 		err = m_currentProject->load();
 	}

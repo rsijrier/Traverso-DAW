@@ -26,10 +26,10 @@ Two layers, with a different weight:
   user action that changes something the audio thread reads is one
   transaction, through the owner's single path (e.g.
   `TAudioClip::location_set()`). The controller opens it through an
-  action scope named in the edit domain; no `TRt` types appear in
+  action scope named in the edit domain; no `TRealTime` types appear in
   controller or GUI code.
   Today (2026-11-12) that is the goal, not the state: there is no action
-  scope yet, and `TRtTransaction` appears directly in `src/commands`
+  scope yet, and `TRealTimeTransaction` appears directly in `src/commands`
   (`CommandGroup`, `Fade`, `MoveCurveNode`, `TAddRemoveCommand`,
   `TFadeRangeCommand`), `AudioClipEditDialog.cpp` and `TMainWindow.cpp`.
   The way there: T148 (with the controller migration).
@@ -80,3 +80,31 @@ The rules, with the reasons (rounding, exact numbers, FMA on ARM64), are
 at the top of `src/support/TFloatCompare.h`. The CMake option
 `TRAVERSO_WARN_FLOAT_EQUAL` turns on `-Wfloat-equal` for `src/dsp` and
 `src/core`, so the compiler reports every raw `==` on floats.
+
+## The words of the real-time path (Remon, 2026-11-18)
+
+What it is for: one set of words for the path from the GUI to the audio
+thread and back, so that a reader can follow it without a glossary. Names
+and comments use these words.
+
+| Word | Meaning |
+|---|---|
+| transaction | everything one user action changes: applied in one cycle (`TRealTimeTransaction`), or sent to io as one set with one reply (`TIOTransaction`) |
+| change | one thing a real-time transaction applies in the audio thread |
+| batch | the changes of one transaction, applied together |
+| publish | the GUI thread hands a change to the audio thread |
+| apply | the audio thread makes it take effect |
+| after applied | the audio thread applied the transaction and no longer sees the old state |
+| after io | io answered the set: one reply, back to its owner |
+| messenger | the transport between threads (`TRealTimeMessenger`): it carries everything that crosses threads |
+| Hoppy | the route a transaction takes over the messenger: GUI, then rt, then after applied to exactly one destination (the owner or io) |
+| hop | one leg of that route; a word to explain it with, not a type |
+| step | only for io work (the scheduler's steps), never for real-time changes |
+
+The naming rule:
+- `TRealTime...`: a type that carries state between threads. That is Hoppy
+  and its building blocks: transaction, change, value, snapshot,
+  messenger, message, closure.
+- `T_REALTIME_...`: a property of a function (the macros in
+  `src/support/TRealTime.h`).
+- Anything else is named for what it is, not for the thread it is used in.

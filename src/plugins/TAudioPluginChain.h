@@ -31,7 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 class TSession;
 class AudioBus;
-class TRtTransaction;
+class TRealTimeTransaction;
 
 class TAudioPluginChain : public TContextItem
 {
@@ -61,8 +61,8 @@ private:
     GainEnvelope*	m_fader;
     TSession*	m_session{};
 
-    void private_add_plugin(TAudioPlugin* plugin, TRtTransaction& transaction);
-    void private_remove_plugin(TAudioPlugin* plugin, TRtTransaction& transaction);
+    void private_add_plugin(TAudioPlugin* plugin, TRealTimeTransaction& transaction);
+    void private_remove_plugin(TAudioPlugin* plugin, TRealTimeTransaction& transaction);
 
 signals:
     void pluginAdded(TAudioPlugin* plugin);

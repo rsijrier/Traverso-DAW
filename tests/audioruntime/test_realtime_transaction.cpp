@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of a TRtPublishable that dies inside an open TRtTransaction
+// Headless test of a TRealTimePublishable that dies inside an open TRealTimeTransaction
 // (Fable 2026-11-12, finding 1): it withdraws itself, the commit does not
 // touch it, and a publishable that stays is still published, also when the
 // one that dies was registered in a nested transaction. With the Dummy
-// driver, so the steps are applied and released as in the application.
+// driver, so the changes are applied and released as in the application.
 
 #include "TAudioDevice.h"
 #include "TAudioDeviceSetup.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -31,35 +31,35 @@ static void check(bool ok, const char* what)
 
 static std::atomic<int> s_applied{0};
 
-// The tests' way into the closed TRtStep (TRtTransaction.h): defined here
-// only, so the application cannot make a step of its own
-class TRtStepTestAccess : public TRtStep
+// The tests' way into the closed TRealTimeChange (TRealTimeTransaction.h): defined here
+// only, so the application cannot make a change of its own
+class TRealTimeChangeTestAccess : public TRealTimeChange
 {
 protected:
-    TRtStepTestAccess() = default;
+    TRealTimeChangeTestAccess() = default;
 };
 
-class CountingStep final : public TRtStepTestAccess
+class CountingChange final : public TRealTimeChangeTestAccess
 {
 public:
     void apply_in_audio_thread() T_REALTIME_SAFE override { s_applied.fetch_add(1); }
 };
 
-// Counts how often a transaction asked it for its step
-class CountingPublishable final : public TRtPublishable
+// Counts how often a transaction asked it for its change
+class CountingPublishable final : public TRealTimePublishable
 {
 public:
-    void change(TRtTransaction& transaction) { publish_in(transaction); }
-    int steps() const { return m_steps; }
+    void change(TRealTimeTransaction& transaction) { publish_in(transaction); }
+    int changes() const { return m_changes; }
 
 private:
-    std::unique_ptr<TRtStep> create_publish_step() override
+    std::unique_ptr<TRealTimeChange> create_change() override
     {
-        ++m_steps;
-        return std::make_unique<CountingStep>();
+        ++m_changes;
+        return std::make_unique<CountingChange>();
     }
 
-    int m_steps{0};
+    int m_changes{0};
 };
 
 template <typename Done>
@@ -88,36 +88,36 @@ int main(int argc, char** argv)
     // one that died is not asked (it would be a use after free)
     CountingPublishable stays;
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         auto dies = std::make_unique<CountingPublishable>();
         dies->change(transaction);
         stays.change(transaction);
         dies.reset();
     }
-    check(stays.steps() == 1, "the publishable that stays is published");
-    check(wait_for(app, [] { return s_applied.load() == 1; }), "one step reaches the audio thread");
+    check(stays.changes() == 1, "the publishable that stays is published");
+    check(wait_for(app, [] { return s_applied.load() == 1; }), "one change reaches the audio thread");
 
     // Registered in a nested transaction, destroyed after it closed, before
     // the outer one commits
     {
-        TRtTransaction outer;
+        TRealTimeTransaction outer;
         {
-            TRtTransaction inner;
+            TRealTimeTransaction inner;
             auto dies = std::make_unique<CountingPublishable>();
             dies->change(inner);
             stays.change(inner);
         }
-        check(TRtTransaction::is_open(), "the outer transaction is still open");
+        check(TRealTimeTransaction::is_open(), "the outer transaction is still open");
     }
-    check(stays.steps() == 2, "nested: the publishable that stays is published");
-    check(wait_for(app, [] { return s_applied.load() == 2; }), "nested: one step reaches the audio thread");
+    check(stays.changes() == 2, "nested: the publishable that stays is published");
+    check(wait_for(app, [] { return s_applied.load() == 2; }), "nested: one change reaches the audio thread");
 
     // Destroyed outside any transaction: nothing to withdraw from
     {
         auto alone = std::make_unique<CountingPublishable>();
         alone.reset();
     }
-    check(!TRtTransaction::is_open(), "no transaction left open");
+    check(!TRealTimeTransaction::is_open(), "no transaction left open");
 
     if (failures) {
         std::printf("%d check(s) failed\n", failures);

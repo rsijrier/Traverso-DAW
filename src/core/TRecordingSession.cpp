@@ -37,7 +37,7 @@ int TRecordingSession::start(const QList<TAudioTrack*>& armedTracks, const TTake
 
     // The recorders reach their clips and tracks in the event that puts the
     // takes in them (the step's own transaction joins this one)
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     std::vector<std::unique_ptr<TAudioTake>> started;
     QList<TAudioClip*> newClips;
     for (TAudioTrack* track : armedTracks) {
@@ -110,11 +110,11 @@ void TRecordingSession::tell_failure(const TTakeTarget& target, TAudioTake::Fail
 // finish_take() follows for each
 void TRecordingSession::end_takes()
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     detach_running_takes(transaction);
 }
 
-void TRecordingSession::detach_running_takes(TRtTransaction& transaction)
+void TRecordingSession::detach_running_takes(TRealTimeTransaction& transaction)
 {
     std::vector<TBufferedAudioStreamWriter*> writers;
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
@@ -186,7 +186,7 @@ void TRecordingSession::finish_take(TAudioTake* finished, qint64 writtenFrames)
     const std::unique_ptr<TAudioTake> done = std::move(*it);
     m_running.erase(it);
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         // Also when the file could not be opened: the clip lets go of its
         // recorder either way
         finished->take_written(transaction);

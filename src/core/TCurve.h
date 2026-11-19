@@ -14,19 +14,19 @@
 
 #include "TChannelBuffer.h"
 #include "TCurveSnapshot.h"
-#include "TRtSnapshot.h"
+#include "TRealTimeSnapshot.h"
 #include "TTimeRef.h"
 
 class TSession;
 class AudioBus;
 class TCurveNode;
-class TRtTransaction;
+class TRealTimeTransaction;
 
 /**
  * @brief A curve of nodes, e.g. gain automation or a fade.
  *
  * The GUI thread owns the nodes and is the only thread that reads or changes
- * them. Every change takes a TRtTransaction, which publishes a new solved
+ * them. Every change takes a TRealTimeTransaction, which publishes a new solved
  * TCurveSnapshot to the audio thread. The GUI thread evaluates the same
  * snapshot, see gui_snapshot().
  */
@@ -54,7 +54,7 @@ public:
     TCommand* remove_nodes(const QList<TCurveNode*>& nodes, const QString& description);
 
     // Moves node of this curve to when and value
-    void set_node(TCurveNode* node, double when, double value, TRtTransaction& transaction);
+    void set_node(TCurveNode* node, double when, double value, TRealTimeTransaction& transaction);
 
     // Get functions
     double get_range() const;
@@ -77,16 +77,16 @@ public:
 private :
     TSession* m_session{};
     QList<TCurveNode*>          m_nodes;
-    TRtSnapshot<TCurveSnapshot> m_snapshot;
+    TRealTimeSnapshot<TCurveSnapshot> m_snapshot;
     TCurveLookupCache           m_guiLookupCache;
     TCurveLookupCache           m_rtLookupCache;
     double          m_defaultValue{};
 
     std::shared_ptr<const TCurveSnapshot> create_snapshot() const;
-    void private_add_node(TCurveNode* node, TRtTransaction& transaction);
-    void private_remove_node(TCurveNode* node, TRtTransaction& transaction);
+    void private_add_node(TCurveNode* node, TRealTimeTransaction& transaction);
+    void private_remove_node(TCurveNode* node, TRealTimeTransaction& transaction);
     // Moves node without sorting or signals
-    void move_node(TCurveNode* node, double when, double value, TRtTransaction& transaction);
+    void move_node(TCurveNode* node, double when, double value, TRealTimeTransaction& transaction);
     void init();
 
     // Audio thread: the snapshot to evaluate, nullptr until the first one is

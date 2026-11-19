@@ -5,7 +5,7 @@
 
 #include "CommandGroup.h"
 #include "TAudioThreadMessageQueue.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "Debugger.h"
 
 CommandGroup::~CommandGroup()
@@ -35,7 +35,7 @@ int CommandGroup::prepare_actions()
 int CommandGroup::do_action()
 {
     // All real-time changes of the child commands reach the audio thread as one event
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
 
     // Lets views suspend updates while the child commands run
     tsmp().trigger_batch_start();
@@ -51,7 +51,7 @@ int CommandGroup::do_action()
 
 int CommandGroup::undo_action()
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
 
     tsmp().trigger_batch_start();
 

@@ -33,7 +33,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TClipPosition.h"
 #include "TProcessContext.h"
 #include "TRtList.h"
-#include "TRtValue.h"
+#include "TRealTimeValue.h"
 #include "TTimeRef.h"
 
 class TSheet;
@@ -44,7 +44,7 @@ class TWaveform;
 class AudioBus;
 class TAudioPluginChain;
 class TFadeCurve;
-class TRtTransaction;
+class TRealTimeTransaction;
 
 // TAudioClip
 //
@@ -203,7 +203,7 @@ public:
 
     // The cut between two adjoining clips moves to location: left's right edge
     // and right's left edge together.
-    // Why one function: both edges change in one TRtTransaction, so the audio
+    // Why one function: both edges change in one TRealTimeTransaction, so the audio
     // thread gets the cut as one event. Two separate calls could give it a
     // cycle with a gap or an overlap at the cut.
     static void move_shared_edge(TAudioClip& left, TAudioClip& right, const TTimeRef& location);
@@ -252,7 +252,7 @@ private:
     TClipPosition m_position;
     // Audio thread. Its position as process() reads it (published by
     // publish_process_view())
-    TRtValue<ProcessView> m_processView;
+    TRealTimeValue<ProcessView> m_processView;
     // While its take is recorded: the recorder (owned by the session). It
     // gives the length, in the device's rate, which need not be the source's
     // until the file is read. GUI thread only. While it is set, the clip is
@@ -268,7 +268,7 @@ private:
 
     AudioSourceId m_readSourceId;
 
-    TFadeCurve* create_fade(int fadeType, TRtTransaction& transaction);
+    TFadeCurve* create_fade(int fadeType, TRealTimeTransaction& transaction);
 
     void location_set();
     // The placement a project file gives, checked; an invalid one is
@@ -306,7 +306,7 @@ public slots:
     TCommand* lock();
 
 private slots:
-    void add_fade(TFadeCurve* fade, TRtTransaction& transaction);
+    void add_fade(TFadeCurve* fade, TRealTimeTransaction& transaction);
     void update_global_configuration();
 };
 

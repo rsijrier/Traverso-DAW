@@ -59,7 +59,7 @@ bool TAudioTake::open_file()
     return m_creator.openFile(m_source, m_recorder->file_name());
 }
 
-void TAudioTake::take_written(TRtTransaction& transaction)
+void TAudioTake::take_written(TRealTimeTransaction& transaction)
 {
     m_creator.takeWritten(m_clip, m_source, transaction);
 }

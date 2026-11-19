@@ -27,7 +27,7 @@ $Id: FadeCurve.h,v 1.19 2008/01/21 16:22:14 r_sijrier Exp $
 #include "TCurveSnapshot.h"
 #include "TFadeShape.h"
 #include "TObjectIdTags.h"
-#include "TRtSnapshot.h"
+#include "TRealTimeSnapshot.h"
 #include "TChannelBuffer.h"
 #include "TTimeRef.h"
 
@@ -42,7 +42,7 @@ $Id: FadeCurve.h,v 1.19 2008/01/21 16:22:14 r_sijrier Exp $
 
 class TProcessContext;
 class AudioBus;
-class TRtTransaction;
+class TRealTimeTransaction;
 
 // What the audio thread needs of a fade, published as one snapshot
 struct TFadeState
@@ -74,7 +74,7 @@ public:
     static constexpr FadeType FadeOut = TFadeShape::FadeOut;
 
     // Fade in or fade out by the subtype of its id (TObjectFactory::make_derived())
-    TFadeCurve(CurveId id, TContextItem* parent, TRtTransaction& transaction);
+    TFadeCurve(CurveId id, TContextItem* parent, TRealTimeTransaction& transaction);
     ~TFadeCurve() override = default;
 
     // A part of its clip, not in the pool: its id is derived from the clip's
@@ -106,11 +106,11 @@ public:
     TTimeRef get_length() const {return m_length;}
 
     void set_shape(const QString &shapeName);
-    void set_bend_factor(float factor, TRtTransaction& transaction);
-    void set_strength_factor(float factor, TRtTransaction& transaction);
-    void set_mode(int m, TRtTransaction& transaction);
+    void set_bend_factor(float factor, TRealTimeTransaction& transaction);
+    void set_strength_factor(float factor, TRealTimeTransaction& transaction);
+    void set_mode(int m, TRealTimeTransaction& transaction);
     // A length of 0 turns the fade off, a negative one counts as 0
-    void set_length(const TTimeRef& length, TRtTransaction& transaction);
+    void set_length(const TTimeRef& length, TRealTimeTransaction& transaction);
 
     FadeType get_fade_type() const {return m_type;}
     QList<QPointF> get_control_points() const;
@@ -135,12 +135,12 @@ private:
     FadeType	                          m_type;
     std::array<QPointF, 4>                m_controlPoints;
     std::shared_ptr<const TCurveSnapshot> m_shape;
-    TRtSnapshot<TFadeState>               m_state;
+    TRealTimeSnapshot<TFadeState>               m_state;
     TCurveLookupCache                     m_guiLookupCache;
     TCurveLookupCache                     m_rtLookupCache;
 
     // Solves the shape for the mode, bend and strength
-    void solve_shape(TRtTransaction& transaction);
+    void solve_shape(TRealTimeTransaction& transaction);
     std::shared_ptr<const TFadeState> create_state() const;
 
 public slots:

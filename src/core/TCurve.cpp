@@ -106,7 +106,7 @@ int TCurve::set_state( const QDomNode & node )
     QStringList nodesList = e.attribute( "nodes", "" ).split(";");
     m_defaultValue = e.attribute( "defaulvalue", "1.0" ).toDouble();
 
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
 
     for (int i=0; i<nodesList.size(); ++i) {
         QStringList whenValueList = nodesList.at(i).split(",");
@@ -201,7 +201,7 @@ void TCurve::get_columns(double x0, double columnWidth, int count, TCurveColumn*
     gui_snapshot()->get_columns(x0, columnWidth, count, columns, m_guiLookupCache);
 }
 
-void TCurve::set_node(TCurveNode* node, double when, double value, TRtTransaction& transaction)
+void TCurve::set_node(TCurveNode* node, double when, double value, TRealTimeTransaction& transaction)
 {
     Q_ASSERT(node->get_curve() == this);
     Q_ASSERT(m_nodes.contains(node));
@@ -222,7 +222,7 @@ void TCurve::set_node(TCurveNode* node, double when, double value, TRtTransactio
     emit nodePositionChanged();
 }
 
-void TCurve::move_node(TCurveNode* node, double when, double value, TRtTransaction& transaction)
+void TCurve::move_node(TCurveNode* node, double when, double value, TRealTimeTransaction& transaction)
 {
     Q_ASSERT( ! std::isnan(when));
     Q_ASSERT( ! std::isnan(value));
@@ -260,8 +260,8 @@ TCommand* TCurve::add_node(TCurveNode* node, bool historable)
         this,
         nullptr,
         historable,
-        [this, node](TRtTransaction& transaction) { private_add_node(node, transaction); },
-        [this, node](TRtTransaction& transaction) { private_remove_node(node, transaction); },
+        [this, node](TRealTimeTransaction& transaction) { private_add_node(node, transaction); },
+        [this, node](TRealTimeTransaction& transaction) { private_remove_node(node, transaction); },
         tr("Add CurveNode")
         );
 }
@@ -279,8 +279,8 @@ TCommand* TCurve::remove_node(TCurveNode* node, bool historable)
         this,
         nullptr,
         historable,
-        [this, node](TRtTransaction& transaction) { private_remove_node(node, transaction); },
-        [this, node](TRtTransaction& transaction) { private_add_node(node, transaction); },
+        [this, node](TRealTimeTransaction& transaction) { private_remove_node(node, transaction); },
+        [this, node](TRealTimeTransaction& transaction) { private_add_node(node, transaction); },
         tr("Remove CurveNode")
         );
 }
@@ -303,14 +303,14 @@ TCommand* TCurve::remove_nodes(const QList<TCurveNode*>& nodes, const QString& d
         this,
         nullptr,
         true,
-        [this, nodes](TRtTransaction& transaction) {
+        [this, nodes](TRealTimeTransaction& transaction) {
             tsmp().trigger_batch_start();
             for (TCurveNode* node : nodes) {
                 private_remove_node(node, transaction);
             }
             tsmp().trigger_batch_finish();
         },
-        [this, nodes](TRtTransaction& transaction) {
+        [this, nodes](TRealTimeTransaction& transaction) {
             tsmp().trigger_batch_start();
             for (TCurveNode* node : nodes) {
                 private_add_node(node, transaction);
@@ -321,7 +321,7 @@ TCommand* TCurve::remove_nodes(const QList<TCurveNode*>& nodes, const QString& d
         );
 }
 
-void TCurve::private_add_node(TCurveNode* node, TRtTransaction& transaction)
+void TCurve::private_add_node(TCurveNode* node, TRealTimeTransaction& transaction)
 {
     // After the nodes at the same position
     auto position = std::upper_bound(m_nodes.begin(), m_nodes.end(), node, [](const TCurveNode* left, const TCurveNode* right) {
@@ -333,7 +333,7 @@ void TCurve::private_add_node(TCurveNode* node, TRtTransaction& transaction)
     emit nodeAdded(node);
 }
 
-void TCurve::private_remove_node(TCurveNode* node, TRtTransaction& transaction)
+void TCurve::private_remove_node(TCurveNode* node, TRealTimeTransaction& transaction)
 {
     m_nodes.removeAll(node);
     m_snapshot.mark_changed(transaction);

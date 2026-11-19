@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "TRtSnapshot.h"
+#include "TRealTimeSnapshot.h"
 
 #include <QList>
 #include <algorithm>
@@ -16,14 +16,14 @@
  *
  * The GUI thread owns the list: it is the single source of truth and only the
  * GUI thread changes it. The audio thread reads an immutable snapshot of it, a
- * TRtSnapshot holding a vector of the item pointers. Every change publishes the
- * list in the TRtTransaction it is given, which builds a new snapshot in the
+ * TRealTimeSnapshot holding a vector of the item pointers. Every change publishes the
+ * list in the TRealTimeTransaction it is given, which builds a new snapshot in the
  * GUI thread and lets the audio thread swap it in.
  *
  * Replaced TRealTimeLinkedList: the audio thread only swaps a pointer, so the
  * cost in the audio thread does not depend on the size of the list.
  *
- * Like TRtSnapshot, the list may be destroyed while a step is pending, but not
+ * Like TRealTimeSnapshot, the list may be destroyed while a change is pending, but not
  * while the audio thread still iterates it.
  */
 template <class T>
@@ -48,25 +48,25 @@ public:
 
     const QList<T*>& gui_items() const
     {
-        Q_ASSERT_X(TRtPublishable::is_gui_thread(), "TRtList::gui_items", "GUI side used outside the GUI thread");
+        Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRtList::gui_items", "GUI side used outside the GUI thread");
         return m_guiItems;
     }
 
-    void add(T* item, TRtTransaction& transaction)
+    void add(T* item, TRealTimeTransaction& transaction)
     {
         m_guiItems.append(item);
         sort();
         m_snapshot.mark_changed(transaction);
     }
 
-    void remove(T* item, TRtTransaction& transaction)
+    void remove(T* item, TRealTimeTransaction& transaction)
     {
         m_guiItems.removeAll(item);
         m_snapshot.mark_changed(transaction);
     }
 
     // Call after the sort order of items changed, e.g. a clip moved
-    void resort(TRtTransaction& transaction)
+    void resort(TRealTimeTransaction& transaction)
     {
         sort();
         m_snapshot.mark_changed(transaction);
@@ -94,5 +94,5 @@ private:
 
     QList<T*>                         m_guiItems;
     LessThan                          m_lessThan;
-    TRtSnapshot<std::vector<T*>>      m_snapshot;
+    TRealTimeSnapshot<std::vector<T*>>      m_snapshot;
 };

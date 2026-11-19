@@ -23,7 +23,7 @@
 #include "TInformUser.h"
 #include "TPeakCache.h"
 #include "TProject.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "TSession.h"
 #include "TTimeLineRuler.h"
 #include "TWaveform.h"
@@ -104,7 +104,7 @@ struct Calls
     const TAudioRecorder* recorderGiven{nullptr};
     QString fileOpened;
     bool openResult{true};
-    TRtTransaction* transaction{nullptr};
+    TRealTimeTransaction* transaction{nullptr};
 };
 
 static TTakeClipCreator creator_for(Calls& calls)
@@ -127,7 +127,7 @@ static TTakeClipCreator creator_for(Calls& calls)
             calls.fileOpened = fileName;
             return calls.openResult;
         },
-        .takeWritten = [&calls](TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction) {
+        .takeWritten = [&calls](TAudioClip* clip, TBufferedAudioStreamReader* source, TRealTimeTransaction& transaction) {
             calls.log << QStringLiteral("written %1 %2")
                              .arg(clip == Clip ? "clip" : "other", source == Source ? "source" : "other");
             calls.transaction = &transaction;
@@ -208,7 +208,7 @@ int main(int argc, char** argv)
             const bool opened = take->open_file();
             check(!opened && calls.fileOpened == take->recorder()->file_name(), "open_file(): the creator opens the recorder's file");
             {
-                TRtTransaction transaction;
+                TRealTimeTransaction transaction;
                 take->take_written(transaction);
                 check(calls.transaction == &transaction, "take_written(): in the caller's transaction");
             }

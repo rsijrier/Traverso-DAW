@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include <QObject>
 
@@ -18,7 +18,7 @@
 // What it is for: "once the audio thread let go of it". For example: end a
 // writer's input once no recorder writes into it any more. It is the one way
 // to say that from inside a transaction: the Hoppy pattern
-// (doc/design/realtime-audio-path.md, 2.3). No step class of your own.
+// (doc/design/realtime-audio-path.md, 2.3). No change class of your own.
 //
 // How it reads at the call site, in the order it runs:
 //
@@ -38,12 +38,12 @@
 //     worker.
 //
 // What the work may capture: pointers to objects of the real-time path. The
-// deletion contract (TRtStep, TRtTransaction.h) keeps them alive until the
+// deletion contract (TRealTimeChange, TRealTimeTransaction.h) keeps them alive until the
 // work ran.
 //
 // How it works: each call makes a small publishable on the heap
 // (TRtAfterRealTimeWork) that joins the transaction. At the commit it hands
-// its work to its step (TRtAfterRealTimeStep) and deletes itself. The step
+// its work to its change (TRtAfterRealTimeStep) and deletes itself. The change
 // does nothing in the real-time thread. The worker deletes it after
 // real-time; its destructor runs the io work there, or posts the GUI work to
 // the owner (context).
@@ -55,20 +55,20 @@ public:
     // GUI thread. work runs in context's thread (the GUI) after real-time;
     // context is the owner. If it is deleted after the call was posted, Qt
     // drops the call
-    static void add(TRtTransaction& transaction, QObject* context, std::function<void()> work);
+    static void add(TRealTimeTransaction& transaction, QObject* context, std::function<void()> work);
 
     // GUI thread. After real-time the worker calls (item->*function)() for
     // each item, in order: only for functions documented as "any thread"
     template <class Item>
-    static void add_io(TRtTransaction& transaction, std::vector<Item*> items, void (Item::*function)());
+    static void add_io(TRealTimeTransaction& transaction, std::vector<Item*> items, void (Item::*function)());
 
 private:
     // inWorker runs in the message queue's worker after real-time
-    static void join(TRtTransaction& transaction, std::function<void()> inWorker);
+    static void join(TRealTimeTransaction& transaction, std::function<void()> inWorker);
 };
 
 template <class Item>
-void TRtAfterRealTime::add_io(TRtTransaction& transaction, std::vector<Item*> items, void (Item::*function)())
+void TRtAfterRealTime::add_io(TRealTimeTransaction& transaction, std::vector<Item*> items, void (Item::*function)())
 {
     join(transaction, [items = std::move(items), function]() {
         for (Item* item : items) {
@@ -78,15 +78,15 @@ void TRtAfterRealTime::add_io(TRtTransaction& transaction, std::vector<Item*> it
 }
 
 // The publishable one call of TRtAfterRealTime makes. Not for direct use
-class TRtAfterRealTimeWork final : public TRtPublishable
+class TRtAfterRealTimeWork final : public TRealTimePublishable
 {
 private:
     friend class TRtAfterRealTime;
 
     explicit TRtAfterRealTimeWork(std::function<void()> inWorker) : m_inWorker(std::move(inWorker)) {}
-    // Called once, at the commit: hands the work to its step and deletes
-    // this publishable (TRtTransaction::commit() allows that)
-    std::unique_ptr<TRtStep> create_publish_step() override;
+    // Called once, at the commit: hands the work to its change and deletes
+    // this publishable (TRealTimeTransaction::commit() allows that)
+    std::unique_ptr<TRealTimeChange> create_change() override;
 
     std::function<void()> m_inWorker;
 };

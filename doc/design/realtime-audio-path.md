@@ -81,7 +81,7 @@ path: every structure the audio thread reads answers one question.
 | Call graph | Whom do I call? | The track | The recorder comes or goes |
 | Clip schedule | Whose turn is it now? | The track (`m_rtClipSchedule`, from `m_clips`) | A clip comes, goes, or moves, or starts or stops playing (a finished take, a drag without SyncDuringDrag) |
 | ProcessView | Where am I in time, and which part of my source plays? | The clip | Its position or source range changes |
-| `TRtAtomic` | What is this value now (gain, pan, mute target)? | The node | The user turns a knob or toggles |
+| `TRealTimeAtomic` | What is this value now (gain, pan, mute target)? | The node | The user turns a knob or toggles |
 
 Consequences:
 - Each change is a new snapshot; what the audio thread sees is never
@@ -94,8 +94,8 @@ Consequences:
 - Lifetime (Remon calls it rule 6; written out here 2026-11-13): whatever a
   published pointer points to stays alive until the audio thread no longer
   sees that snapshot; and whatever is still in an open transaction may die
-  before the commit: it deregisters itself (`~TRtPublishable()` withdraws
-  it from the outermost open `TRtTransaction`, GUI thread), and what it
+  before the commit: it deregisters itself (`~TRealTimePublishable()` withdraws
+  it from the outermost open `TRealTimeTransaction`, GUI thread), and what it
   changed is not published.
 - The call graph answered two questions until step 5 of `timeline-index`
   (`TAudioTrack::build_process_callbacks()` held every clip and was
@@ -107,7 +107,7 @@ Consequences:
 ### 2.2 The ProcessView convention (2026-11-12)
 
 What the audio thread reads of an object's own state is a nested plain
-struct of that object, its `ProcessView`, held in a `TRtValue` and
+struct of that object, its `ProcessView`, held in a `TRealTimeValue` and
 published in the transaction of the user action. The audio thread reads it
 once per cycle and nothing else of that state; the GUI keeps its own
 fields (a `TLocation`, signals) as before.
@@ -121,13 +121,13 @@ struct ProcessView
 {
     TClipPlacement placement;  // T146: the source and the fade ranges
 };
-TRtValue<ProcessView> m_processView;
+TRealTimeValue<ProcessView> m_processView;
 ```
 
 - One publish path: `TAudioClip::publish_process_view()`, called by
   `location_set()` (which `set_placement()`, the one position setter, ends
   in) and by the drop
-  (`set_as_moving(false)`). It opens a `TRtTransaction`, which joins the
+  (`set_as_moving(false)`). It opens a `TRealTimeTransaction`, which joins the
   one of the user action, so an edit of several values (both edges of a cut,
   `TAudioClip::move_shared_edge()`; the source start and the start at a left edge)
   lands in one cycle.
@@ -141,7 +141,7 @@ TRtValue<ProcessView> m_processView;
   arguments: `TFadeCurve::process(context, clipStart, clipEnd)` reads
   nothing of the clip.
 - Not in it: what has another owner or another question. The gain, pan and
-  mute target are `TRtAtomic`s of the node (T145 for the gain); the read
+  mute target are `TRealTimeAtomic`s of the node (T145 for the gain); the read
   source (T146); the stream reader's window, read by the DiskIO thread
   (T147).
 - Copying the view inline into the clip instead of a snapshot: only after
@@ -156,7 +156,7 @@ read scheduler, ending a writer's input, freeing what the audio thread used.
 The mechanism exists; use it. Do not build a second one. Pattern name:
 Hoppy (the round trip GUI, audio thread, worker, and back to the GUI or on
 to an io-scheduler). Versions that went because of this:
-`TRtTransaction::after_applied()` (T138, built 2026-11-14, removed
+`TRealTimeTransaction::after_applied()` (T138, built 2026-11-14, removed
 2026-11-15), a `when_applied()` (proposed 2026-11-16), a member box per
 owner (proposed 2026-11-17), the first design's `delete_after_swap()`
 (2026-10-13, never built).
@@ -176,7 +176,7 @@ implementation fact: the queue's worker thread.
 Why "after" holds: the queues are first in, first out. The worker gets an
 event only after the audio thread ran it, in the order of posting.
 
-Inside a `TRtTransaction`: the box, `TRtAfterRealTime` (two static
+Inside a `TRealTimeTransaction`: the box, `TRtAfterRealTime` (two static
 functions, `TRtAfterRealTime.h`).
 - `TRtAfterRealTime::add(transaction, owner, work)`: work runs in the
   owner's thread (the GUI), as a queued call to the owner, once the
@@ -187,17 +187,17 @@ functions, `TRtAfterRealTime.h`).
   GUI: such work does not wait for the GUI event loop. A member function,
   not a free lambda, so no GUI code ends up in the worker.
 - Each call makes a small publishable on the heap that joins the
-  transaction; at the commit it hands its work to its step and deletes
-  itself. The step does nothing in the real-time thread and runs the work
+  transaction; at the commit it hands its work to its change and deletes
+  itself. The change does nothing in the real-time thread and runs the work
   when the worker deletes it.
 - User: `TRecordingSession::detach_running_takes()` ends the writers'
   input with `add_io(..., &TBufferedAudioStreamWriter::end_input)`.
 
-`TRtStep` is closed: its constructor is private, and only `TRtSnapshot`
-(`SwapStep`), `TRtAtomic` (`StoreStep`) and the box's step
-(`TRtAfterRealTimeStep`) may make one. A new step class does not compile;
+`TRealTimeChange` is closed: its constructor is private, and only `TRealTimeSnapshot`
+(`SwapChange`), `TRealTimeAtomic` (`StoreChange`) and the box's change
+(`TRtAfterRealTimeStep`) may make one. A new change class does not compile;
 adding one is Remon's decision. The tests reach it through
-`TRtStepTestAccess`, declared in `TRtTransaction.h` and defined in the
+`TRealTimeChangeTestAccess`, declared in `TRealTimeTransaction.h` and defined in the
 tests only.
 
 After the transaction closed: a plain event whose `afterRealTime` does the
@@ -207,7 +207,7 @@ What the worker may do: free plain memory, emit a signal or make a queued
 call to a GUI object, and call a function documented as "any thread". It never calls GUI or model functions itself, and never deletes a
 QObject of the GUI thread.
 
-The deletion contract (`TRtStep`): an object in the real-time path is
+The deletion contract (`TRealTimeChange`): an object in the real-time path is
 deleted only after real-time, after the batch that took it out of the audio
 thread came back. So what the work captures is alive when it runs: the
 queue is first in, first out. Closing a project is one final transaction;
@@ -215,11 +215,11 @@ after it came back, the GUI deletes the tree. The first path that frees an
 object on its own gets an assert.
 
 The rules:
-- Never post an event of your own while a `TRtTransaction` is open: only
+- Never post an event of your own while a `TRealTimeTransaction` is open: only
   the outermost commit posts, later, so the event would overtake the batch.
 - `afterRealTime` can be dropped, in theory: when the worker's queue is
   full, the audio thread drops it rather than wait, and counts it
-  (`queueOverflowDetected()`). Then the batch's steps are not deleted and
+  (`queueOverflowDetected()`). Then the batch's changes are not deleted and
   their work does not run. In practice not: the worker would have to stall
   for seconds. Waiting instead would make the audio thread wait for the
   worker.

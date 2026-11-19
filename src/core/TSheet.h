@@ -43,7 +43,7 @@ class TRecordingSession;
 struct TRecordingServices;
 struct TTakeContext;
 struct TRecordingSettings;
-class TRtTransaction;
+class TRealTimeTransaction;
 class TIOScheduler;
 class TAudioClipManager;
 class TAudioDeviceClient;

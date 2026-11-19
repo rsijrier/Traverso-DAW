@@ -4,7 +4,7 @@
 */
 
 #include "TAddRemoveCommand.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 TAddRemoveCommand::TAddRemoveCommand(
     TContextItem* parent,
@@ -29,8 +29,8 @@ TAddRemoveCommand::TAddRemoveCommand(TContextItem* parent,
                                      const QString& des)
     : TCommand(parent, des)
     , m_parentItem(item)
-    , m_doMethod([doMethod]() { TRtTransaction transaction; doMethod(transaction); })
-    , m_undoMethod([undoMethod]() { TRtTransaction transaction; undoMethod(transaction); })
+    , m_doMethod([doMethod]() { TRealTimeTransaction transaction; doMethod(transaction); })
+    , m_undoMethod([undoMethod]() { TRealTimeTransaction transaction; undoMethod(transaction); })
 {
     if (!historable) {
         set_do_not_push_to_historystack();

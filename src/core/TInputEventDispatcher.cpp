@@ -30,7 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TCommandPlugin.h"
 #include "TShortCut.h"
 #include "TShortCutFunction.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "TShortCutManager.h"
 #include "TConfig.h"
 #include "TTimeRef.h"
@@ -775,7 +775,7 @@ void TInputEventDispatcher::finish_hold()
     // Finishing or cancelling a hold can change real-time state before the
     // command or controller produces its undo step (e.g. clips that stop
     // moving), publish all of it as one event.
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
 
     m_holdEventKeyValue = NO_HOLD_EVENT;
     clear_hold_modifier_keys();

@@ -15,8 +15,8 @@
 //
 // Not checked here:
 //   - which clips the track puts in (build_rt_clip_schedule());
-//   - the transaction and the audio thread applying it (TRtSnapshot,
-//     TRtTransaction);
+//   - the transaction and the audio thread applying it (TRealTimeSnapshot,
+//     TRealTimeTransaction);
 //   - the real TAudioClip and TAudioTrack (T140, the core headless).
 
 #include "TClipSchedule.h"

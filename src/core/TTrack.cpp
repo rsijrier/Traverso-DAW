@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TTrack.h"
 #include "TObjectFactory.h"
 #include "TPortNames.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include "AudioBus.h"
 #include "TAudioDevice.h"
@@ -151,7 +151,7 @@ int TTrack::set_state( const QDomNode & node )
         // project loads, the outermost one is the transaction TProjectManager
         // opens around the load, so the sends reach the audio thread with the
         // whole project in one event. Otherwise this one publishes them.
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
 
         QDomNode sendNode = sendsNode.firstChild();
         while (!sendNode.isNull()) {
@@ -250,14 +250,14 @@ int TTrack::get_sort_index( ) const
 // The base always sets it; TAudioTrack refuses during its take
 bool TTrack::add_input_bus(AudioBus *bus)
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     set_input_bus(bus, transaction);
     return true;
 }
 
 // The audio thread sees the new bus when the transaction is applied, at the
 // start of a process cycle; the GUI sees it at once
-void TTrack::set_input_bus(AudioBus* bus, TRtTransaction& transaction)
+void TTrack::set_input_bus(AudioBus* bus, TRealTimeTransaction& transaction)
 {
     m_inputBus.set(bus, transaction);
     emit routingConfigurationChanged();
@@ -277,7 +277,7 @@ void TTrack::add_default_post_send()
     Q_ASSERT(master);
     TSend* send = project->objects().make<TSend>(this, master->object_id(), master->get_process_bus());
     send->set_type(TSend::POSTSEND);
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     private_add_post_send(send, transaction);
 }
 
@@ -307,7 +307,7 @@ void TTrack::add_post_send(TrackId target)
     postSend->set_type(TSend::POSTSEND);
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         private_add_post_send(postSend, transaction);
     }
 
@@ -329,7 +329,7 @@ void TTrack::add_post_send(AudioBus* port)
     postSend->set_type(TSend::POSTSEND);
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         private_add_post_send(postSend, transaction);
     }
 
@@ -363,7 +363,7 @@ void TTrack::add_pre_send(TrackId target)
     preSend->set_type(TSend::PRESEND);
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         private_add_pre_send(preSend, transaction);
     }
 
@@ -385,7 +385,7 @@ void TTrack::add_pre_send(AudioBus* port)
     preSend->set_type(TSend::PRESEND);
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         private_add_pre_send(preSend, transaction);
     }
 
@@ -405,7 +405,7 @@ void TTrack::remove_post_sends(const QList<SendId>& sendIds)
     }
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         for(TSend* send : sendsToBeRemoved) {
             private_remove_post_send(send, transaction);
         }
@@ -417,7 +417,7 @@ void TTrack::remove_post_sends(const QList<SendId>& sendIds)
 void TTrack::remove_post_send(TSend *send)
 {
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         private_remove_post_send(send, transaction);
     }
 
@@ -430,7 +430,7 @@ void TTrack::remove_all_post_sends()
     const QList<TSend*> sends = m_postSends.gui_items();
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         for (TSend* send : sends) {
             private_remove_post_send(send, transaction);
         }
@@ -452,7 +452,7 @@ void TTrack::remove_pre_sends(const QList<SendId>& sendIds)
     }
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         for(TSend* send : sendsToBeRemoved) {
             private_remove_pre_send(send, transaction);
         }
@@ -490,22 +490,22 @@ bool TTrack::send_closes_loop(TrackId target)
     return TRoutingGraph::closes_loop(object_id(), target, targetsOf);
 }
 
-void TTrack::private_add_post_send(TSend* postSend, TRtTransaction& transaction)
+void TTrack::private_add_post_send(TSend* postSend, TRealTimeTransaction& transaction)
 {
     m_postSends.add(postSend, transaction);
 }
 
-void TTrack::private_remove_post_send(TSend* postSend, TRtTransaction& transaction)
+void TTrack::private_remove_post_send(TSend* postSend, TRealTimeTransaction& transaction)
 {
     m_postSends.remove(postSend, transaction);
 }
 
-void TTrack::private_remove_pre_send(TSend* preSend, TRtTransaction& transaction)
+void TTrack::private_remove_pre_send(TSend* preSend, TRealTimeTransaction& transaction)
 {
     m_preSends.remove(preSend, transaction);
 }
 
-void TTrack::private_add_pre_send(TSend* preSend, TRtTransaction& transaction)
+void TTrack::private_add_pre_send(TSend* preSend, TRealTimeTransaction& transaction)
 {
     m_preSends.add(preSend, transaction);
 }

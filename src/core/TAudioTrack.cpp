@@ -171,7 +171,7 @@ int TAudioTrack::set_state( const QDomNode & node )
     }
 
     // Loading a project, publish all clips of this track as one event
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     apply_clip_mutation(clipsToAdd, {}, transaction);
 
     return 1;
@@ -208,7 +208,7 @@ int TAudioTrack::next_take_number()
     return ++m_numtakes;
 }
 
-void TAudioTrack::start_take(TAudioRecorder* recorder, TRtTransaction& transaction)
+void TAudioTrack::start_take(TAudioRecorder* recorder, TRealTimeTransaction& transaction)
 {
     Q_ASSERT(recorder && !m_recorder);
     m_recorder = recorder;
@@ -216,7 +216,7 @@ void TAudioTrack::start_take(TAudioRecorder* recorder, TRtTransaction& transacti
     emit recordingTakeChanged();
 }
 
-void TAudioTrack::stop_take(TRtTransaction& transaction)
+void TAudioTrack::stop_take(TRealTimeTransaction& transaction)
 {
     m_recorder = nullptr;
     build_process_callbacks(transaction);
@@ -386,7 +386,7 @@ TAudioClip* TAudioTrack::get_clip_starting_at(const TTimeRef& t) const
     return m_clips.starting_at(t);
 }
 
-void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transaction)
+void TAudioTrack::clip_position_changed(TAudioClip* clip, TRealTimeTransaction& transaction)
 {
     // The one gate for a clip whose track is set but which is not on it
     if (m_clips.contains(clip)) {
@@ -397,12 +397,12 @@ void TAudioTrack::clip_position_changed(TAudioClip* clip, TRtTransaction& transa
     }
 }
 
-void TAudioTrack::clip_playability_changed(TRtTransaction& transaction)
+void TAudioTrack::clip_playability_changed(TRealTimeTransaction& transaction)
 {
     clips_changed(transaction);
 }
 
-void TAudioTrack::clips_changed(TRtTransaction& transaction)
+void TAudioTrack::clips_changed(TRealTimeTransaction& transaction)
 {
     m_rtClipSchedule.mark_changed(transaction);
 }
@@ -444,7 +444,7 @@ int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
 }
 
 void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
-                                      TRtTransaction& transaction)
+                                      TRealTimeTransaction& transaction)
 {
     for (auto* clip : clipsToRemove) {
         m_clips.remove(clip);
@@ -463,7 +463,7 @@ void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, cons
     }
 }
 
-void TAudioTrack::build_process_callbacks(TRtTransaction& transaction)
+void TAudioTrack::build_process_callbacks(TRealTimeTransaction& transaction)
 {
     std::vector<TProcessCallBack> callbacks;
     callbacks.reserve(2);

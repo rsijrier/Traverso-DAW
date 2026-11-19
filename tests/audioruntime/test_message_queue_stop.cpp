@@ -15,7 +15,7 @@
 #include "TAudioDeviceSetup.h"
 #include "TAudioThreadMessageQueue.h"
 #include "TRtAfterRealTime.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -65,7 +65,7 @@ int main(int argc, char** argv)
         device.shutdown();
     }
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         TRtAfterRealTime::add_io(transaction, std::vector<Item*>{&item}, &Item::end);
     }
 

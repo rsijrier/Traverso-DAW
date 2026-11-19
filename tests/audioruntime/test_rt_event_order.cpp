@@ -3,17 +3,17 @@
 
 // Headless test of the event order through the message queue: an event
 // posted after a transaction closed comes after that transaction's batch,
-// in the audio thread (its task sees the steps applied) and in the worker
+// in the audio thread (its task sees the changes applied) and in the worker
 // (its callback runs after the batch's), and a signal its callback emits
 // reaches a slot in the GUI thread, queued, in the order of the events.
 // Also when the transaction was nested: the event follows the outermost
-// commit. With the Dummy driver, so the steps are applied as in the
+// commit. With the Dummy driver, so the changes are applied as in the
 // application.
 
 #include "TAudioDevice.h"
 #include "TAudioDeviceSetup.h"
 #include "TAudioThreadMessageQueue.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -40,30 +40,30 @@ static std::atomic<int> s_applied{0};
 static std::atomic<int> s_order{0};
 static std::atomic<int> s_batchDone{0};
 
-// A step that counts its apply; the worker deletes it with its batch, which
+// A change that counts its apply; the worker deletes it with its batch, which
 // is the batch's callback
-// The tests' way into the closed TRtStep (TRtTransaction.h): defined here
-// only, so the application cannot make a step of its own
-class TRtStepTestAccess : public TRtStep
+// The tests' way into the closed TRealTimeChange (TRealTimeTransaction.h): defined here
+// only, so the application cannot make a change of its own
+class TRealTimeChangeTestAccess : public TRealTimeChange
 {
 protected:
-    TRtStepTestAccess() = default;
+    TRealTimeChangeTestAccess() = default;
 };
 
-class CountingStep final : public TRtStepTestAccess
+class CountingChange final : public TRealTimeChangeTestAccess
 {
 public:
-    ~CountingStep() override { s_batchDone.store(s_order.fetch_add(1) + 1); }
+    ~CountingChange() override { s_batchDone.store(s_order.fetch_add(1) + 1); }
     void apply_in_audio_thread() T_REALTIME_SAFE override { s_applied.fetch_add(1); }
 };
 
-class CountingPublishable final : public TRtPublishable
+class CountingPublishable final : public TRealTimePublishable
 {
 public:
-    void change(TRtTransaction& transaction) { publish_in(transaction); }
+    void change(TRealTimeTransaction& transaction) { publish_in(transaction); }
 
 private:
-    std::unique_ptr<TRtStep> create_publish_step() override { return std::make_unique<CountingStep>(); }
+    std::unique_ptr<TRealTimeChange> create_change() override { return std::make_unique<CountingChange>(); }
 };
 
 // The GUI-thread object the worker's callbacks emit on, as the recording
@@ -136,37 +136,37 @@ int main(int argc, char** argv)
     Receiver receiver;
     CountingPublishable publishable;
 
-    // One transaction, then an event: the event's task sees the step, its
+    // One transaction, then an event: the event's task sees the change, its
     // callback runs after the batch's, its signal reaches the GUI
     {
         Seen seen;
         {
-            TRtTransaction transaction;
+            TRealTimeTransaction transaction;
             publishable.change(transaction);
         }
         post_after(receiver, seen, 1);
         check(wait_for(app, [&] { return receiver.numbers.size() == 1; }), "one transaction: the signal arrives");
-        check(seen.appliedInTask.load() == 1, "one transaction: the event's task runs after the step");
+        check(seen.appliedInTask.load() == 1, "one transaction: the event's task runs after the change");
         check(seen.callbackOrder.load() > s_batchDone.load() && s_batchDone.load() > 0,
               "one transaction: the event's callback runs after the batch's");
         check(receiver.guiThread, "one transaction: the slot runs in the GUI thread");
     }
 
     // Nested: the event posted after the outermost closed follows the
-    // outer's later step too
+    // outer's later change too
     {
         Seen seen;
         {
-            TRtTransaction outer;
+            TRealTimeTransaction outer;
             {
-                TRtTransaction inner;
+                TRealTimeTransaction inner;
                 publishable.change(inner);
             }
             publishable.change(outer);
         }
         post_after(receiver, seen, 2);
         check(wait_for(app, [&] { return receiver.numbers.size() == 2; }), "nested: the signal arrives");
-        check(seen.appliedInTask.load() == 2, "nested: the event's task runs after the outermost commit's step");
+        check(seen.appliedInTask.load() == 2, "nested: the event's task runs after the outermost commit's change");
         check(seen.callbackOrder.load() > s_batchDone.load(), "nested: the event's callback runs after the batch's");
     }
 
@@ -180,7 +180,7 @@ int main(int argc, char** argv)
         check(receiver.numbers == std::vector<int>({1, 2, 3, 4}), "the slots run in the order of the events");
     }
 
-    check(!TRtTransaction::is_open(), "no transaction left open");
+    check(!TRealTimeTransaction::is_open(), "no transaction left open");
 
     if (failures) {
         std::printf("%d check(s) failed\n", failures);

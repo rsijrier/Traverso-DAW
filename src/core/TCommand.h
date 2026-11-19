@@ -25,7 +25,7 @@
 #include <QObject>
 #include <QUndoCommand>
 
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 class TContextItem;
 class TContextPointer;
@@ -60,10 +60,10 @@ public:
     virtual bool supportsEnterFinishesHold() const { return true; }
     virtual bool wants_cursor_position_to_be_restored() const { return false; }
 
-    // Run in a TRtTransaction, so all real-time changes of one command are
+    // Run in a TRealTimeTransaction, so all real-time changes of one command are
     // published to the audio thread as a single event.
-    void undo() override { TRtTransaction transaction; undo_action(); }
-    void redo() override { TRtTransaction transaction; do_action(); }
+    void undo() override { TRealTimeTransaction transaction; undo_action(); }
+    void redo() override { TRealTimeTransaction transaction; do_action(); }
 
     void set_valid(bool valid);
     void set_do_not_push_to_historystack();

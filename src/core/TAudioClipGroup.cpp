@@ -27,7 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TResourcesManager.h"
 #include "TSheet.h"
 #include "TAudioTrack.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include <QUndoCommand>
 #include <memory>
@@ -66,7 +66,7 @@ void TAudioClipGroup::move_to(int trackIndex, const TTimeRef &location)
 
     // Moving all clips, also to other tracks, is one real-time change. A move
     // only changes a clip's track, the clip manager keeps knowing the clip.
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
 
     for(auto& clip : m_clips) {
         if (trackIndexDelta != 0) {

@@ -15,36 +15,36 @@
 
 class QObject;
 
-class TRtTransaction;
+class TRealTimeTransaction;
 
 /**
- * @brief One change to apply in the audio thread as part of a TRtTransaction.
+ * @brief One change to apply in the audio thread as part of a TRealTimeTransaction.
  *
  * What it is for: carrying one change of a user action to the audio thread.
  *
  * Its life, in three threads:
  *   - made in the GUI thread, when the transaction commits
- *     (TRtPublishable::create_publish_step());
+ *     (TRealTimePublishable::create_change());
  *   - applied in the audio thread, at the start of a cycle
  *     (apply_in_audio_thread());
  *   - deleted in the message queue's worker thread, after the audio thread
  *     applied the whole batch (the batch's afterRealTime,
- *     TAudioThreadMessageQueueEvent). So a step may own memory that has to
+ *     TAudioThreadMessageQueueEvent). So a change may own memory that has to
  *     be freed once the audio thread no longer uses it.
  *
- * Closed: TRtStep's constructor is private. Only these may make a step:
- *   - TRtSnapshot's SwapStep and TRtAtomic's StoreStep: they do work in the
+ * Closed: TRealTimeChange's constructor is private. Only these may make a change:
+ *   - TRealTimeSnapshot's SwapChange and TRealTimeAtomic's StoreChange: they do work in the
  *     audio thread.
- *   - The after real-time box's step (TRtAfterRealTimeStep,
+ *   - The after real-time box's change (TRtAfterRealTimeStep,
  *     TRtAfterRealTime.h): work that waits until the real-time thread is
  *     done. "Once the audio thread let go of it" is said with
- *     TRtAfterRealTime::add() or add_io(), never with a step class of its
+ *     TRtAfterRealTime::add() or add_io(), never with a change class of its
  *     own (the Hoppy pattern).
- * A new step class does not compile. Adding one is Remon's decision: second,
+ * A new change class does not compile. Adding one is Remon's decision: second,
  * third and fourth versions of this mechanism kept being written
- * (TRtTransaction::after_applied(), T138, and others) although the comments
+ * (a callback list on the transaction, T138, and others) although the comments
  * said it existed.
- * TRtStepTestAccess is the tests' way in: declared here, defined in the
+ * TRealTimeChangeTestAccess is the tests' way in: declared here, defined in the
  * tests only.
  *
  * The deletion contract: an object in the real-time path is deleted only
@@ -62,35 +62,35 @@ class TRtTransaction;
  * Breaking the contract is a design or implementation error, not a case to
  * handle.
  */
-class TRtStep
+class TRealTimeChange
 {
 public:
-    virtual ~TRtStep() = default;
+    virtual ~TRealTimeChange() = default;
 
     // Runs in the audio thread: no allocation, no freeing, no locks.
     virtual void apply_in_audio_thread() T_REALTIME_SAFE = 0;
 
 private:
-    TRtStep() = default;
+    TRealTimeChange() = default;
 
-    template <class T> friend class TRtSnapshot;
-    template <class T> friend class TRtAtomic;
+    template <class T> friend class TRealTimeSnapshot;
+    template <class T> friend class TRealTimeAtomic;
     friend class TRtAfterRealTimeStep;
-    friend class TRtStepTestAccess;
+    friend class TRealTimeChangeTestAccess;
 };
 
 /**
- * @brief Base class for state that a TRtTransaction publishes to the audio
- *        thread, see TRtList and TRtSnapshot.
+ * @brief Base class for state that a TRealTimeTransaction publishes to the audio
+ *        thread, see TRtList and TRealTimeSnapshot.
  */
-class TRtPublishable
+class TRealTimePublishable
 {
 public:
     // Takes itself out of the open transaction, if it is in one. So an object
-    // that dies before the commit is not asked for its step (that would be a
+    // that dies before the commit is not asked for its change (that would be a
     // use after free). GUI thread, like every transaction. A stop-gap for
-    // one path, which goes with T136 (TRtTransaction.cpp)
-    virtual ~TRtPublishable();
+    // one path, which goes with T136 (TRealTimeTransaction.cpp)
+    virtual ~TRealTimePublishable();
 
     // Used by debug assertions to check that each side is only used from its
     // own thread. Real-time safe: the audio thread's side asserts it too
@@ -98,13 +98,13 @@ public:
 
 protected:
     // GUI thread: publish this object's state when transaction ends.
-    void publish_in(TRtTransaction& transaction);
+    void publish_in(TRealTimeTransaction& transaction);
 
 private:
-    friend class TRtTransaction;
+    friend class TRealTimeTransaction;
 
-    // GUI thread: create the step that publishes the current state.
-    virtual std::unique_ptr<TRtStep> create_publish_step() = 0;
+    // GUI thread: create the change that publishes the current state.
+    virtual std::unique_ptr<TRealTimeChange> create_change() = 0;
 };
 
 /**
@@ -116,7 +116,7 @@ private:
  * It publishes when it goes out of scope.
  *
  *     {
- *         TRtTransaction transaction;
+ *         TRealTimeTransaction transaction;
  *         track->apply_clip_mutation(clipsToAdd, clipsToRemove, transaction);
  *     } // one event posted for everything changed above
  *
@@ -126,20 +126,20 @@ private:
  * the one of a command or hold it runs in.
  *
  * A publishable destroyed before the commit leaves the transaction
- * (~TRtPublishable()): what it changed is not published.
+ * (~TRealTimePublishable()): what it changed is not published.
  *
  * What must follow once the real-time thread applied a transaction (ending a
  * writer's input, freeing what it let go of):
  *   - from inside the transaction: TRtAfterRealTime::add() or
  *     TRtAfterRealTime::add_io() (TRtAfterRealTime.h), the Hoppy pattern.
- *     No step class of your own;
+ *     No change class of your own;
  *   - from outside, after the transaction closed: a plain event whose
  *     afterRealTime does it; the queue is first in, first out, so it comes
  *     after the batch (TAudioThreadMessageQueue).
  * Never post an event of your own while a transaction is open: it would
  * overtake that transaction's batch, which the outermost commit posts later.
  *
- * The deletion contract (TRtStep): an object in the real-time path is
+ * The deletion contract (TRealTimeChange): an object in the real-time path is
  * deleted only after real-time. Closing a project: one final transaction,
  * then the GUI deletes the tree. If the undo stack ever frees objects, that
  * free goes after real-time too. So what after real-time work captures is
@@ -150,14 +150,14 @@ private:
  * starts the dummy driver, TAudioDevice falls back to it), and while the
  * audio device switches drivers the next driver's thread applies it.
  */
-class TRtTransaction
+class TRealTimeTransaction
 {
 public:
-    TRtTransaction();
-    ~TRtTransaction();
+    TRealTimeTransaction();
+    ~TRealTimeTransaction();
 
-    TRtTransaction(const TRtTransaction&) = delete;
-    TRtTransaction& operator=(const TRtTransaction&) = delete;
+    TRealTimeTransaction(const TRealTimeTransaction&) = delete;
+    TRealTimeTransaction& operator=(const TRealTimeTransaction&) = delete;
 
     // Only on the stack, so it publishes when the change is done instead of
     // living on unnoticed
@@ -169,15 +169,15 @@ public:
     static bool is_open();
 
 private:
-    friend class TRtPublishable;
+    friend class TRealTimePublishable;
 
-    void publish_at_end(TRtPublishable* publishable);
+    void publish_at_end(TRealTimePublishable* publishable);
     // A publishable that dies while a transaction is open leaves it
-    static void withdraw(TRtPublishable* publishable);
+    static void withdraw(TRealTimePublishable* publishable);
     void commit();
 
-    TRtTransaction* outermost();
+    TRealTimeTransaction* outermost();
 
-    TRtTransaction*            m_outer{nullptr};
-    QList<TRtPublishable*>     m_toPublish;
+    TRealTimeTransaction*            m_outer{nullptr};
+    QList<TRealTimePublishable*>     m_toPublish;
 };

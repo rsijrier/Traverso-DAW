@@ -48,7 +48,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TRecordingSession.h"
 #include "TTakeName.h"
 #include "TPeakStream.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "TExportSpecification.h"
 #include "TIOScheduler.h"
 #include "TBufferedAudioStreamReader.h"
@@ -95,7 +95,7 @@ TSheet::TSheet(SongId id, TProject* project, int numtracks)
 
     init();
 
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
 
     // A new song's master sends to the project's master
     m_masterOutBusTrack->add_default_post_send();
@@ -223,7 +223,7 @@ int TSheet::set_state( const QDomNode & node )
     PENTER;
 
     // All tracks and clips of the sheet reach the audio thread as one change
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
 
     QDomNode propertiesNode = node.firstChildElement("Properties");
     QDomElement e = propertiesNode.toElement();
@@ -817,7 +817,7 @@ int TSheet::transport_control(TTransportControl *transportControl) T_REALTIME_SA
                 // so we delegate the prepare_recording() function call via a
                 // RT thread save signal!
                 Q_ASSERT(transportControl->is_realtime());
-                Q_ASSERT(!TRtPublishable::is_gui_thread());
+                Q_ASSERT(!TRealTimePublishable::is_gui_thread());
                 tsmp().post_after_real_time(TAudioThreadMessageQueueEvent{
                     .rtTask = nullptr,
                     .afterRealTime = [this]() { emit prepareRecording(); }
@@ -876,7 +876,7 @@ void TSheet::initiate_seek_start(TTimeRef location) T_REALTIME_SAFE
 //
 void TSheet::rt_inititate_seek() T_REALTIME_SAFE
 {
-    Q_ASSERT(!TRtPublishable::is_gui_thread());
+    Q_ASSERT(!TRealTimePublishable::is_gui_thread());
 
     if (is_transport_rolling()) {
         m_resumeTransport = true;
@@ -1022,10 +1022,10 @@ TRecordingServices TSheet::recording_services()
             target.fileName = names.fileName;
             return TAudioTake::Failure::None;
         },
-        .startTake = [](TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction) {
+        .startTake = [](TAudioTrack* track, TAudioRecorder* recorder, TRealTimeTransaction& transaction) {
             track->start_take(recorder, transaction);
         },
-        .stopTake = [](TAudioTrack* track, TRtTransaction& transaction) { track->stop_take(transaction); },
+        .stopTake = [](TAudioTrack* track, TRealTimeTransaction& transaction) { track->stop_take(transaction); },
         .addTakes = [this](const QList<TAudioClip*>& clips) {
             // The recording's undo step, as before 2026-10-18: pushed at the
             // start, the push applies it
@@ -1061,7 +1061,7 @@ TRecordingServices TSheet::recording_services()
             .openFile = [](TBufferedAudioStreamReader* source, const QString& fileName) {
                 return source->set_file(fileName) >= 0;
             },
-            .takeWritten = [](TAudioClip* clip, TBufferedAudioStreamReader* source, TRtTransaction& transaction) {
+            .takeWritten = [](TAudioClip* clip, TBufferedAudioStreamReader* source, TRealTimeTransaction& transaction) {
                 // The finished take plays: the clip reads its file, and its
                 // track's clip schedule takes it in
                 clip->take_file_written(source);
@@ -1282,7 +1282,7 @@ QUndoCommand* TSheet::create_command_mutate_clips(const QList<TAudioClip*>& clip
         }
     }
 
-    auto doAction = [mutationsPerTrack, clipManager](TRtTransaction& transaction) {
+    auto doAction = [mutationsPerTrack, clipManager](TRealTimeTransaction& transaction) {
         for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
             for (TAudioClip* oldClip : it.value().toRemove) {
                 clipManager->remove_clip(oldClip);
@@ -1300,7 +1300,7 @@ QUndoCommand* TSheet::create_command_mutate_clips(const QList<TAudioClip*>& clip
         }
     };
 
-    auto undoAction = [mutationsPerTrack, clipManager](TRtTransaction& transaction) {
+    auto undoAction = [mutationsPerTrack, clipManager](TRealTimeTransaction& transaction) {
         for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
             for (TAudioClip* newClip : it.value().toAdd) {
                 clipManager->remove_clip(newClip);

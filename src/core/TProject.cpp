@@ -49,7 +49,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TConfig.h"
 #include "TContextPointer.h"
 #include <TAddRemoveCommand.h>
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "FileHelpers.h"
 #include "TTimeLineRuler.h"
 #include "TBusTrack.h"
@@ -197,7 +197,7 @@ int TProject::create(int sheetcount, int numtracks)
         // around creating the project: a transaction opened while another one
         // is open hands its changes to the outermost one, which publishes all
         // of them as one event when it ends.
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         for (int i=0; i< sheetcount; i++) {
             TSheet* sheet = m_objects.make<TSheet>(this, numtracks);
             m_sheets.add(sheet, transaction);
@@ -481,7 +481,7 @@ int TProject::load(const QString& projectfile)
     QDomNode busTrackNode = busTracksNode.firstChild();
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
 
         while(!busTrackNode.isNull()) {
             TBusTrack* busTrack = m_objects.load<TBusTrack>(busTrackNode.toElement(), this, busTrackNode);
@@ -509,7 +509,7 @@ int TProject::load(const QString& projectfile)
             // the load: a transaction opened while another one is open hands
             // its changes to the outermost one, which publishes all of them as
             // one event when it ends.
-            TRtTransaction transaction;
+            TRealTimeTransaction transaction;
             m_sheets.add(sheet, transaction);
         }
 
@@ -1180,8 +1180,8 @@ TCommand* TProject::add_sheet(TSheet* sheet, bool historable)
         this,
         sheet,
         historable,
-        [this, sheet](TRtTransaction& transaction) { private_add_sheet(sheet, transaction); },
-        [this, sheet](TRtTransaction& transaction) { private_remove_sheet(sheet, transaction); },
+        [this, sheet](TRealTimeTransaction& transaction) { private_add_sheet(sheet, transaction); },
+        [this, sheet](TRealTimeTransaction& transaction) { private_remove_sheet(sheet, transaction); },
         tr("Sheet %1 added").arg(sheet->get_name())
         );
 }
@@ -1199,8 +1199,8 @@ TCommand* TProject::remove_sheet(TSheet* sheet, bool historable)
         this,
         sheet,
         historable,
-        [this, sheet](TRtTransaction& transaction) { private_remove_sheet(sheet, transaction); },
-        [this, sheet](TRtTransaction& transaction) { private_add_sheet(sheet, transaction); },
+        [this, sheet](TRealTimeTransaction& transaction) { private_remove_sheet(sheet, transaction); },
+        [this, sheet](TRealTimeTransaction& transaction) { private_add_sheet(sheet, transaction); },
         tr("Remove Sheet %1").arg(sheet->get_name())
         );
 }
@@ -1603,14 +1603,14 @@ void TProject::setup_default_hardware_buses()
     }
 }
 
-void TProject::private_add_sheet(TSheet* sheet, TRtTransaction& transaction)
+void TProject::private_add_sheet(TSheet* sheet, TRealTimeTransaction& transaction)
 {
     PENTER;
     m_sheets.add(sheet, transaction);
     emit sheetAdded(sheet);
 }
 
-void TProject::private_remove_sheet(TSheet* sheet, TRtTransaction& transaction)
+void TProject::private_remove_sheet(TSheet* sheet, TRealTimeTransaction& transaction)
 {
     PENTER;
     // remove_sheet() refuses it, and there is no undo or redo during a take

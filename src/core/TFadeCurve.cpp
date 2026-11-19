@@ -31,12 +31,12 @@ $Id: TFadeCurve.cpp,v 1.36 2008/11/07 10:43:08 r_sijrier Exp $
 #include "TAudioDevice.h"
 #include "AudioBus.h"
 #include "TFadeShape.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "Debugger.h"
 
 QStringList TFadeCurve::defaultShapes = QStringList() << "Fastest" << "Fast" << "Linear"  << "Slow" << "Slowest";
 
-TFadeCurve::TFadeCurve(CurveId id, TContextItem *parent, TRtTransaction& transaction)
+TFadeCurve::TFadeCurve(CurveId id, TContextItem *parent, TRealTimeTransaction& transaction)
     : TContextItem(parent)
     , m_objectId(id)
     , m_type(TObjectIds::subtype_of(id.tag()) == FadeInCurveSubtype ? FadeIn : FadeOut)
@@ -100,7 +100,7 @@ int TFadeCurve::set_state( const QDomNode & node )
     // The control points follow from the mode, bend and strength, the stored
     // ones are only written for older versions
 
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
 
     set_length(stored_length(e), transaction);
     solve_shape(transaction);
@@ -211,11 +211,11 @@ void TFadeCurve::set_shape(const QString& shapeName)
         this,
         nullptr,
         true,
-        [this, bend, strength](TRtTransaction& transaction) {
+        [this, bend, strength](TRealTimeTransaction& transaction) {
             set_bend_factor(bend, transaction);
             set_strength_factor(strength, transaction);
         },
-        [this, origBend, origStrength](TRtTransaction& transaction) {
+        [this, origBend, origStrength](TRealTimeTransaction& transaction) {
             set_bend_factor(origBend, transaction);
             set_strength_factor(origStrength, transaction);
         },
@@ -224,7 +224,7 @@ void TFadeCurve::set_shape(const QString& shapeName)
     emit stateChanged();
 }
 
-void TFadeCurve::solve_shape(TRtTransaction& transaction)
+void TFadeCurve::solve_shape(TRealTimeTransaction& transaction)
 {
     m_controlPoints = TFadeShape::control_points(m_type, m_mode, m_bendFactor, m_strenghtFactor);
     m_shape = TCurveSnapshot::create(TFadeShape::points(m_type, m_controlPoints), 1.0);
@@ -236,7 +236,7 @@ std::shared_ptr<const TFadeState> TFadeCurve::create_state() const
     return std::make_shared<TFadeState>(TFadeState{m_shape, m_length, m_bypass});
 }
 
-void TFadeCurve::set_length(const TTimeRef& length, TRtTransaction& transaction)
+void TFadeCurve::set_length(const TTimeRef& length, TRealTimeTransaction& transaction)
 {
     const TTimeRef newLength = (length < TTimeRef()) ? TTimeRef() : length;
 
@@ -250,7 +250,7 @@ void TFadeCurve::set_length(const TTimeRef& length, TRtTransaction& transaction)
     emit lengthChanged();
 }
 
-void TFadeCurve::set_bend_factor(float factor, TRtTransaction& transaction)
+void TFadeCurve::set_bend_factor(float factor, TRealTimeTransaction& transaction)
 {
     if (factor > 1.0)
         factor = 1.0;
@@ -263,7 +263,7 @@ void TFadeCurve::set_bend_factor(float factor, TRtTransaction& transaction)
     emit bendValueChanged();
 }
 
-void TFadeCurve::set_strength_factor(float factor, TRtTransaction& transaction)
+void TFadeCurve::set_strength_factor(float factor, TRealTimeTransaction& transaction)
 {
     if (factor > 1.0)
         factor = 1.0;
@@ -290,7 +290,7 @@ TCommand* TFadeCurve::set_mode( )
     }
 }
 
-void TFadeCurve::set_mode(int m, TRtTransaction& transaction)
+void TFadeCurve::set_mode(int m, TRealTimeTransaction& transaction)
 {
     m_mode = m;
     solve_shape(transaction);
@@ -338,7 +338,7 @@ TCommand* TFadeCurve::toggle_bypass( )
 {
     m_bypass = !m_bypass;
 
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     m_state.mark_changed(transaction);
 
     emit stateChanged();

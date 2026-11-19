@@ -47,7 +47,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include "TAudioDriver.h"
 #include "TAudioDeviceClient.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "TClock.h"
 #include "AudioChannel.h"
 #include "TAudioThreadMessageQueue.h"
@@ -888,7 +888,7 @@ float TAudioDevice::get_cpu_time( )
 void TAudioDevice::add_client( TAudioDeviceClient * client )
 {
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_clients.add(client, transaction);
     }
 
@@ -908,11 +908,11 @@ void TAudioDevice::remove_client( TAudioDeviceClient * client )
     // The removal has to reach the audio thread now: inside a transaction it
     // would wait for the outermost one to end, and the wait below would
     // return before the audio thread stopped using the client
-    Q_ASSERT_X(!TRtTransaction::is_open(), "TAudioDevice::remove_client",
-               "a client cannot be removed inside a TRtTransaction");
+    Q_ASSERT_X(!TRealTimeTransaction::is_open(), "TAudioDevice::remove_client",
+               "a client cannot be removed inside a TRealTimeTransaction");
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_clients.remove(client, transaction);
     }
 

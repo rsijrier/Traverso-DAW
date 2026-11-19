@@ -85,7 +85,7 @@ After the release, pulled by a use case
 | Area | Status | Branch | Design doc | Next step |
 |---|---|---|---|---|
 | Library split (support, dsp, audioruntime, audiofileio, waveform, ioscheduler) | done | master | — | T15: each lib and a headless test on its own |
-| RT state (TRtList, TRtValue, TRtTransaction, curves, fades, owners) | done | master (2026-10-14…17) | `rt-transaction-design` (agent notes; not in the repo) **(check)** | processing-node graph design (not now); JACK port lists with the JACK revision |
+| RT state (TRtList, TRealTimeValue, TRealTimeTransaction, curves, fades, owners) | done | master (2026-10-14…17) | `rt-transaction-design` (agent notes; not in the repo) **(check)** | processing-node graph design (not now); JACK port lists with the JACK revision |
 | DSP: buffer operations (portable and AVX2), `TGain`, `TFaderLaw`, `TDenormals`, `TCpuFeatures` | done | master (T52, T51 `28216d8e`; T20 `9ab838d7`) | `t20-buffer-operations-measurement.md` | denormals on ARM (FPCR.FZ, later); T15 |
 | Audio runtime: `TAudioDevice` races, ownership, the singletons | T58 step 2 done | master (`73dad650`, `02b39fcc`) | — | T59–T61; for the release T34, T41 |
 | Session log (TLog) | done | master (2026-10-17) | — | — |
@@ -483,17 +483,17 @@ Other open tasks:
   migration, `TCommand` to controllers, branch 3). `principles.md`: a
   user action that changes something the audio thread reads is one
   transaction, which a controller opens through an action scope named in
-  the edit domain, a thin wrapper around `TRtTransaction`. Not before:
+  the edit domain, a thin wrapper around `TRealTimeTransaction`. Not before:
   - the action scope comes with the first controller that changes
     something the audio thread reads;
-  - the places that use `TRtTransaction` directly move onto it as their
+  - the places that use `TRealTimeTransaction` directly move onto it as their
     commands become controllers, not as a separate pass: in
     `src/commands` `CommandGroup.cpp`, `Fade.cpp`, `MoveCurveNode.cpp`,
     `TAddRemoveCommand.h/.cpp`, `TFadeRangeCommand.cpp`;
   - `src/sheetcanvas/dialogs/AudioClipEditDialog.cpp` (six edits, each
     in its own transaction) and `src/traverso/TMainWindow.cpp` (the
     marker move of an import, through `TAddRemoveCommand`'s
-    `TRtTransaction&`): they move when their actions go through
+    `TRealTimeTransaction&`): they move when their actions go through
     controllers.
   Done when no file outside core and audioruntime includes a `TRt` type.
 - **T149 `TAudioTrack::get_end_location()`: the end of the clip that ends
@@ -613,12 +613,12 @@ Other open tasks:
   merged stack `audio-recorder` against master; Remon: one task; rank:
   Remon to place). Where an existing task covers a point, the point goes
   with it.
-  - The decision row "TRtSnapshot got a two-argument constructor with an
+  - The decision row "TRealTimeSnapshot got a two-argument constructor with an
     initial snapshot" is wrong: master had that constructor already; the
     branch reused it. A text fix in `doc/decisions.md`.
   - A group drag opens one transaction per clip at the start and at the
     drop (`TAudioClipGroup::set_as_moving()` calls each clip's, which
-    commits its own): one `TRtTransaction` at its top. Overlap: T92
+    commits its own): one `TRealTimeTransaction` at its top. Overlap: T92
     reimplements moving clips; do it there if T92 comes first.
   - Project files that are damaged or made by hand reach asserts or
     unbounded values: `length`/`sourcestart`/`trackstart` read unchecked
@@ -632,7 +632,7 @@ Other open tasks:
     user is T12 (the constructors private); the sends row has no ticket:
     the sends rebuild (T156), and it is a to-do, not code without a
     caller, so it leaves that table.
-  - `tests/audioruntime/test_rt_transaction.cpp`, the nested case: the
+  - `tests/audioruntime/test_realtime_transaction.cpp`, the nested case: the
     comment says `dies` is destroyed after the inner transaction closes;
     it is declared after it, so it is destroyed first. A comment fix.
   - Lambdas that capture by reference and change what they capture
@@ -770,7 +770,7 @@ Other open tasks:
   - Mute and solo: done (`TGainRamp` in `TAudioProcessingNode`, 20 ms;
     T142, `night/mute-ramp`). Start, stop and seek are T143.
   - Fader, still to do (Remon, 2026-11-14):
-    1. `GainEnvelope::m_gain` becomes a `TRtAtomic<float>`, read once per
+    1. `GainEnvelope::m_gain` becomes a `TRealTimeAtomic<float>`, read once per
        cycle. Today it is a plain float written by the GUI (`set_gain()`)
        and read in the audio thread (`process_gain()`, and the gain-zero
        check in `TAudioClip::process()`): the same race pan had (T145).
@@ -1980,7 +1980,7 @@ From the GPU waveform test program, clip edges in variant A (branch
     `tests/audioruntime/test_transport_order.cpp`. It brought regressions,
     each with a fix there or a point below: the GUI showed the old location
     for a cycle after a locate, and a stop sought back up to a buffer (fixed
-    in 9f6cf22c with a `TRtValue<LocateRequest>` the GUI shows while it is
+    in 9f6cf22c with a `TRealTimeValue<LocateRequest>` the GUI shows while it is
     pending); the toggle right after a stop posts a second stop (was T132);
     a second play or record press before the first start was applied
     (below).
@@ -2060,7 +2060,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   callers of `set_transport_location()` while recording (`TSheetView.cpp:839`,
   `TTransport`, `TTimeLineRulerView.cpp:234`). Overlap: T134 (the
   transport's requested state).
-- **T145 The gain as a `TRtAtomic<float>` in `TAudioProcessingNode`**
+- **T145 The gain as a `TRealTimeAtomic<float>` in `TAudioProcessingNode`**
   (Remon, 2026-11-12; the first of T145–T147; milestone: the clip's
   audio-thread fields, after `timeline-index`). An existing race, so a
   silent error: `TAudioClip::process()` and the tracks read the gain
@@ -2104,7 +2104,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   published in the transaction of `add_fade()`, instead of the `TRtList`
   `m_fades`. The list holds at most two fixed fades, next to the GUI
   pointers `m_fadeIn`/`m_fadeOut`. Each fade keeps its own
-  `TRtSnapshot<TFadeState>`: the fade owns its shape, and a shape change
+  `TRealTimeSnapshot<TFadeState>`: the fade owns its shape, and a shape change
   need not republish the clip's view. The fade values themselves cannot go
   into `ProcessView`: it must be trivially copyable and `TFadeState` holds
   a `shared_ptr`. Condition: a fade is never removed apart from its clip
@@ -2181,7 +2181,7 @@ From the GPU waveform test program, clip edges in variant A (branch
     node gets the bus as an argument (`apply_pan(context, bus)`). The node
     knows no owners; the context stays time and cycle; a bus track that
     recreates its bus is a structural change, so a new graph, no
-    `TRtValue` for the bus.
+    `TRealTimeValue` for the bus.
   The signatures on the audio path that are not yet
   `int process(TProcessContext&)` (2026-11-14), for the same session:
   - `TFadeCurve::process(context, clipStart, clipEnd)`: a fade becomes a
@@ -2293,7 +2293,7 @@ From the GPU waveform test program, clip edges in variant A (branch
   (`RunningTake`, `start_takes()`, `start_take()`, `detach_takes()`,
   `finish_take_files()`, `stop_takes_at_transport_stop()`, `split_takes()`,
   `finish_take()`, `close_running_takes()`) and by includes (`TSheet.cpp` 45
-  to 48: `TAudioRecorder.h`, `TPeakStream.h`, `TRtTransaction.h`;
+  to 48: `TAudioRecorder.h`, `TPeakStream.h`, `TRealTimeTransaction.h`;
   `TSheet.h` 10 to 11). The aim is fewer dependencies in each class, not
   more.
   Work order: `doc/design/recording-session-work-order.md` (2026-11-14),
@@ -2341,10 +2341,10 @@ From the GPU waveform test program, clip edges in variant A (branch
     `TSheet::start_recording()` makes the clip first and destroys it
     inside the open transaction when `start_take()` fails; since
     2026-11-13 the clip's publishables withdraw themselves from it
-    (`~TRtPublishable()`), so that is safe, but not the design.
+    (`~TRealTimePublishable()`), so that is safe, but not the design.
     When this is done, the withdrawal goes (Remon, 2026-11-14):
-    `~TRtPublishable()` calling `TRtTransaction::withdraw()`, and the test
-    `tests/audioruntime/test_rt_transaction.cpp`. It exists only for this
+    `~TRealTimePublishable()` calling `TRealTimeTransaction::withdraw()`, and the test
+    `tests/audioruntime/test_realtime_transaction.cpp`. It exists only for this
     one path (`destroy_clip()` from `start_recording()` is its only
     caller); it is a stop-gap, not a mechanism to build on. After its
     removal a publishable destroyed in an open transaction is a
@@ -2566,7 +2566,7 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     `T_BLOCKING_BY_DESIGN` exception; core and GUI: a reference through
     constructors); then the bridge goes.
   - `tsmp()` after it, by composition: the device owns its queue. Map
-    first who uses it directly and through `TRtTransaction`/`TRtList`; a
+    first who uses it directly and through `TRealTimeTransaction`/`TRtList`; a
     queue per device also gives tests a queue they apply on demand. Then a
     callback the audio thread posted that captures the device (`xrun()`'s
     `bufferUnderRun`) can no longer run after the device is gone: the

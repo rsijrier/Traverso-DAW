@@ -128,7 +128,7 @@ and after a seek.
   `audiodevice_params_changed()` (`:636`), `request_locate()` (the interim
   fix), the logs. The audio thread's own readers stay.
 - The interim fix on `audio-recorder` already carries the request as
-  `TRtValue<LocateRequest>` with a number (`TSession::m_requestedTransportLocation`);
+  `TRealTimeValue<LocateRequest>` with a number (`TSession::m_requestedTransportLocation`);
   what T134 adds is the answer: the audio thread publishes the number it
   took over in `TTransportPosition`, and `pending` ends there instead of in
   `seek_finished()`.
@@ -142,11 +142,11 @@ record mode, `m_readyToRecord` and `m_prepareRecording`.
 Options:
 
 - **(a) Record mode is requested state only.** The GUI writes it; the audio
-  thread reads an `TRtValue<bool>` copy (for JACK's `TransportStarting`,
+  thread reads an `TRealTimeValue<bool>` copy (for JACK's `TransportStarting`,
   `:814`). At a JACK stop the audio thread writes nothing; the GUI turns
   record mode off when it handles `transportStopped`, as the controller's
   stop does at its request. `m_readyToRecord` becomes the same kind (GUI
-  writes, `TRtValue` for the audio thread); `m_prepareRecording` the audio
+  writes, `TRealTimeValue` for the audio thread); `m_prepareRecording` the audio
   thread's only.
 - **(b) Requested and actual both.** The audio thread keeps an *actual*
   "recording" of its own and sets it false at the stop; the GUI turns its
@@ -176,7 +176,7 @@ thread would know at once, at the price of two record states).
 ### 2.5 How the existing design does this already
 
 - Requested state to the audio thread: the queue (since `audio-recorder`)
-  and `TRtValue` for a value both threads read.
+  and `TRealTimeValue` for a value both threads read.
 - Actual state to the GUI: `TRtTransportPosition`, a seqlock the audio
   thread publishes once per cycle.
 - Request and answer between threads: `TIOGroup::request_seek()` /
@@ -185,4 +185,4 @@ thread would know at once, at the price of two record states).
 - The audio thread polling for a state instead of waiting for the GUI:
   JACK's `TransportStarting` (`TSheet.cpp:810-812`).
 Nothing new is needed but the locate number in `TTransportPosition` (2.2)
-(the request itself is already a `TRtValue`, 2.4).
+(the request itself is already a `TRealTimeValue`, 2.4).

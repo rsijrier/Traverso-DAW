@@ -33,7 +33,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioDevice.h"
 #include "TResourcesManager.h"
 #include "TFadeCurve.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "TProjectManager.h"
 #include "TWaveform.h"
 #include "TProject.h"
@@ -133,7 +133,7 @@ int TAudioClip::set_state(const QDomNode& node)
         // the load (TSheet::set_state() opens one too, which joins it as well),
         // so the fades reach the audio thread with the whole project in one
         // event. When a clip is copied, this one publishes them.
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
 
         QDomElement fadeInNode = node.firstChildElement("FadeIn");
         if (!fadeInNode.isNull()) {
@@ -276,7 +276,7 @@ void TAudioClip::playability_changed()
 {
     if (m_track) {
         // Joins the transaction of a larger change, if one is open
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_track->clip_playability_changed(transaction);
     }
 }
@@ -296,7 +296,7 @@ void TAudioClip::set_left_edge(const TTimeRef &location)
 
 void TAudioClip::move_shared_edge(TAudioClip& left, TAudioClip& right, const TTimeRef& location)
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     left.set_right_edge(location);
     right.set_left_edge(location);
 }
@@ -381,7 +381,7 @@ void TAudioClip::location_set()
 void TAudioClip::publish_process_view()
 {
     // Joins the transaction of the user action when one is open
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     m_processView.set(ProcessView{placement()}, transaction);
     // The track's clip schedule in the same transaction: one user action,
     // one cycle. And the track's index (m_clips) back in order, unless the
@@ -393,7 +393,7 @@ void TAudioClip::publish_process_view()
 
 void TAudioClip::set_fade_in_length(const TTimeRef& length)
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     if (!m_fadeIn) {
         create_fade(TFadeCurve::FadeIn, transaction);
     }
@@ -402,7 +402,7 @@ void TAudioClip::set_fade_in_length(const TTimeRef& length)
 
 void TAudioClip::set_fade_out_length(const TTimeRef& length)
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     if (!m_fadeOut) {
         create_fade(TFadeCurve::FadeOut, transaction);
     }
@@ -533,7 +533,7 @@ TCommand* TAudioClip::lock()
 void TAudioClip::reset_fade_in()
 {
     if (m_fadeIn) {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_fadeIn->set_length(TTimeRef(), transaction);
     }
 }
@@ -541,7 +541,7 @@ void TAudioClip::reset_fade_in()
 void TAudioClip::reset_fade_out()
 {
     if (m_fadeOut) {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_fadeOut->set_length(TTimeRef(), transaction);
     }
 }
@@ -793,7 +793,7 @@ TFadeCurve * TAudioClip::get_fade_out()
     return m_fadeOut;
 }
 
-void TAudioClip::add_fade(TFadeCurve* fade, TRtTransaction& transaction)
+void TAudioClip::add_fade(TFadeCurve* fade, TRealTimeTransaction& transaction)
 {
     m_fades.add(fade, transaction);
 
@@ -806,7 +806,7 @@ void TAudioClip::add_fade(TFadeCurve* fade, TRtTransaction& transaction)
 
 // The fade, its first state and its place in the clip reach the audio thread
 // together, as part of transaction
-TFadeCurve* TAudioClip::create_fade(int fadeType, TRtTransaction& transaction)
+TFadeCurve* TAudioClip::create_fade(int fadeType, TRealTimeTransaction& transaction)
 {
     if (fadeType != TFadeCurve::FadeIn && fadeType != TFadeCurve::FadeOut) {
         PERROR("FadeType unknown");
@@ -840,7 +840,7 @@ void TAudioClip::set_as_moving(bool moving)
     // First, so the change of whether it plays and, on the drop, its new
     // position reach the audio thread together, also without an outer
     // transaction.
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     m_isMoving = moving;
     m_position.set_snappable(!m_isMoving);
     playability_changed();

@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TInputEventDispatcher.h"
 #include "TSession.h"
 #include "TAddRemoveCommand.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "GainEnvelope.h"
 #include "TInformUser.h"
 
@@ -40,7 +40,7 @@ TAudioPluginChain::TAudioPluginChain(TContextItem* parent, TSession* session)
     m_fader = new GainEnvelope(session);
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         private_add_plugin(m_fader, transaction);
     }
 
@@ -82,7 +82,7 @@ int TAudioPluginChain::set_state( const QDomNode & node )
 	// loads, the outermost one is the transaction TProjectManager opens around
 	// the load, so the plugins reach the audio thread with the whole project in
 	// one event. Otherwise this transaction is the outermost and publishes them.
-	TRtTransaction transaction;
+	TRealTimeTransaction transaction;
 	
 	while(!pluginNode.isNull()) {
 		if (pluginNode.toElement().attribute( "type", "") == "GainEnvelope") {
@@ -111,8 +111,8 @@ TCommand* TAudioPluginChain::add_plugin(TAudioPlugin * plugin, bool historable)
         this,
         plugin,
         historable,
-        [this, plugin](TRtTransaction& transaction) { private_add_plugin(plugin, transaction); },
-        [this, plugin](TRtTransaction& transaction) { private_remove_plugin(plugin, transaction); },
+        [this, plugin](TRealTimeTransaction& transaction) { private_add_plugin(plugin, transaction); },
+        [this, plugin](TRealTimeTransaction& transaction) { private_remove_plugin(plugin, transaction); },
         tr("Add Plugin (%1)").arg(plugin->get_name())
         );
 }
@@ -129,19 +129,19 @@ TCommand* TAudioPluginChain::remove_plugin(TAudioPlugin* plugin, bool historable
         this,
         plugin,
         historable,
-        [this, plugin](TRtTransaction& transaction) { private_remove_plugin(plugin, transaction); },
-        [this, plugin](TRtTransaction& transaction) { private_add_plugin(plugin, transaction); },
+        [this, plugin](TRealTimeTransaction& transaction) { private_remove_plugin(plugin, transaction); },
+        [this, plugin](TRealTimeTransaction& transaction) { private_add_plugin(plugin, transaction); },
         tr("Remove Plugin (%1)").arg(plugin->get_name())
         );
 }
 
-void TAudioPluginChain::private_add_plugin(TAudioPlugin* plugin, TRtTransaction& transaction)
+void TAudioPluginChain::private_add_plugin(TAudioPlugin* plugin, TRealTimeTransaction& transaction)
 {
     m_plugins.add(plugin, transaction);
     emit pluginAdded(plugin);
 }
 
-void TAudioPluginChain::private_remove_plugin(TAudioPlugin* plugin, TRtTransaction& transaction)
+void TAudioPluginChain::private_remove_plugin(TAudioPlugin* plugin, TRealTimeTransaction& transaction)
 {
     if (!m_plugins.gui_items().contains(plugin)) {
 		PERROR("Plugin not found in list, this is invalid plugin remove!!!!!");

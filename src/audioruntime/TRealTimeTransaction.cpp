@@ -3,7 +3,7 @@
     This file is part of Traverso
 */
 
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include "TAudioDevice.h"
 #include "TAudioThreadMessageQueue.h"
@@ -14,26 +14,26 @@
 #include <chrono>
 #include <vector>
 
-static TRtTransaction* s_current = nullptr;
+static TRealTimeTransaction* s_current = nullptr;
 
-// All steps of one transaction. Applied in the audio thread, deleted in the
-// message queue worker thread, which frees what the steps own.
-struct TRtStepBatch
+// All changes of one transaction. Applied in the audio thread, deleted in the
+// message queue worker thread, which frees what the changes own.
+struct TRealTimeChangeBatch
 {
-    std::vector<std::unique_ptr<TRtStep>> steps;
+    std::vector<std::unique_ptr<TRealTimeChange>> changes;
     std::chrono::nanoseconds              applyDuration{0};
     cycle_t                               cycle{0};
 
     // Message queue worker thread, after real-time. Front to back, in the
-    // order the publishables joined the transaction: a step's destructor
+    // order the publishables joined the transaction: a change's destructor
     // runs its after real-time work (TRtAfterRealTimeStep), and that work
     // runs in the order it was added. Not left to std::vector: the standard
     // leaves the order in which it destroys its elements open (libc++
     // destroys back to front)
-    ~TRtStepBatch()
+    ~TRealTimeChangeBatch()
     {
-        for (std::unique_ptr<TRtStep>& step : steps) {
-            step.reset();
+        for (std::unique_ptr<TRealTimeChange>& change : changes) {
+            change.reset();
         }
     }
 
@@ -44,8 +44,8 @@ struct TRtStepBatch
         std::chrono::steady_clock::time_point start;
         T_REALTIME_SAFE_BY_CONTRACT(start = std::chrono::steady_clock::now();)
 
-        for (auto& step : steps) {
-            step->apply_in_audio_thread();
+        for (auto& change : changes) {
+            change->apply_in_audio_thread();
         }
 
         std::chrono::steady_clock::time_point end;
@@ -61,11 +61,11 @@ struct TRtStepBatch
     void report() const
     {
         const auto microseconds = double(applyDuration.count()) / 1000.0;
-        TLOG_I("rt", "cycle {}: applied {} steps in {:.1f} us", cycle, steps.size(), microseconds);
+        TLOG_I("rt", "cycle {}: applied {} changes in {:.1f} us", cycle, changes.size(), microseconds);
     }
 };
 
-bool TRtPublishable::is_gui_thread() T_REALTIME_SAFE
+bool TRealTimePublishable::is_gui_thread() T_REALTIME_SAFE
 {
     // QThread::isMainThread() compares thread ids (noexcept): real-time safe
     // by contract. QThread::currentThread() was not: in a thread Qt did not
@@ -75,7 +75,7 @@ bool TRtPublishable::is_gui_thread() T_REALTIME_SAFE
     return gui;
 }
 
-TRtPublishable::~TRtPublishable()
+TRealTimePublishable::~TRealTimePublishable()
 {
     // A stop-gap, not a mechanism to build on (Remon, 2026-11-14): its one
     // user is TSheet::start_recording(), which destroys a take's clip inside
@@ -85,26 +85,26 @@ TRtPublishable::~TRtPublishable()
     // Transactions live in the GUI thread only: a publishable destroyed in
     // another thread was never in one (publish_in() asserts the thread)
     if (is_gui_thread()) {
-        TRtTransaction::withdraw(this);
+        TRealTimeTransaction::withdraw(this);
     }
 }
 
-void TRtPublishable::publish_in(TRtTransaction& transaction)
+void TRealTimePublishable::publish_in(TRealTimeTransaction& transaction)
 {
-    Q_ASSERT_X(is_gui_thread(), "TRtPublishable::publish_in", "Real-time state can only be changed in the GUI thread");
+    Q_ASSERT_X(is_gui_thread(), "TRealTimePublishable::publish_in", "Real-time state can only be changed in the GUI thread");
     transaction.publish_at_end(this);
 }
 
-TRtTransaction::TRtTransaction()
+TRealTimeTransaction::TRealTimeTransaction()
     : m_outer(s_current)
 {
     Q_ASSERT_X(QThread::currentThread() == QCoreApplication::instance()->thread(),
-               "TRtTransaction", "Real-time transactions can only be used in the GUI thread");
+               "TRealTimeTransaction", "Real-time transactions can only be used in the GUI thread");
 
     s_current = this;
 }
 
-TRtTransaction::~TRtTransaction()
+TRealTimeTransaction::~TRealTimeTransaction()
 {
     s_current = m_outer;
 
@@ -113,33 +113,33 @@ TRtTransaction::~TRtTransaction()
     }
 }
 
-bool TRtTransaction::is_open()
+bool TRealTimeTransaction::is_open()
 {
     return s_current != nullptr;
 }
 
-TRtTransaction* TRtTransaction::outermost()
+TRealTimeTransaction* TRealTimeTransaction::outermost()
 {
-    TRtTransaction* transaction = this;
+    TRealTimeTransaction* transaction = this;
     while (transaction->m_outer) {
         transaction = transaction->m_outer;
     }
     return transaction;
 }
 
-void TRtTransaction::publish_at_end(TRtPublishable* publishable)
+void TRealTimeTransaction::publish_at_end(TRealTimePublishable* publishable)
 {
     // Only the outermost transaction publishes
-    TRtTransaction* outer = outermost();
+    TRealTimeTransaction* outer = outermost();
     if (!outer->m_toPublish.contains(publishable)) {
         outer->m_toPublish.append(publishable);
     }
 }
 
-void TRtTransaction::withdraw(TRtPublishable* publishable)
+void TRealTimeTransaction::withdraw(TRealTimePublishable* publishable)
 {
     // Only the outermost transaction holds publishables
-    TRtTransaction* outermost = s_current;
+    TRealTimeTransaction* outermost = s_current;
     while (outermost && outermost->m_outer) {
         outermost = outermost->m_outer;
     }
@@ -148,25 +148,25 @@ void TRtTransaction::withdraw(TRtPublishable* publishable)
     }
 }
 
-void TRtTransaction::commit()
+void TRealTimeTransaction::commit()
 {
     if (m_toPublish.isEmpty()) {
         return;
     }
 
-    auto* batch = new TRtStepBatch;
-    batch->steps.reserve(m_toPublish.size());
+    auto* batch = new TRealTimeChangeBatch;
+    batch->changes.reserve(m_toPublish.size());
 
     // Once per publishable, and its pointer is not touched after: a
-    // publishable may delete itself in create_publish_step()
+    // publishable may delete itself in create_change()
     // (TRtAfterRealTimeWork). Its withdraw() leaves this list alone, because
-    // ~TRtTransaction() reset the open transaction before it commits
-    for (TRtPublishable* publishable : std::as_const(m_toPublish)) {
-        batch->steps.push_back(publishable->create_publish_step());
+    // ~TRealTimeTransaction() reset the open transaction before it commits
+    for (TRealTimePublishable* publishable : std::as_const(m_toPublish)) {
+        batch->changes.push_back(publishable->create_change());
     }
 
     // Only possible while the audio device switches drivers, the next
-    // driver's thread applies the changes then. Steps may outlive the lists
+    // driver's thread applies the changes then. Changes may outlive the lists
     // they publish (they share the RT side), so that is safe.
     if (!audiodevice().is_driver_loaded()) {
         TLOG_W("rt", "no audio driver loaded, the changes wait for the next one");
@@ -175,7 +175,7 @@ void TRtTransaction::commit()
     tsmp().post_rt_task(
         [batch]() T_REALTIME_SAFE { batch->apply_in_audio_thread(); },
         [batch]() {
-            // Worker thread, after the audio thread applied the steps
+            // Worker thread, after the audio thread applied the changes
             batch->report();
             delete batch;
         });

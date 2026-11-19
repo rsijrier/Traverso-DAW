@@ -32,8 +32,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TContextItem.h"
 #include "TProcessContext.h"
 #include "TRealTimeCallBack.h"
-#include "TRtSnapshot.h"
-#include "TRtValue.h"
+#include "TRealTimeSnapshot.h"
+#include "TRealTimeValue.h"
 #include "TTimeLineEntityIndex.h"
 #include "TTimeRef.h"
 #include "TTrack.h"
@@ -82,14 +82,14 @@ public :
     // GUI thread. A take of this track starts (doc/design/audio-recorder.md):
     // its recorder (its take's, TAudioTake) joins the call graph, from the
     // cycle that applies the transaction
-    void start_take(TAudioRecorder* recorder, TRtTransaction& transaction);
+    void start_take(TAudioRecorder* recorder, TRealTimeTransaction& transaction);
     // GUI thread. The recording stops: the recorder leaves the call graph,
     // from the cycle that applies the transaction
-    void stop_take(TRtTransaction& transaction);
+    void stop_take(TRealTimeTransaction& transaction);
     // GUI thread. Clips leave and join the track in one transaction (a split,
     // an undo, a move between tracks): the index and one new clip schedule
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
-                             TRtTransaction& transaction);
+                             TRealTimeTransaction& transaction);
 
     // GUI thread. Time searches on m_clips:
     //   get_clip_after():       the first clip that starts after pos
@@ -153,10 +153,10 @@ public :
     //
     // A clip that is not on this track yet (a split prepares its new clips
     // before it adds them) changes nothing.
-    void clip_position_changed(TAudioClip* clip, TRtTransaction& transaction);
+    void clip_position_changed(TAudioClip* clip, TRealTimeTransaction& transaction);
     // Which of its clips play changed (a take finished, a drag began or
     // ended): a new clip schedule
-    void clip_playability_changed(TRtTransaction& transaction);
+    void clip_playability_changed(TRealTimeTransaction& transaction);
     // Audio thread. The call graph's callback for the clips: finds the clips
     // that are due in this cycle (the clip schedule's window) and calls their
     // process(). Each clip still decides its own first and last frame.
@@ -165,7 +165,7 @@ public :
     // while one is attached, then process_clips(). It only answers "whom do I
     // call", so it is rebuilt when the recorder comes or goes, never for a clip
     // (realtime-audio-path.md 2.1).
-    void build_process_callbacks(TRtTransaction& transaction);
+    void build_process_callbacks(TRealTimeTransaction& transaction);
 
 
 protected:
@@ -193,14 +193,14 @@ private:
     //   - T131 (freeing what leaves the project for good) must keep a grace
     //     period: delete a clip only when the audio thread no longer sees a
     //     schedule with it (track-process-callbacks.md).
-    TRtSnapshot<TClipSchedule>  m_rtClipSchedule{[this]() { return build_rt_clip_schedule(); },
+    TRealTimeSnapshot<TClipSchedule>  m_rtClipSchedule{[this]() { return build_rt_clip_schedule(); },
                                               std::make_shared<const TClipSchedule>()};
     // GUI thread. The take's recorder while one is attached
     TAudioRecorder*      m_recorder{nullptr};
     // Audio thread. The call graph, built by build_process_callbacks(). The
     // audio thread calls those of the last applied transaction; the message
     // queue worker frees the old vector. Starts with process_clips() alone
-    TRtValue<std::vector<TProcessCallBack>> m_processCallbacks{
+    TRealTimeValue<std::vector<TProcessCallBack>> m_processCallbacks{
         {TProcessCallBack::from_method<TAudioTrack, &TAudioTrack::process_clips>(this)}};
 
     // Sorted by start
@@ -210,7 +210,7 @@ private:
     // The one path for a clip that comes, goes, or starts or stops playing:
     // a new clip schedule in the transaction of the user action. (A move
     // goes through clip_position_changed().)
-    void clips_changed(TRtTransaction& transaction);
+    void clips_changed(TRealTimeTransaction& transaction);
 
     // How many takes were recorded on it: the number in a new take's name
     int             m_numtakes{};

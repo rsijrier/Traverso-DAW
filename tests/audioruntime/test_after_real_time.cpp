@@ -14,7 +14,7 @@
 #include "TAudioDeviceSetup.h"
 #include "TAudioThreadMessageQueue.h"
 #include "TRtAfterRealTime.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -101,7 +101,7 @@ int main(int argc, char** argv)
         int runs = 0;
         bool guiThread = false;
         {
-            TRtTransaction transaction;
+            TRealTimeTransaction transaction;
             TRtAfterRealTime::add(transaction, &owner, [&runs, &guiThread]() {
                 ++runs;
                 guiThread = in_gui_thread();
@@ -116,11 +116,11 @@ int main(int argc, char** argv)
     }
 
     // Two calls in one transaction: their works run in the order added
-    // (~TRtStepBatch destroys its steps front to back)
+    // (~TRealTimeChangeBatch destroys its changes front to back)
     {
         std::vector<int> order;
         {
-            TRtTransaction transaction;
+            TRealTimeTransaction transaction;
             TRtAfterRealTime::add(transaction, &owner, [&order]() { order.push_back(1); });
             TRtAfterRealTime::add(transaction, &owner, [&order]() { order.push_back(2); });
             TRtAfterRealTime::add(transaction, &owner, [&order]() { order.push_back(3); });
@@ -136,9 +136,9 @@ int main(int argc, char** argv)
     {
         std::vector<int> order;
         {
-            TRtTransaction outer;
+            TRealTimeTransaction outer;
             {
-                TRtTransaction inner;
+                TRealTimeTransaction inner;
                 TRtAfterRealTime::add(inner, &owner, [&order]() { order.push_back(1); });
             }
             TRtAfterRealTime::add(outer, &owner, [&order]() { order.push_back(2); });
@@ -154,11 +154,11 @@ int main(int argc, char** argv)
     {
         std::vector<int> order;
         {
-            TRtTransaction first;
+            TRealTimeTransaction first;
             TRtAfterRealTime::add(first, &owner, [&order]() { order.push_back(1); });
         }
         {
-            TRtTransaction second;
+            TRealTimeTransaction second;
             TRtAfterRealTime::add(second, &owner, [&order]() { order.push_back(2); });
         }
         check(wait_for(app, [&] { return order.size() >= 2; }), "two transactions: both works run");
@@ -171,7 +171,7 @@ int main(int argc, char** argv)
         Item a;
         Item b;
         {
-            TRtTransaction transaction;
+            TRealTimeTransaction transaction;
             TRtAfterRealTime::add_io(transaction, std::vector<Item*>{&a, &b}, &Item::end);
         }
         check(wait_for(app, [&] { return a.calls.load() > 0 && b.calls.load() > 0; }), "io: the functions run");
@@ -181,7 +181,7 @@ int main(int argc, char** argv)
         check(!a.guiThread.load() && !b.guiThread.load(), "io: in the worker, not in the GUI thread");
     }
 
-    check(!TRtTransaction::is_open(), "no transaction left open");
+    check(!TRealTimeTransaction::is_open(), "no transaction left open");
 
     if (failures) {
         std::printf("%d check(s) failed\n", failures);

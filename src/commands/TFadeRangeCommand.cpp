@@ -27,7 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TInputEventDispatcher.h"
 #include "TSnapList.h"
 #include "TContextPointer.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 TFadeRangeCommand::TFadeRangeCommand(TAudioClip* clip, TFadeCurve* fadeIn, TFadeCurve *fadeOut, qint64 scalefactor)
     : TMoveCommand(nullptr, clip, "")
@@ -77,7 +77,7 @@ int TFadeRangeCommand::finish_hold()
 
 int TFadeRangeCommand::do_action()
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     if (m_fadeIn) {
         m_fadeIn->set_length(m_fadeInNewRange, transaction);
     }
@@ -89,7 +89,7 @@ int TFadeRangeCommand::do_action()
 
 int TFadeRangeCommand::undo_action()
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     if (m_fadeIn) {
         m_fadeIn->set_length(m_fadeInOrigRange, transaction);
     }

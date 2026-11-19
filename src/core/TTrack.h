@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TContextItem.h"
 #include "TObjectIdTags.h"
 #include "TRtList.h"
-#include "TRtValue.h"
+#include "TRealTimeValue.h"
 #include "TTypes.h"
 
 #include <QDomDocument>
@@ -35,7 +35,7 @@ class AudioBus;
 class TSend;
 class TVUMonitor;
 class TProject;
-class TRtTransaction;
+class TRealTimeTransaction;
 
 class TTrack : public TContextItem
 {
@@ -145,22 +145,22 @@ protected:
     TRtList<TSend>   m_preSends;
 
     // Changed in set_input_bus()
-    TRtValue<AudioBus*>  m_inputBus;
+    TRealTimeValue<AudioBus*>  m_inputBus;
     QString              m_busInName;
 
     void process_post_sends(nframes_t nframes) T_REALTIME_SAFE;
     void process_pre_sends(nframes_t nframes) T_REALTIME_SAFE;
-    void set_input_bus(AudioBus* bus, TRtTransaction& transaction);
+    void set_input_bus(AudioBus* bus, TRealTimeTransaction& transaction);
 
 private:
     friend class TObjectFactory;
     TrackId m_objectId;
 
     void process_send(TSend* send, nframes_t nframes);
-    void private_add_post_send(TSend* postSend, TRtTransaction& transaction);
-    void private_add_pre_send(TSend* preSend, TRtTransaction& transaction);
-    void private_remove_post_send(TSend* postSend, TRtTransaction& transaction);
-    void private_remove_pre_send(TSend* preSend, TRtTransaction& transaction);
+    void private_add_post_send(TSend* postSend, TRealTimeTransaction& transaction);
+    void private_add_pre_send(TSend* preSend, TRealTimeTransaction& transaction);
+    void private_remove_post_send(TSend* postSend, TRealTimeTransaction& transaction);
+    void private_remove_pre_send(TSend* preSend, TRealTimeTransaction& transaction);
 
 public slots:
     TCommand* solo();

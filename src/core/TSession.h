@@ -181,8 +181,8 @@ public slots:
 	virtual TCommand* start_transport();
 
 protected:
-	void private_add_track(TTrack* track, TRtTransaction& transaction);
-	void private_remove_track(TTrack* track, TRtTransaction& transaction);
+	void private_add_track(TTrack* track, TRealTimeTransaction& transaction);
+	void private_remove_track(TTrack* track, TRealTimeTransaction& transaction);
 
     // Audio thread, once per processed buffer
     void publish_transport_position(const TTransportPosition& position) {m_rtTransportPosition.publish(position);}

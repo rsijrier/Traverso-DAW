@@ -10,15 +10,15 @@
 #include <QString>
 #include <QtGlobal>
 
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
-// Runs redo and undo in a TRtTransaction, which the actions get to change
+// Runs redo and undo in a TRealTimeTransaction, which the actions get to change
 // real-time state with, so all changes of one undo step reach the audio
 // thread as a single event.
 class TUndoCommand : public QUndoCommand
 {
 public:
-    using Action = std::function<void(TRtTransaction& transaction)>;
+    using Action = std::function<void(TRealTimeTransaction& transaction)>;
 
     explicit TUndoCommand(const QString& description,
                           const Action& redoAction,
@@ -40,13 +40,13 @@ public:
 
     void redo() final
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_redoAction(transaction);
     }
 
     void undo() final
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_undoAction(transaction);
     }
 

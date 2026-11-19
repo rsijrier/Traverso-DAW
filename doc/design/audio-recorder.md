@@ -45,7 +45,7 @@ master.
    the list did not. *Replaced by decision 9.*
 9. Decision 8 replaced (Remon, 2026-11-09): composition, no filter. The
    take's clip stays in the track's real-time list and holds its recorder
-   (`TRtValue<const TAudioRecorder*>`); `TAudioClip::process()` returns
+   (`TRealTimeValue<const TAudioRecorder*>`); `TAudioClip::process()` returns
    while it has one, and the clip's length is the recorder's captured
    length. `finish_take()` takes the recorder from the clip in the
    transaction that sets its source. `TRtList` stays as on master.
@@ -111,8 +111,8 @@ session keeps.
 | Device facts | GUI | Rate, block size, capture and playback latency: read in every `start_takes()`, also after a seek, so the takes after a rate change are written at the new rate (`recording-session.md` 1.2 and 4) |
 | `TAudioRecorder` (core) | GUI + audio | One take: the writer, its peak stream, the frames to drop, `std::atomic<qint64>` captured frames, the rate. `process(context)` runs in the audio thread; the track puts its input bus in the context. *Since `track-process-callbacks.md`: it gets the track's input bus at its creation and is one of its track's process callbacks* |
 | `TSheet` (the session) | GUI | Makes recorders and take clips in `start_takes()`, attaches each recorder to its clip and track in the transaction that adds the clips, detaches and finishes them at `transportStopped` and in `split_takes()`, finishes them on the writer's `fileFinished`, drops empty takes, pushes the undo step |
-| `TAudioClip` | GUI + audio | The take's clip holds its recorder (`TRtValue`) while it records and finishes: its length from it, `process()` returns; the view gets it through `recorder()`. *Since `track-process-callbacks.md`: a plain pointer, the clip is not in its track's process callbacks while it has one* |
-| `TAudioTrack` | audio | `TRtValue` with its recorder; `process()` puts the audio thread's side of its input bus (`m_inputBus.rt_value()`) in the context, not the GUI-side `get_input_bus()` that `process_capture()` reads today (`:614`). *Since `track-process-callbacks.md`: the recorder is one of the track's process callbacks* |
+| `TAudioClip` | GUI + audio | The take's clip holds its recorder (`TRealTimeValue`) while it records and finishes: its length from it, `process()` returns; the view gets it through `recorder()`. *Since `track-process-callbacks.md`: a plain pointer, the clip is not in its track's process callbacks while it has one* |
+| `TAudioTrack` | audio | `TRealTimeValue` with its recorder; `process()` puts the audio thread's side of its input bus (`m_inputBus.rt_value()`) in the context, not the GUI-side `get_input_bus()` that `process_capture()` reads today (`:614`). *Since `track-process-callbacks.md`: the recorder is one of the track's process callbacks* |
 
 The encoding stays as today: `TExportSpecification`, filled by the
 recorder. `TAudioEncodeSettings` gets no new user.
@@ -171,7 +171,7 @@ first version's shared pointer and stop flag; the transport part changed
 2026-11-09, decision 10):
 
 - The session owns each recorder as a `std::unique_ptr`; the track and
-  the take's clip read it through a `TRtValue`.
+  the take's clip read it through a `TRealTimeValue`.
 - At `transportStopped`, when the audio thread no longer rolls, the
   session detaches the recorders from their tracks and the writers
   finish their files (`TSheet::stop_takes_at_transport_stop()`), from
@@ -199,7 +199,7 @@ thread no longer calls the recorder, the session takes the writer out of
 the disk io, and the writer goes with the recorder. The detach is one
 transaction (Remon, 2026-11-15): each track's call graph without its
 recorder, and the writers of the takes that ended, after real-time
-(`TRtAfterRealTime::add_io()`, since 2026-11-17; before: a step of its own,
+(`TRtAfterRealTime::add_io()`, since 2026-11-17; before: a change of its own,
 `TRecordingSession::InputsToEnd`, and `TIOScheduler::end_input()`). Once
 the audio thread applied the batch the message queue worker calls each
 writer's `end_input()`: the writer's own state, an atomic that only its

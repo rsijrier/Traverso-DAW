@@ -489,7 +489,7 @@ TCommand* TSession::add_track(TTrack* track, bool historable)
 {
     if (is_child_session()) {
         set_track_height(track->object_id(), m_parentSession->get_track_height(track->object_id()));
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         private_add_track(track, transaction);
         return nullptr;
     }
@@ -498,8 +498,8 @@ TCommand* TSession::add_track(TTrack* track, bool historable)
         this,
         track,
         historable,
-        [this, track](TRtTransaction& transaction) { private_add_track(track, transaction); },
-        [this, track](TRtTransaction& transaction) { private_remove_track(track, transaction); },
+        [this, track](TRealTimeTransaction& transaction) { private_add_track(track, transaction); },
+        [this, track](TRealTimeTransaction& transaction) { private_remove_track(track, transaction); },
         tr("Added %1: %2").arg(track->metaObject()->className(), track->get_name())
         );
 }
@@ -518,7 +518,7 @@ TCommand* TSession::remove_track(TTrack* track, bool historable)
     }
 
     if (m_parentSession) {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         private_remove_track(track, transaction);
         return nullptr;
     }
@@ -527,13 +527,13 @@ TCommand* TSession::remove_track(TTrack* track, bool historable)
         this,
         track,
         historable,
-        [this, track](TRtTransaction& transaction) { private_remove_track(track, transaction); },
-        [this, track](TRtTransaction& transaction) { private_add_track(track, transaction); },
+        [this, track](TRealTimeTransaction& transaction) { private_remove_track(track, transaction); },
+        [this, track](TRealTimeTransaction& transaction) { private_add_track(track, transaction); },
         tr("Removed %1: %2").arg(track->metaObject()->className(), track->get_name())
         );
 }
 
-void TSession::private_add_track(TTrack* track, TRtTransaction& transaction)
+void TSession::private_add_track(TTrack* track, TRealTimeTransaction& transaction)
 {
 	switch(track->get_type()) {
     case TTrack::AUDIO:
@@ -555,7 +555,7 @@ void TSession::private_add_track(TTrack* track, TRtTransaction& transaction)
 	emit trackAdded(track);
 }
 
-void TSession::private_remove_track(TTrack* track, TRtTransaction& transaction)
+void TSession::private_remove_track(TTrack* track, TRealTimeTransaction& transaction)
 {
 	// Every path here is closed during a take: remove_track() refuses, and
 	// there is no undo or redo then (TProject::undo_refused())

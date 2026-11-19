@@ -20,7 +20,7 @@
 */
 
 #include "AudioChannel.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 
 #include "TVUMonitor.h"
 #include "TAudioThreadMessageQueue.h"
@@ -86,7 +86,7 @@ void AudioChannel::set_monitoring( bool monitor )
 void AudioChannel::add_monitor(TVUMonitor *monitor)
 {
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_monitors.add(monitor, transaction);
     }
 
@@ -101,7 +101,7 @@ void AudioChannel::remove_monitor(TVUMonitor *monitor)
     }
 
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         m_monitors.remove(monitor, transaction);
     }
 

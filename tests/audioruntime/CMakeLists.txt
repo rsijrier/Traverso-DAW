@@ -34,11 +34,11 @@ add_executable(traverso_audio_device_test test_audio_device.cpp)
 target_link_libraries(traverso_audio_device_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME audio_device COMMAND traverso_audio_device_test)
 
-# Headless test of TRtTransaction: a publishable that dies before the commit
+# Headless test of TRealTimeTransaction: a publishable that dies before the commit
 # withdraws itself (Fable 2026-11-12, finding 1)
-add_executable(traverso_rt_transaction_test test_rt_transaction.cpp)
-target_link_libraries(traverso_rt_transaction_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
-add_test(NAME rt_transaction COMMAND traverso_rt_transaction_test)
+add_executable(traverso_realtime_transaction_test test_realtime_transaction.cpp)
+target_link_libraries(traverso_realtime_transaction_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME realtime_transaction COMMAND traverso_realtime_transaction_test)
 
 # Headless test of the event order through the message queue: an event
 # posted after a transaction closed comes after its batch, in the audio

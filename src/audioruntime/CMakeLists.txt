@@ -23,10 +23,10 @@ set(TRAVERSO_AUDIORUNTIME_SOURCES
     TRealTimeCallBack.h
     TTransportControl.h TTransportControl.cpp
     TProcessContext.h
-    TRtTransaction.h TRtTransaction.cpp
+    TRealTimeTransaction.h TRealTimeTransaction.cpp
     TRtAfterRealTime.h TRtAfterRealTime.cpp
-    TRtSnapshot.h
-    TRtValue.h
+    TRealTimeSnapshot.h
+    TRealTimeValue.h
     TRtList.h
     TRtTransportPosition.h
     TTransportPositionEstimator.h

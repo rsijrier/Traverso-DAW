@@ -10,6 +10,13 @@ forks and agents: a name in an older text means what it meant then.
 
 | Date | Before | Now | Note |
 |---|---|---|---|
+| 2026-11-19 | `TRtTransaction` (`TRtTransaction.h`, `.cpp`) | `TRealTimeTransaction` (`TRealTimeTransaction.h`, `.cpp`) | the words of the real-time path: `doc/design/principles.md` |
+| 2026-11-19 | `TRtStep`, `TRtStepBatch`, `TRtStepTestAccess` | `TRealTimeChange`, `TRealTimeChangeBatch`, `TRealTimeChangeTestAccess` | "step" is for io work only |
+| 2026-11-19 | `SwapStep`, `StoreStep`, `create_publish_step()` | `SwapChange`, `StoreChange`, `create_change()` | |
+| 2026-11-19 | `TRtPublishable` | `TRealTimePublishable` | |
+| 2026-11-19 | `TRtValue`, `TRtAtomic` (`TRtValue.h`) | `TRealTimeValue`, `TRealTimeAtomic` (`TRealTimeValue.h`) | |
+| 2026-11-19 | `TRtSnapshot` (`TRtSnapshot.h`) | `TRealTimeSnapshot` (`TRealTimeSnapshot.h`) | |
+| 2026-11-19 | test `rt_transaction` (`tests/audioruntime/test_rt_transaction.cpp`) | `realtime_transaction` (`test_realtime_transaction.cpp`) | |
 | 2026-11-01 | `TByteSource::read_failed()`, `m_readFailed` | gone | `read_medium()` gives `TMediumRead {bytes, reason}` |
 | 2026-11-01 | `TByteSource::now_nanoseconds()`, `TRtTransportPosition::now_nanoseconds()`, `TFrameClock::now_nanoseconds()` | `TClock::now_nanoseconds()` |  |
 | 2026-11-01 | `SFAudioReader::major_format()` | `format()` | gives the subtype and the reason |

@@ -12,10 +12,10 @@ the same day.
   `TTimeLineEntityIndex<TAudioClip>`.
   `TRtList` is no longer used by the track.
 - `TAudioTrack::m_processCallbacks`, a
-  `TRtValue<std::vector<TProcessCallBack>>`, holds what the audio thread
+  `TRealTimeValue<std::vector<TProcessCallBack>>`, holds what the audio thread
   calls. `process()` walks it without a condition: `processResult |=
   callback(context)`. The message queue worker frees an old vector
-  (`TRtSnapshot`), never the audio thread.
+  (`TRealTimeSnapshot`), never the audio thread.
 - One function builds it:
   `TAudioTrack::build_process_callbacks(transaction)`: the attached
   take's recorder, then the clips' callback (`TAudioTrack::process_clips()`;
@@ -97,7 +97,7 @@ the same day.
   (tracks are not processed while it seeks)), and the gain is at the
   target at once, so a track or clip loaded muted is silent from its
   first cycle.
-- The target is a `TRtAtomic<float>` (`TRtValue.h`), set on the GUI
+- The target is a `TRealTimeAtomic<float>` (`TRealTimeValue.h`), set on the GUI
   thread: `(muted || mutedBySolo) ? 0 : 1`. The audio thread alone writes
   the current gain.
 - The track's mute point: after the post-fader plugins, before the

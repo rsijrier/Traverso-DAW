@@ -41,8 +41,8 @@
 #include "TProcessContext.h"
 #include "TProject.h"
 #include "TRecordingSession.h"
-#include "TRtTransaction.h"
-#include "TRtValue.h"
+#include "TRealTimeTransaction.h"
+#include "TRealTimeValue.h"
 #include "TSession.h"
 #include "TTimeLineRuler.h"
 #include "TWaveform.h"
@@ -192,8 +192,8 @@ struct Audio
     AudioBus& busA;
     AudioBus& busB;
     // Into and out of the "call graph" through the transaction, as a track's
-    TRtValue<TAudioRecorder*> recorderA{nullptr};
-    TRtValue<TAudioRecorder*> recorderB{nullptr};
+    TRealTimeValue<TAudioRecorder*> recorderA{nullptr};
+    TRealTimeValue<TAudioRecorder*> recorderB{nullptr};
     Finishing finishing{};
     std::atomic<int> cycles{0};
 
@@ -228,7 +228,7 @@ struct Seen
 {
     QStringList messages;
     QStringList order;
-    std::vector<TRtTransaction*> startTransactions;
+    std::vector<TRealTimeTransaction*> startTransactions;
     int addSteps{0};
     int addedClips{0};
     int stepRedos{0};
@@ -340,7 +340,7 @@ int main(int argc, char** argv)
             target.bus = track == TrackA ? &busA : track == TrackB ? &busB : &busSilent;
             return TAudioTake::Failure::None;
         },
-        .startTake = [&](TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction) {
+        .startTake = [&](TAudioTrack* track, TAudioRecorder* recorder, TRealTimeTransaction& transaction) {
             seen.order << QStringLiteral("start %1").arg(track == TrackA ? "A" : "B");
             seen.startTransactions.push_back(&transaction);
             recorders.emplace_back(recorder);
@@ -363,7 +363,7 @@ int main(int argc, char** argv)
                              Qt::DirectConnection);
             (track == TrackA ? audio.recorderA : audio.recorderB).set(recorder, transaction);
         },
-        .stopTake = [&](TAudioTrack* track, TRtTransaction& transaction) {
+        .stopTake = [&](TAudioTrack* track, TRealTimeTransaction& transaction) {
             seen.order << QStringLiteral("stop %1").arg(track == TrackA ? "A" : "B");
             (track == TrackA ? audio.recorderA : audio.recorderB).set(nullptr, transaction);
         },
@@ -385,7 +385,7 @@ int main(int argc, char** argv)
             .giveSource = [](TAudioClip*, const TAudioRecorder*, TBufferedAudioStreamReader*) {},
             // The source is a stand-in: nothing to open
             .openFile = [](TBufferedAudioStreamReader*, const QString&) { return false; },
-            .takeWritten = [](TAudioClip*, TBufferedAudioStreamReader*, TRtTransaction&) {},
+            .takeWritten = [](TAudioClip*, TBufferedAudioStreamReader*, TRealTimeTransaction&) {},
         },
     };
 
@@ -457,7 +457,7 @@ int main(int argc, char** argv)
     // recorder and runs a cycle without it
     check(session.start({TrackA}, context) == 1, "close: one take");
     {
-        TRtTransaction transaction;
+        TRealTimeTransaction transaction;
         audio.recorderA.set(nullptr, transaction);
     }
     mark = audio.cycles.load();

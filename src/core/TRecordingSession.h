@@ -5,7 +5,7 @@
 
 #include "TAudioTake.h"
 #include "TRecordingSettings.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "TTimeRef.h"
 
 #include <QList>
@@ -46,8 +46,8 @@ struct TRecordingServices
     // NotArmed or NoInputBus; the session tells the user. Then the recorder
     // into and out of the track's call graph
     std::function<TAudioTake::Failure(TAudioTrack* track, TTakeTarget& target)> prepareTake;
-    std::function<void(TAudioTrack* track, TAudioRecorder* recorder, TRtTransaction& transaction)> startTake;
-    std::function<void(TAudioTrack* track, TRtTransaction& transaction)> stopTake;
+    std::function<void(TAudioTrack* track, TAudioRecorder* recorder, TRealTimeTransaction& transaction)> startTake;
+    std::function<void(TAudioTrack* track, TRealTimeTransaction& transaction)> stopTake;
 
     // The takes into their tracks at the start, as the recording's undo
     // step: the sheet's clip mutation, pushed onto its history stack (the
@@ -113,7 +113,7 @@ signals:
 private:
     // The running takes not ended before leave their tracks in transaction,
     // and their writers' inputs end once the audio thread applied it
-    void detach_running_takes(TRtTransaction& transaction);
+    void detach_running_takes(TRealTimeTransaction& transaction);
     // Why target's track does not record, to the user (not for NotArmed)
     void tell_failure(const TTakeTarget& target, TAudioTake::Failure failure);
     // At the writer's fileFinished(writtenFrames), queued

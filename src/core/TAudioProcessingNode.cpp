@@ -33,7 +33,7 @@ void TAudioProcessingNode::set_pan(float pan)
     }
 
     // Joins the transaction of a larger change, if one is open
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     m_pan.set(*value, transaction);
 
     emit panChanged();
@@ -42,7 +42,7 @@ void TAudioProcessingNode::set_pan(float pan)
 void TAudioProcessingNode::set_pan_channels(int channelCount)
 {
     Q_ASSERT(channelCount >= 1);
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     m_panChannels.set(channelCount, transaction);
 }
 
@@ -88,7 +88,7 @@ void TAudioProcessingNode::set_muted_by_solo(bool muted)
 void TAudioProcessingNode::update_mute_gain_target()
 {
     // Joins the transaction of a larger change, if one is open
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     m_muteGainTarget.set((m_isMuted || m_isMutedBySolo) ? 0.0f : 1.0f, transaction);
 }
 

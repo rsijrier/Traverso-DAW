@@ -10,7 +10,7 @@
 #include "TSheetView.h"
 #include "TGain.h"
 #include "TContextPointer.h"
-#include "TRtTransaction.h"
+#include "TRealTimeTransaction.h"
 #include "TFloatCompare.h"
 
 MoveCurveNode::MoveCurveNode(TCurve* curve,
@@ -89,7 +89,7 @@ int MoveCurveNode::begin_hold()
 
 int MoveCurveNode::do_action()
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     for (const CurveNodeData& nodeData : m_nodeDatas) {
         nodeData.node->get_curve()->set_node(nodeData.node, nodeData.origWhen + m_whenDiff.universal_frame(), nodeData.origValue + m_valueDiff, transaction);
     }
@@ -98,7 +98,7 @@ int MoveCurveNode::do_action()
 
 int MoveCurveNode::undo_action()
 {
-    TRtTransaction transaction;
+    TRealTimeTransaction transaction;
     for (const CurveNodeData& nodeData : m_nodeDatas) {
         nodeData.node->get_curve()->set_node(nodeData.node, nodeData.origWhen, nodeData.origValue, transaction);
     }
