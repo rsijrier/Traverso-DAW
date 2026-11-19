@@ -680,6 +680,20 @@ Other open tasks:
   Qt in `~/Qt` stays), point a TSan build of Traverso at it, run the
   session's TSan test 10 times. If it reports nothing but T166, the
   suppressions marked for T169 and their comments go.
+  State 2026-11-19:
+  - The Qt with TSan is built: `/home/remon/Development/Traverso/qt-6.12.0-tsan`,
+    Traverso's build dir for it `audio-recorder-tsanqt`.
+  - Night run 2026-11-19 with it: io_scheduler 20/20, audio_recorder 10/10,
+    recording_session 10/10 (with `tests/tsan.supp`); io_scheduler and
+    audio_recorder also 10/10 without the file, and no line of the file
+    matched. message_order stays red: a race in the test itself (T179).
+  - Remon 2026-11-19 (choice C): TSan in the night run only against this
+    Qt; the TSan run against `~/Qt` goes. Reason: against `~/Qt` TSan
+    reports Qt's own hand-overs as races, every night, and a real race
+    hides between them.
+  Left to do: one night run of all tests under this Qt without
+  `tests/tsan.supp`. The lines not needed then go out with their comments,
+  in one commit after "akkoord diff".
 - **T162 Per-clip channel mode as a user setting** (Remon, 2026-11-14;
   after Foundations; rank: Remon to place). `TClipChannelMode` (`Normal`,
   `Downmix`, `Left`, `Right`; `src/dsp/TClipChannelMix.h`) as a choice per
@@ -2484,6 +2498,15 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     `~/Development/Traverso/builds/poc-atomic-add-tsan.night-2026-11-19.ctest.FAILED-keep.log`.
   - Proposal: the test lets the messenger's worker go before the
     `Receiver` is destroyed.
+  - Remon 2026-11-19 (choice A): repair the test; the worker stops before
+    the receiver goes (`tsmp().stop()` before the end of `main()`). Check:
+    20 runs under the Qt built with TSan, green. Also night run 2026-11-19 on
+    `audio-recorder` with that Qt: 20 of 20 red, and 10 of 10 without
+    suppressions.
+  - Note, no code (not seen): `TJackDriver` emits `pcpairRemoved()` the same
+    way, from the worker's after-real-time closure (`TJackDriver.cpp:194`,
+    `:205`). The driver lives until the audio device stops, so the window
+    is only at shutdown.
 - **T180 The messenger's worker becomes `TRealTimeMessenger::Worker`**
   (Remon, 2026-11-19, the rename of the real-time names; in phase A of the
   atomic add rebuild; rank: Remon to place).

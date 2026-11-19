@@ -38,6 +38,18 @@ Ask before deciding, however small the change looks, when it touches:
   planning.
 When in doubt whether something belongs on this list: ask.
 
+### Questions
+A question must be answerable without reading the code. Per question:
+- The question itself, in one plain line.
+- What happens, in plain words. Explain every project term, or leave
+  it out.
+- What it means for Remon now: what he sees, what it costs.
+- The options as a table "choice | consequence", the consequence in
+  practice: what changes, what it costs, what risk stays.
+- The agent's advice, in one line, with the reason.
+At most two questions per message, numbered, so he can answer by
+number and letter ("1 C 2 A").
+
 ### What the agent decides itself
 Implementation choices inside those boundaries. Record each one in the
 decision log with a one-line reason.
