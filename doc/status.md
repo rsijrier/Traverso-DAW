@@ -2527,6 +2527,51 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     included by `TAudioDevice.h`).
   - When the process callbacks move into that header, it gets the name of
     what it is.
+- **T182 (high): `TJackDriver` grows its port lists on the audio thread**
+  (Remon, 2026-11-20; found next to the clazy range-loop check on
+  `cleanup/key-value-loops`; rank: Remon to place).
+  - `add_channel()` posts `private_add_port_channel_pair()` to the audio
+    thread while the driver runs (`TJackDriver.cpp:155`). That function is
+    `T_REALTIME_SAFE`, but it calls `m_inputs.append()` /
+    `m_outputs.append()` (`:166`, `:169`): when the list is full, that is
+    an allocation on the audio thread.
+  - Clang says so too: `-Wfunction-effects` warns on `append` (`:166`,
+    `:169`) and `removeAll` (`:176`, `:179`) in a nonblocking function.
+  - Fix with the audio device refactor; every crossing between threads
+    goes through the messenger (`TRealTimeMessenger`), no local fix.
+- **T183: `TJackDriver::remove_channel()` reads the port lists the audio
+  thread changes** (Remon, 2026-11-20; found next to the clazy range-loop
+  check on `cleanup/key-value-loops`; rank: Remon to place).
+  - `remove_channel()` runs on the GUI thread
+    (`TProject::remove_software_audio_bus()`, `TProject.cpp:974` →
+    `TAudioDevice::remove_jack_channel()`). It walks `m_outputs` and
+    `m_inputs` (`TJackDriver.cpp:187`, `:201`) to find the pair, then posts
+    `private_remove_port_channel_pair()` to the audio thread.
+  - An earlier posted add or remove can run on the audio thread while the
+    GUI walks the same list: `append()` / `removeAll()` against a read on
+    another thread, a data race.
+  - Fix with the audio device refactor; every crossing between threads
+    goes through the messenger (`TRealTimeMessenger`), no local fix.
+- **T184: `TJackDriver::_bufsize_callback()` changes the device and emits
+  a Qt signal from a JACK thread** (Remon, 2026-11-20; found next to the
+  clazy range-loop check on `cleanup/key-value-loops`; rank: Remon to
+  place).
+  - The callback (`TJackDriver.cpp:372`, set at `:223`) calls
+    `TAudioDevice::set_buffer_size()`, which writes `m_bufferSize` and
+    resizes every `AudioChannel`, then emits `driverParamsChanged()`.
+  - Which thread calls it: libjack's notification thread, a separate
+    non-real-time thread of the JACK client, not the GUI thread and not the
+    process thread. Source: the API documentation of
+    `jack_set_buffer_size_callback()` in `/usr/include/jack/jack.h` (JACK2
+    1.9.22, the libjack installed here; PipeWire's libjack is not on the
+    library path, so `pw-jack` is not in use). Not checked at run time:
+    whether libjack also calls it once from the thread that calls
+    `jack_activate()`.
+  - So the device and its channels change on a thread that is neither the
+    GUI thread nor the audio thread, while both use them; the signal is
+    queued only if its receivers live on another thread.
+  - Fix with the audio device refactor; every crossing between threads
+    goes through the messenger (`TRealTimeMessenger`), no local fix.
 - **T185 The test `shortcut_parity` fails now and then under TSan, without
   output** (Remon, 2026-11-20: a test that fails now and then becomes a
   task; rank: Remon to place).
