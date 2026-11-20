@@ -327,10 +327,10 @@ int main(int argc, char** argv)
             stayed = stayed && before <= 1;
             run.scheduler.remove_stream(stream.get());
             stayed = stayed && stream->m_retired.load() == before + 1;
-            clean = clean && stream->m_stepsAfterRetire.load() == 0;
+            clean = clean && stream->m_stepsWhileOut.load() == 0;
         }
         check(stayed, "add, remove, add: the stream was in the scheduler at the end");
-        check(clean, "add, remove, add: no step after a stream went");
+        check(clean, "add, remove, add: no step while a stream was out, other than its new first seek");
         run.scheduler.remove_group(&run.song);
     }
 

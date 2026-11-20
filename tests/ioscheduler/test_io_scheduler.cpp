@@ -9,16 +9,27 @@
 // threads, idle work never on the last thread, a removal waits only for its
 // own stream.
 
+// Each test is labelled:
+//   - Contract: what callers may rely on (TIOScheduler.h, its first part):
+//     sets, order, rule 4, cancelling, seek and add, tasks, removals. These
+//     must survive the redesign of the io scheduler.
+//   - Internal: how it works now (rings in the first seek, the generation,
+//     the planner's order, idle work, threads). These may go with it.
+
 #include "TIOScheduler.h"
 #include "TIOStream.h"
 #include "TIOIdleTask.h"
 #include "FakeIOStream.h"
 
+#include <QCoreApplication>
+
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <semaphore>
 #include <thread>
 #include <vector>
 
@@ -91,10 +102,40 @@ public:
     qint64 m_weight;
 };
 
-int main()
+// What one set's answer brought, read in the test's thread. The answer
+// is a queued call: deliver() runs it
+struct Answer
 {
+    int count{0};
+    std::vector<TIOStream*> ready;
+    // The answered stream's seeks and last seek location when the answer ran
+    int seeks{-1};
+    qint64 lastSeek{-1};
+};
 
-    // The generation is the stream's: a seek raises it for the streams of its
+static std::function<void(std::vector<TIOStream*>)> answer_into(Answer& answer, const FakeStream* watched = nullptr)
+{
+    return [&answer, watched](std::vector<TIOStream*> ready) {
+        ++answer.count;
+        answer.ready = std::move(ready);
+        if (watched) {
+            answer.seeks = watched->m_seeks.load();
+            answer.lastSeek = watched->m_lastSeek.load();
+        }
+    };
+}
+
+static void deliver()
+{
+    QCoreApplication::processEvents();
+}
+
+int main(int argc, char** argv)
+{
+    // The answers of add_streams() are queued calls to their context
+    QCoreApplication app(argc, argv);
+
+    // Internal. The generation is the stream's: a seek raises it for the streams of its
     // song, not for others, and a step carries the one it was made with
     {
         TIOScheduler scheduler;
@@ -129,7 +170,294 @@ int main()
         scheduler.remove_group(&other);
     }
 
-    // dispatch() without a scheduler thread and without a driver: the streams that need
+    // Internal. A song's stream gets no rings in add_stream(): its first step is a seek
+    // with a new rate, to where its song's transport is, and that seek makes
+    // them (TBufferedAudioStream::step()); a writer gets them in add_stream()
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        song.set_transport_location(TTimeRef(qint64(4000)));
+        scheduler.add_group(&song);
+        FakeStream reader(false, 100);
+        FakeStream writer(false, 100);
+        scheduler.add_stream(&reader, &song);
+        scheduler.add_stream(&writer);
+        check(reader.m_prepared.load() == 0 && reader.m_rate.load() == 0, "a song's stream: no rings and no rate in add_stream()");
+        check(writer.m_prepared.load() == 1, "a writer: its rings in add_stream()");
+        scheduler.dispatch();
+        check(reader.m_seeks.load() == 1 && reader.m_rateChanges.load() == 1 && reader.m_rate.load() == 48000,
+              "its first step is a seek with a new rate");
+        check(reader.m_lastSeek.load() == 4000, "to where its song's transport is");
+        check(reader.m_prepared.load() == 0, "the scheduler thread made no rings");
+        check(writer.m_seeks.load() == 0, "a writer does not seek");
+        scheduler.dispatch();
+        check(reader.m_seeks.load() == 1 && reader.m_rateChanges.load() == 1, "one first seek, then the stream is as any other");
+        scheduler.remove_stream(&reader);
+        scheduler.remove_stream(&writer);
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. add_streams(), a set of one stream: one answer, after its first seek,
+    // as a queued call in the owner's thread
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream a(false, 100);
+        Answer answer;
+        scheduler.add_streams({&a}, &song, &owner, answer_into(answer, &a));
+        deliver();
+        check(answer.count == 0, "no answer before the fill");
+        scheduler.dispatch();
+        check(answer.count == 0, "the answer is a queued call");
+        deliver();
+        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&a}) && answer.seeks == 1,
+              "one answer after its first seek, with the stream ready");
+        check(a.m_prepared.load() == 0 && a.m_rateChanges.load() == 1, "its rings come with that seek");
+        scheduler.dispatch();
+        deliver();
+        check(answer.count == 1, "a set answers once");
+        scheduler.remove_stream(&a);
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. A seek while add sets wait. seekFinished does not wait for
+    // them; each set answers after its own fill, at the seek's position. c
+    // waits for its set when the seek starts (it gets the seek's generation),
+    // the 50 come during the seek (their first seek goes to the seek's
+    // position)
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_idle_limit(1);
+        int finished = 0;
+        QObject::connect(&scheduler, &TIOScheduler::seekFinished, [&finished](TIOGroup*) { ++finished; });
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream a(false, 100);
+        FakeStream b(false, 100);
+        scheduler.add_stream(&a, &song);
+        scheduler.add_stream(&b, &song);
+        // Their first seeks: the song does not play, one idle seek at a time
+        scheduler.dispatch();
+        scheduler.dispatch();
+        check(a.m_seeks.load() == 1 && b.m_seeks.load() == 1, "a and b are in the song");
+
+        FakeStream c(false, 100);
+        Answer answerC;
+        scheduler.add_streams({&c}, &song, &owner, answer_into(answerC, &c));
+        song.request_seek(TTimeRef(qint64(1000)));
+        // The seek's set is a and b; c gets the seek's generation. One idle
+        // seek: a
+        scheduler.dispatch();
+        check(a.m_seeks.load() == 2 && finished == 0, "the song seeks");
+        const quint64 seekGeneration = a.generation();
+        check(c.generation() == seekGeneration, "c, waiting for its set, got the seek's generation");
+
+        std::vector<std::unique_ptr<FakeStream>> late;
+        std::vector<Answer> answers(50);
+        for (int i = 0; i < 50; ++i) {
+            late.push_back(std::make_unique<FakeStream>(false, 100));
+            scheduler.add_streams({late.back().get()}, &song, &owner, answer_into(answers[size_t(i)], late.back().get()));
+        }
+        // b next: the song's seek is done without c and the 50
+        scheduler.dispatch();
+        deliver();
+        int answered = answerC.count;
+        for (const Answer& answer : answers) {
+            answered += answer.count;
+        }
+        check(finished == 1 && b.m_seeks.load() == 2, "seekFinished came after a and b");
+        check(answered == 0 && c.m_seeks.load() == 0, "seekFinished did not wait for the streams of add sets");
+
+        for (int i = 0; i < 200 && answered < 51; ++i) {
+            scheduler.dispatch();
+            deliver();
+            answered = answerC.count;
+            for (const Answer& answer : answers) {
+                answered += answer.count;
+            }
+        }
+        check(answerC.count == 1 && answerC.ready == std::vector<TIOStream*>({&c}) && answerC.seeks == 1 && answerC.lastSeek == 1000,
+              "c's set answered after c's own fill, at the seek's position");
+        bool allOwn = true;
+        for (int i = 0; i < 50; ++i) {
+            const Answer& answer = answers[size_t(i)];
+            allOwn = allOwn && answer.count == 1 && answer.ready == std::vector<TIOStream*>({late[size_t(i)].get()})
+                     && answer.seeks == 1 && answer.lastSeek == 1000;
+        }
+        check(allOwn, "each of the 50 sets answered once, after its own fill, at the seek's position");
+        check(finished == 1, "one seekFinished");
+        scheduler.remove_stream(&a);
+        scheduler.remove_stream(&b);
+        scheduler.remove_stream(&c);
+        for (const std::unique_ptr<FakeStream>& stream : late) {
+            scheduler.remove_stream(stream.get());
+        }
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. Set semantics: a stream the scheduler has gets no new rings and no new
+    // seek. Ready already: the set answers at once with it. Still waiting:
+    // the set waits for the same seek
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream a(false, 100);
+        FakeStream b(false, 100);
+        Answer first;
+        scheduler.add_streams({&a}, &song, &owner, answer_into(first));
+        scheduler.dispatch();
+        Answer again;
+        scheduler.add_streams({&a}, &song, &owner, answer_into(again));
+        scheduler.dispatch();
+        deliver();
+        check(again.count == 1 && again.ready == std::vector<TIOStream*>({&a}), "a ready stream: the set answers at once");
+        check(a.m_seeks.load() == 1 && a.m_rateChanges.load() == 1, "no new seek and no new rings");
+
+        Answer one;
+        Answer two;
+        scheduler.add_streams({&b}, &song, &owner, answer_into(one));
+        scheduler.add_streams({&b}, &song, &owner, answer_into(two));
+        scheduler.dispatch();
+        deliver();
+        check(one.count == 1 && two.count == 1 && one.ready == std::vector<TIOStream*>({&b}) && two.ready == one.ready,
+              "two sets that wait for one stream: both answer after its fill");
+        check(b.m_seeks.load() == 1, "one seek for both");
+        scheduler.remove_stream(&a);
+        scheduler.remove_stream(&b);
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. Rule 4: a stream removed before it was ready counts as done and is not
+    // in ready. The removal is taken after the add, in the order posted
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream x(false, 100);
+        FakeStream y(false, 100);
+        Answer answer;
+        scheduler.add_streams({&x, &y}, &song, &owner, answer_into(answer));
+        scheduler.remove_stream(&x);
+        check(x.m_retired.load() == 1 && x.m_seeks.load() == 0, "added, then removed before its first step");
+        scheduler.dispatch();
+        deliver();
+        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&y}), "the set answered without it");
+        scheduler.remove_stream(&y);
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. A failed fill counts as ready, as in a seek: a set never waits on a
+    // read error. A silent stream is ready at once and never in the scheduler
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream failing(false, -1);
+        FakeStream silent(false, 100);
+        silent.m_channels = 0;
+        Answer answer;
+        scheduler.add_streams({&failing, &silent}, &song, &owner, answer_into(answer));
+        scheduler.dispatch();
+        deliver();
+        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&silent, &failing}),
+              "a failed fill and a silent stream are ready");
+        check(silent.m_steps.load() == 0, "the silent stream got no step");
+        scheduler.remove_stream(&failing);
+        scheduler.remove_stream(&silent);
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. A set's first seek overtaken by its song's seek: seekFinished at once
+    // (the stream waits for its set, not for the seek), the set answers after
+    // the seek step at the new position
+    {
+        std::atomic<int> finished{0};
+        TIOScheduler scheduler(2);
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        QObject::connect(&scheduler, &TIOScheduler::seekFinished, [&finished](TIOGroup*) { finished.fetch_add(1); });
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream a(false, 100, 200000);
+        Answer answer;
+        scheduler.add_streams({&a}, &song, &owner, answer_into(answer, &a));
+        scheduler.start();
+        scheduler.tick();
+        while (a.m_entered.load() == 0) {
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        song.request_seek(TTimeRef(qint64(5000)));
+        scheduler.tick();
+        for (int i = 0; i < 5000 && answer.count == 0; ++i) {
+            deliver();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check(finished.load() == 1, "the song's seek did not wait for the set");
+        check(answer.count == 1 && answer.seeks == 2 && answer.lastSeek == 5000,
+              "the set answered after a seek at the new position, not the overtaken one");
+        scheduler.remove_stream(&a);
+        scheduler.remove_group(&song);
+    }
+
+    // Internal. A new stream's first seek overtaken by its song's seek: that step made
+    // the rings but is not the song's seek; the song's seek step comes next,
+    // and only then is the seek done
+    {
+        std::atomic<int> finished{0};
+        TIOScheduler scheduler(2);
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        QObject::connect(&scheduler, &TIOScheduler::seekFinished, [&finished](TIOGroup*) { finished.fetch_add(1); });
+        scheduler.add_group(&song);
+        FakeStream a(false, 100, 200000);
+        scheduler.add_stream(&a, &song);
+        scheduler.start();
+        scheduler.tick();
+        while (a.m_entered.load() == 0) {
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        // The first seek runs (200 ms): the song seeks meanwhile
+        song.request_seek(TTimeRef(qint64(5000)));
+        scheduler.tick();
+        for (int i = 0; i < 5000 && finished.load() == 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check(finished.load() == 1, "the song's seek finished");
+        check(a.m_seeks.load() == 2 && a.m_lastSeek.load() == 5000, "after a seek step of its own, to the song's location");
+        check(a.m_rateChanges.load() == 1, "the overtaken first seek made the rings; the song's seek keeps them");
+        scheduler.remove_stream(&a);
+        scheduler.remove_group(&song);
+    }
+
+    // Internal. dispatch() without a scheduler thread and without a driver: the streams that need
     // work get one step per dispatch, an idle task runs to its end and is
     // handed back once
     {
@@ -198,7 +526,7 @@ int main()
         scheduler.remove_stream(&stays);
     }
 
-    // The end while tasks run: the steps that run end first, every task
+    // Contract. The end while tasks run: the steps that run end first, every task
     // that is left is handed back once
     {
         std::atomic<int> retired{0};
@@ -218,7 +546,7 @@ int main()
         check(retired.load() == 4 && done.load() > 0, "every task that was left is handed back once at the end");
     }
 
-    // Without a driver: a task added to a running scheduler thread is done
+    // Contract. Without a driver: a task added to a running scheduler thread is done
     // without any tick
     {
         std::atomic<int> retired{0};
@@ -232,7 +560,7 @@ int main()
         check(retired.load() == 1 && done.load() == 5, "a task runs to its end without a tick");
     }
 
-    // A seek: one seek step per stream of the song, then seekFinished for
+    // Contract. A seek: one seek step per stream of the song, then seekFinished for
     // it; a new rate is passed to the next seek only
     {
         TIOScheduler scheduler;
@@ -260,7 +588,7 @@ int main()
         scheduler.remove_group(&song);
     }
 
-    // After a seek the transport goes on from where the streams seeked to,
+    // Internal. After a seek the transport goes on from where the streams seeked to,
     // until the audio thread tells the next location
     {
         TIOScheduler scheduler;
@@ -283,7 +611,7 @@ int main()
         scheduler.remove_group(&song);
     }
 
-    // Two songs: a seek of one does not seek the other, and the other's
+    // Contract. Two songs: a seek of one does not seek the other, and the other's
     // streams read at its own transport
     {
         TIOScheduler scheduler;
@@ -298,18 +626,21 @@ int main()
         FakeStream b(true, 50);
         scheduler.add_stream(&a, &one);
         scheduler.add_stream(&b, &two);
+        // Their first steps: each stream's first seek, which makes its rings
+        scheduler.dispatch();
+        check(a.m_seeks.load() == 1 && b.m_seeks.load() == 1, "a song's new stream starts with a seek");
         two.set_transport_location(TTimeRef(qint64(7000)));
         one.request_seek(TTimeRef(qint64(3000)));
         scheduler.dispatch();
-        check(a.m_seeks.load() == 1 && b.m_seeks.load() == 0, "only the song that asked seeks");
-        check(b.m_steps.load() == 1 && b.m_lastTransport.load() == 7000, "the other song's stream reads at its own transport");
+        check(a.m_seeks.load() == 2 && b.m_seeks.load() == 1, "only the song that asked seeks");
+        check(b.m_steps.load() == 2 && b.m_lastTransport.load() == 7000, "the other song's stream reads at its own transport");
         scheduler.remove_stream(&a);
         scheduler.remove_stream(&b);
         scheduler.remove_group(&one);
         scheduler.remove_group(&two);
     }
 
-    // The seek of a song that does not play is idle work: on a disk that
+    // Internal. The seek of a song that does not play is idle work: on a disk that
     // seeks (idle limit 1) one stream at a time, after the refills; done, the
     // song hears it once
     {
@@ -350,7 +681,7 @@ int main()
         scheduler.remove_group(&song);
     }
 
-    // A stream removed while its song seeks: the seek finishes without it
+    // Contract. A stream removed while its song seeks: the seek finishes without it
     {
         TIOScheduler scheduler;
         scheduler.set_buffer_size(256);
@@ -373,7 +704,7 @@ int main()
         scheduler.remove_group(&song);
     }
 
-    // Two songs seek at another rate one after the other: each stream takes
+    // Internal. Two songs seek at another rate one after the other: each stream takes
     // the new rate with its own song's seek, and a new resampler meanwhile
     // keeps the rate the stream reads at
     {
@@ -390,23 +721,170 @@ int main()
         FakeStream b(false, 100);
         scheduler.add_stream(&a, &one);
         scheduler.add_stream(&b, &two);
+        // Their first seeks, at the rate of now
+        scheduler.dispatch();
+        check(a.m_rateChanges.load() == 1 && b.m_rateChanges.load() == 1 && b.m_rate.load() == 44100,
+              "a song's new stream takes the rate with its first seek");
         scheduler.set_output_sample_rate(48000);
         one.request_seek(TTimeRef(qint64(1000)));
         scheduler.dispatch();
-        check(a.m_rateChanges.load() == 1 && a.m_rate.load() == 48000, "the first song's stream takes the new rate");
+        check(a.m_rateChanges.load() == 2 && a.m_rate.load() == 48000, "the first song's stream takes the new rate");
         scheduler.set_resampler(TIOStream::Resampler{{TResamplerChoice::Backend::LibSampleRate, 7}});
         scheduler.dispatch();
         check(b.m_quality.load() == 7 && b.m_rate.load() == 44100, "a new resampler keeps the rate the stream reads at");
         two.request_seek(TTimeRef(qint64(1000)));
         scheduler.dispatch();
-        check(b.m_rateChanges.load() == 1 && b.m_rate.load() == 48000, "the second song's stream takes it with its own seek");
+        check(b.m_rateChanges.load() == 2 && b.m_rate.load() == 48000, "the second song's stream takes it with its own seek");
         scheduler.remove_stream(&a);
         scheduler.remove_stream(&b);
         scheduler.remove_group(&one);
         scheduler.remove_group(&two);
     }
 
-    // The heaviest idle task of all never waits, the others go in the order
+    // Contract. A later add cancels an asynchronous removal:
+    // remove_streams() while the stream's step runs, then add_streams() of it (a remove, then its undo; in one batch or two,
+    // the step still runs when both are taken). The add cancels the removal:
+    // the set's ready holds the stream, and the stream stays in the scheduler
+    {
+        TIOScheduler scheduler(2);
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream s(false, 100);
+        std::binary_semaphore gate{0};
+        s.m_onStep = [&s, &gate] { if (s.m_entered.load() == 1) gate.acquire(); };
+        scheduler.add_stream(&s, &song);
+        scheduler.start();
+        scheduler.tick();
+        while (s.m_entered.load() == 0) {
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        Answer answer;
+        scheduler.remove_streams({&s});
+        scheduler.add_streams({&s}, &song, &owner, answer_into(answer));
+        // Time for the scheduler thread to take both while the step is held
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        gate.release();
+        for (int i = 0; i < 5000 && answer.count == 0; ++i) {
+            deliver();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&s}), "remove, then add while its step runs: ready holds it");
+        check(s.m_retired.load() == 0, "and it stayed in the scheduler");
+        scheduler.remove_stream(&s);
+        check(s.m_retired.load() == 1, "a blocking removal takes it out then");
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. remove_streams() of a stream whose step runs, not added again: it goes
+    // after that step (no step after its rings went), and the set that waited
+    // for it answers without it. A blocking removal afterwards returns at once
+    {
+        TIOScheduler scheduler(2);
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream x(false, 100);
+        std::binary_semaphore gate{0};
+        x.m_onStep = [&x, &gate] { if (x.m_entered.load() == 1) gate.acquire(); };
+        Answer answer;
+        scheduler.add_streams({&x}, &song, &owner, answer_into(answer));
+        scheduler.start();
+        scheduler.tick();
+        while (x.m_entered.load() == 0) {
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        scheduler.remove_streams({&x});
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        check(x.m_retired.load() == 0, "not while its step runs");
+        gate.release();
+        for (int i = 0; i < 5000 && answer.count == 0; ++i) {
+            deliver();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check(answer.count == 1 && answer.ready.empty(), "the set answered without it");
+        check(x.m_retired.load() == 1 && x.m_stepsAfterRetire.load() == 0, "it went after its step, its rings with it");
+        scheduler.remove_stream(&x);
+        check(x.m_retired.load() == 1, "a blocking removal of a stream that went returns at once");
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. Rule 4 with remove_streams(): added, then removed before its first step;
+    // the set answers without it
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream x(false, 100);
+        FakeStream y(false, 100);
+        Answer answer;
+        scheduler.add_streams({&x, &y}, &song, &owner, answer_into(answer));
+        scheduler.remove_streams({&x});
+        scheduler.dispatch();
+        deliver();
+        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&y}), "remove_streams() before ready: not in ready");
+        check(x.m_retired.load() == 1 && x.m_seeks.load() == 0, "it went before its first step");
+        scheduler.remove_stream(&x);
+        scheduler.remove_stream(&y);
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. Requests in the order posted: remove, then add of a ready stream in one
+    // batch ends with the stream in the scheduler, filled again (taking all
+    // adds first would answer without it)
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream s(false, 100);
+        Answer first;
+        scheduler.add_streams({&s}, &song, &owner, answer_into(first));
+        scheduler.dispatch();
+        Answer again;
+        scheduler.remove_streams({&s});
+        scheduler.add_streams({&s}, &song, &owner, answer_into(again));
+        scheduler.dispatch();
+        deliver();
+        check(again.count == 1 && again.ready == std::vector<TIOStream*>({&s}), "remove, then add in one batch: ready holds it");
+        check(s.m_retired.load() == 1 && s.m_seeks.load() == 2, "it went and came back with a new first seek");
+        scheduler.remove_stream(&s);
+        check(s.m_retired.load() == 2, "and it was in the scheduler");
+        scheduler.remove_group(&song);
+    }
+
+    // Contract. A set of silent streams only and the removal of its song in one batch:
+    // the set still answers
+    {
+        TIOScheduler scheduler;
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        scheduler.add_group(&song);
+        QObject owner;
+        FakeStream silent(false, 100);
+        silent.m_channels = 0;
+        Answer answer;
+        scheduler.add_streams({&silent}, &song, &owner, answer_into(answer));
+        scheduler.remove_group(&song);
+        deliver();
+        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&silent}), "the song went: its set answered first");
+    }
+
+    // Internal. The heaviest idle task of all never waits, the others go in the order
     // they came: with two idle steps at a time the heaviest and the first
     // that came start, not the two heaviest
     {
@@ -427,7 +905,7 @@ int main()
         check(retired.load() == 4, "all are done");
     }
 
-    // The dispatcher: a fast task does not wait for a slow one next to it
+    // Internal. The dispatcher: a fast task does not wait for a slow one next to it
     // (in rounds the fast one took a step only as often as the slow one)
     {
         std::atomic<int> retired{0};
@@ -446,7 +924,7 @@ int main()
         check(retired.load() == 2 && fastAs == 0 && slowAs == 1, "40 fast steps are done before 5 slow ones next to them");
     }
 
-    // Never more steps at the same time than threads, and idle work never on
+    // Internal. Never more steps at the same time than threads, and idle work never on
     // the last one: a stream that needs work every tick gets its steps while
     // idle tasks keep all other threads busy
     {
@@ -485,7 +963,7 @@ int main()
         scheduler.remove_group(&song);
     }
 
-    // A removal waits only for its own stream: many streams go while long
+    // Contract. A removal waits only for its own stream: many streams go while long
     // idle steps run, and a stream whose step runs goes once that step is
     // done
     {
@@ -522,7 +1000,7 @@ int main()
         check(slow.m_retired.load() == 1 && slow.m_stepsAfterRetire.load() == 0, "a stream whose step ran goes after that step");
     }
 
-    // A seek of a song that plays starts at once while long idle steps run:
+    // Internal. A seek of a song that plays starts at once while long idle steps run:
     // the last thread is never idle work's
     {
         std::atomic<int> retired{0};

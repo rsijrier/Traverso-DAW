@@ -170,11 +170,13 @@ int TBufferedAudioStream::step(const StepInfo& info)
     // One decode buffer per thread that steps (a worker of the scheduler's
     // pool)
     static thread_local TAudioBuffer fileIOBuffer;
-    TBufferedAudioStreamStatus& status = get_buffer_status();
 
     // A refill from before a seek that came while it waited for a thread: the
-    // seek step comes next. A seek step is never stale: a song seeks once
-    // at a time, and this stream's own seeks run in its steps.
+    // seek step comes next. A seek step is stale only when it is a new
+    // stream's first seek and its song's seek came meanwhile (a song seeks
+    // once at a time, and this stream's own seeks run in its steps): it still
+    // makes the rings, stops reading where it sees it is stale, and the song's
+    // seek step comes next (TIOScheduler::take_reports()).
     m_stepGeneration = info.generation;
     if (!info.seek && stale()) {
         return -1;
@@ -188,6 +190,10 @@ int TBufferedAudioStream::step(const StepInfo& info)
             set_output_rate_and_resampler(int(info.outputRate), info.resampler);
             prepare_ring_buffers(info.bufferSize);
         }
+        // The status once the rings exist: a new stream's first seek, or one
+        // that comes back after retire(), has just made them, and the
+        // reader's status reads its free slots
+        TBufferedAudioStreamStatus& status = get_buffer_status();
         rb_seek_to_transport_location(fileIOBuffer, info.seekLocation);
         // The seek fills part of the ring; the rest at once
         const int seekFill = status.get_fill_status();
@@ -207,7 +213,9 @@ int TBufferedAudioStream::step(const StepInfo& info)
     }
 
     // Out of sync: seek to where the transport is (a reader whose window the
-    // transport entered); otherwise read or write all there is room for
+    // transport entered); otherwise read or write all there is room for. A
+    // refill comes only after the stream's first seek: its rings exist
+    TBufferedAudioStreamStatus& status = get_buffer_status();
     if (status.out_of_sync()) {
         m_stepGeneration = next_generation();
         rb_seek_to_transport_location(fileIOBuffer, info.transportLocation);
@@ -248,6 +256,10 @@ void TBufferedAudioStream::delete_queue_buffers()
         delete m_rtBufferSlotsQueue;
         m_rtBufferSlotsQueue = nullptr;
     }
+
+    // It was one of the slots that just went; the next
+    // prepare_ring_buffers() makes it again
+    m_lastQueuedRTBufferSlot = nullptr;
 }
 
 

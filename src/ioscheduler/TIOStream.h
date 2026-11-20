@@ -85,8 +85,8 @@ public:
     // for. The fill to show for it, -1 for nothing (out of sync). On a
     // worker thread, one step of a stream at a time.
     virtual int step(const StepInfo& info) = 0;
-    // On the owner's thread before add_stream() returns, then on the
-    // scheduler thread, never while a step of the stream runs
+    // Called by the scheduler, on the owner's thread or one of its own, never
+    // while a step of the stream runs
     virtual void set_output_rate_and_resampler(int outputRate, const Resampler& resampler) = 0;
     // Also asked in the audio thread
     virtual uint get_channel_count() const T_REALTIME_SAFE = 0;

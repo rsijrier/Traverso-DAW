@@ -16,6 +16,14 @@ add_executable(traverso_io_scheduler_test test_io_scheduler.cpp)
 target_link_libraries(traverso_io_scheduler_test PRIVATE traverso_compiler_settings traversoioscheduler traversosupport Qt6::Core)
 add_test(NAME io_scheduler COMMAND traverso_io_scheduler_test)
 
+# Headless test of the risks of the scheduler's sets with real threads: a
+# scheduler thread, its pool, a thread that ticks as the audio thread.
+# Remove from a pending set, rule 4, an add then a remove before the
+# answer. Run it under TSan too.
+add_executable(traverso_io_scheduler_risks_test test_io_scheduler_risks.cpp)
+target_link_libraries(traverso_io_scheduler_risks_test PRIVATE traverso_compiler_settings traversoioscheduler traversosupport Qt6::Core)
+add_test(NAME io_scheduler_risks COMMAND traverso_io_scheduler_risks_test)
+
 # A measurement, not part of ctest (dispatcher-conclusie.md, acceptance):
 # the peak builds of a directory of audio files as idle work. Build it in
 # Release.

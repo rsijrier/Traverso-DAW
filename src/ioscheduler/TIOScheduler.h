@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -42,76 +43,68 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 /**
  * @brief Reads and writes the buffered audio streams of the songs, and runs
- * background work (peak builds) in the idle time (doc/design/diskio-rounds.md,
- * dispatcher-conclusie.md).
+ * background work (peak builds) in the idle time.
  *
- * The application has two (TProjectManager): one for the readers and the
- * idle work, one for the writers (recordings), so a slow read never holds up
- * writing what was recorded. Every sheet is a group (TIOGroup) in the read
- * one. Each has a scheduler thread and a pool of worker threads of its own.
- * The scheduler thread waits for a wake (the audio thread's tick every
- * cycle, a request, a step that is done) and then dispatches: it takes the
- * requests and the reports of the steps that are done, asks TIOPlanner for
- * the order of what may start, and starts one step of each on the pool, as
- * many as there are threads free. A step that is done reports back and the
- * next one starts at once: no step waits for a slower one (no rounds). A
- * stream or a task has at most one step at a time; a stream at most one
- * refill step per tick; idle work never takes the last thread. Nothing is
- * timed for the plan: the kernel schedules, the scheduler only knows the
- * order.
+ * What callers may rely on (a redesign keeps this):
+ * - Sets. add_streams() takes streams of one song as one set and answers
+ *   once: its work runs in the context's thread (a queued call) when every
+ *   stream of the set is ready or went; ready holds the streams ready then.
+ *   A song's seek is a set too; its answer is seekFinished(group). Ready: the
+ *   stream's last seek is done, filled around the transport, or out of its
+ *   window there.
+ * - Requests are taken in the order one thread posted them: the adds and
+ *   removals of streams and songs, never all adds before all removals.
+ * - A stream removed before it was ready counts as done for its sets and is
+ *   not in their ready lists (nor one removed after it was ready, before the
+ *   answer).
+ * - A later add_streams() of a stream whose asynchronous removal still waits
+ *   cancels that removal: the stream stays and joins as it is. A blocking
+ *   remove_stream() is never cancelled.
+ * - Set semantics: a stream the scheduler has gets no new rings and no new
+ *   seek from add_streams(); it joins the set as it is.
+ * - A read error counts as ready: a set never hangs.
+ * - A seek does not wait for streams that wait for their add set: they fill
+ *   at the seek's position and count only for their own set.
+ * - Ownership: the scheduler borrows a stream from its add until a
+ *   remove_stream() of it returned. The owner deletes a stream only after a
+ *   returned remove_stream() (at once when the stream went already);
+ *   remove_streams() does not hand a stream back. A task is the scheduler's
+ *   from add_idle_task() until it is retired and deleted. A group is its
+ *   owner's, added before its streams and removed after them; one seek at a
+ *   time per group, the next after seekFinished(group).
+ * - Threads: each public function names its thread on its first comment
+ *   line. The owner's thread is the GUI thread. The audio thread calls only
+ *   tick() and its group's transport and seek (TIOGroup), and never blocks.
  *
- * Threads (doc/design/diskio-rounds.md, section 2, has the full contract):
- * - audio thread: tick(), the transport and the seek of a group
- *   (TIOGroup); never blocks (atomics, the wake). It reads or writes the
- *   rings of the streams it processes.
- * - owner thread (GUI): the constructor, start(), the destructor,
- *   add_group(), remove_group(), add_stream(), remove_stream(), the meters.
- *   remove_stream() waits until the scheduler thread let go of the stream:
- *   at once, or after the step it has running.
- * - any thread: add_idle_task() and the setters (atomics, or the request
- *   lock for a moment).
- * - scheduler thread: dispatch(); it alone has the streams, the tasks, the
- *   groups' seeks, the planner and what runs, in plain variables. It blocks
- *   on the wake only, and never runs a step.
- * - worker threads: step() of one stream or one task, then the report.
- *
- * Hand-overs, four: the wake (a semaphore), the requests (a lock, swapped
- * out, and a wake), a step to the pool (QThreadPool::start()), and a step
- * done (a lock, swapped out, and a wake).
- *
- * Ownership: a stream is its owner's until add_stream() and again once
- * remove_stream() returned; in between the scheduler has it, and calls
- * retire() when it takes it out. The owner then deletes it. Before
- * remove_stream() the owner takes it out of the audio processing. A task is
- * the scheduler's from add_idle_task() until it is retired and deleted. A
- * group is its owner's; the scheduler reads it between add_group() and
- * remove_group(). One seek at a time per group: the next is asked for after
- * seekFinished(group).
- *
- * No deadlock in remove_stream(): the owner holds no lock there that a step
- * needs, and a step never waits for the owner thread.
- *
- * The object lives on the owner thread; only dispatch() runs on the
- * scheduler thread. Without start() there is no scheduler thread: a test
- * calls dispatch() itself, which then waits until the steps it started are
- * done.
+ * How it works now (the redesign may change all of it; the details are at
+ * the top of TIOScheduler.cpp and in doc/design/diskio-rounds.md): two
+ * schedulers (reads and idle work, writes), each with a scheduler thread and
+ * a QThreadPool of its own; the scheduler thread dispatches on a wake (the
+ * audio thread's tick, a request, a step that is done) in the order
+ * TIOPlanner gives; a new stream of a song gets its rate and rings in its
+ * first step, a seek on a worker; one refill step per stream per tick; idle
+ * work never on the last thread.
  */
 class TIOScheduler : public QObject
 {
     Q_OBJECT
 
 public:
+    // GUI thread.
     // threads: the worker threads of its pool, at least two
     explicit TIOScheduler(int threads = 2);
-    // Stops the scheduler thread and hands back the tasks that are left. The streams
-    // must have been removed before.
+    // GUI thread.
+    // Stops the scheduler thread and hands back the tasks that are left. The
+    // streams and groups must have been removed before (an assert)
     ~TIOScheduler();
 
+    // GUI thread.
     // Starts the scheduler thread, once the owner has set the rate, the buffer
     // size and the quality
     void start();
 
-    // The audio thread, every cycle: wakes the scheduler thread, never blocks.
+    // Audio thread. T_REALTIME_SAFE.
+    // Every cycle: wakes the scheduler thread, never blocks.
     // The wake is a counting semaphore with one waiter (the scheduler
     // thread) and any number of wakers: an atomic add, and a post to the
     // system semaphore only when the scheduler thread waits. The audio
@@ -125,65 +118,111 @@ public:
         T_REALTIME_SAFE_BY_CONTRACT(m_wake.signal();)
     }
 
-    // The owner's thread. A song (a sheet): its transport, its seek, whether
-    // it plays or records (TIOGroup). Added before its streams, removed
-    // after them; remove_group() returns once the scheduler thread has let
-    // go of it.
+    // GUI thread.
+    // A song (a sheet): its transport, its seek, whether it plays or records
+    // (TIOGroup). Added before its streams, removed after them;
+    // remove_group() returns once the scheduler let go of it: its complete
+    // add sets answered, its running seek dropped without seekFinished.
+    // group: borrowed: until remove_group() returned
     void add_group(TIOGroup* group);
     void remove_group(TIOGroup* group);
 
-    // The owner's thread. A stream to read or write, of a song (a reader) or
-    // of none (a writer: no transport, no seek). remove_stream() returns once
-    // the scheduler thread has let go of the stream (it called retire()); the
-    // owner deletes it then. The owner holds no lock a step needs while it
-    // waits.
+    // GUI thread.
+    // A stream to read or write, of a song (a reader) or of none (a writer:
+    // no transport, no seek), with no answer; a second add of a stream the
+    // scheduler has is an error (an assert; add_streams() has set semantics).
+    // A writer gets its rings here, before its recorder can write into them;
+    // a song's stream in its first step. stream: borrowed: until
+    // remove_stream(); group: borrowed: until remove_group()
     void add_stream(TIOStream* stream, TIOGroup* group = nullptr);
+    // GUI thread.
+    // Returns once the scheduler let go of the stream (at once when it went
+    // already): the owner may delete it then, and only then. A stream removed
+    // before it was ready counts as done for every set that waited for it and
+    // is not in their ready lists. The owner holds no lock a step needs while
+    // it waits.
     void remove_stream(TIOStream* stream);
 
+    // Any thread.
+    // The streams leave without waiting; it hands no stream back: the owner
+    // deletes one only after a returned remove_stream() of it (which returns
+    // at once when it went, requests being taken in order). Call it only once
+    // the audio thread no longer has their clips in a schedule (after
+    // real-time: the caller's part). A stream removed before it was ready
+    // counts as done for its sets and is not in ready.
+    // Remove, then add of the same stream: when no step of it runs, the
+    // removal is carried out at once and the add brings it back new (a new
+    // fill); when one runs, the add cancels the removal (no new fill). Timing
+    // decides which; the end state is the same. An empty list posts nothing.
+    void remove_streams(std::vector<TIOStream*> streams);
+
+    // Any thread.
+    // work runs once, in context's thread (a queued call), when every stream
+    // of the set is ready or was removed before it was; ready holds the ones
+    // that are ready then. The rules at the top of the class hold for it
+    // (sets, order, removals, cancelling, read errors, seeks).
+    // The streams are of one song (group). A caller with one stream passes
+    // {stream}: one request per set, whatever its size. A stream without
+    // channels (silence) is ready at once and never in the scheduler. A read
+    // error goes to the log only (T10: no path to the user yet).
+    // streams: borrowed: until remove_stream(); group: borrowed: until
+    // remove_group(); context: borrowed: it must live until work was posted,
+    // at the latest when the last stream of the set is removed (Qt drops a
+    // queued call to a context deleted after the post)
+    void add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
+                     std::function<void(std::vector<TIOStream*> ready)> work);
+
+    // Any thread.
     // Background work for the idle time; the scheduler owns the task until
-    // it is done (and deletes it then, or when it goes). Any thread. Every
-    // request wakes the scheduler thread, so a task runs also without a
-    // driver: its next step starts once its step before reported.
+    // it is done (and deletes it then, or when it goes). It runs also without
+    // a driver: its next step starts once its step before reported.
     void add_idle_task(std::unique_ptr<TIOIdleTask> task);
 
-    // Any thread. The output rate takes effect at a stream's next seek (the
-    // owner seeks after changing it), the resampler at the next dispatch (or
-    // after the step that runs), for every stream at the rate it reads at.
+    // Any thread.
+    // The output rate takes effect at a stream's next seek (the owner seeks
+    // after changing it), the resampler at the next dispatch (or after the
+    // step that runs), for every stream at the rate it reads at.
     void set_output_sample_rate(uint outputSampleRate);
     void set_resampler(const TIOStream::Resampler& resampler);
+    // Any thread.
     // The audio device's buffer size: the ring buffers of new streams, and
     // of a stream at its next seek once the rate or the buffer size changed
     void set_buffer_size(nframes_t bufferSize) { m_bufferSize.store(bufferSize, std::memory_order_relaxed); }
     uint get_output_rate() const { return m_outputRate.load(std::memory_order_relaxed); }
     TIOStream::Resampler get_resampler() const { return m_resampler.load(std::memory_order_relaxed); }
 
+    // Any thread.
     // At most this many idle steps at a time (1 on a disk that seeks), with
     // no song; with songs the lowest of theirs (TIOGroup::set_idle_limit()).
-    // Any thread.
     void set_idle_limit(int limit) { m_idleLimit.store(limit, std::memory_order_relaxed); }
     int idle_limit() const { return m_idleLimit.load(std::memory_order_relaxed); }
+    // Any thread.
     // The idle limit for sources in directory: 1 on a hard disk, which a
     // second read at the same time sends seeking; as many as there are
     // threads on an SSD. Known on Linux only; elsewhere, and when in doubt, 1.
     static int idle_limit_for(const QString& directory);
 
-    // The GUI's meters
-    // The wall-clock time the steps took since the last call, in percent of
-    // the time that passed (of one core; waiting for the disk counts too)
+    // GUI thread.
+    // The GUI's meter: the wall-clock time the steps took since the last
+    // call, in percent of the time that passed (of one core; waiting for the
+    // disk counts too)
     bool get_step_load(float &time);
-    // The fill of the emptiest stream since the last call, in percent (a
+    // GUI thread.
+    // The GUI's meter: the fill of the emptiest stream since the last call, in percent (a
     // writer's fill is its free part), for readers and writers alike; 100
     // when no step reported meanwhile
     int lowest_buffer_fill();
 
-    // One turn of the scheduler thread: the requests and the reports that
-    // came, then the steps there are threads for. True when idle steps were
-    // started. On the scheduler thread, or on the owner's thread without one
-    // (a test): it waits then until the steps it started are done.
+    // Scheduler thread (the GUI thread without start(): a test).
+    // One turn: the requests and the reports that came, then the steps there
+    // are threads for. True when idle steps were started. Without a scheduler
+    // thread it waits until the steps it started are done.
     bool dispatch();
 
 signals:
-    // The seek of the group is done: all its streams seeked
+    // Emitted on the scheduler thread (connect it queued).
+    // The seek of the group is done: the streams it waited for seeked; the
+    // streams that wait for their add set it does not wait for
     void seekFinished(TIOGroup* group);
 
 private:
@@ -197,35 +236,58 @@ private:
         bool inFlight{false};
         qint64 weight{0};               // its weight when its step started
     };
-    // A song as the scheduler thread has it
-    struct GroupWork
+    // A set: streams the scheduler fills, with one answer once each of them
+    // is ready or went (the song's seek countdown, generalized). A song's
+    // seek (no context; its answer: seekFinished) or the streams of one
+    // add_streams() call (its answer: work, queued to context)
+    struct FillSet
     {
-        TIOGroup* group{nullptr};
-        bool seeking{false};
-        int seeksLeft{0};               // its streams whose seek step is to come
+        TIOGroup* group{nullptr};           // borrowed: until remove_group()
+        // borrowed: until remove_stream() (a stream that goes leaves both)
+        std::vector<TIOStream*> waiting;    // whose seek is to come
+        std::vector<TIOStream*> ready;      // whose seek is done
+        QObject* context{nullptr};          // borrowed: context, until the answer was posted
+        std::function<void(std::vector<TIOStream*> ready)> work;
     };
     // A removal the owner waits for (on its stack)
     struct Removal
     {
-        TIOStream* stream{nullptr};
-        TIOGroup* group{nullptr};
+        TIOStream* stream{nullptr};     // borrowed: until this removal is done
+        TIOGroup* group{nullptr};       // borrowed: until this removal is done
         bool done{false};               // under the request lock
     };
     struct StreamWork
     {
-        TIOStream* stream{nullptr};
-        TIOGroup* group{nullptr};       // none: a writer
-        uint rate{0};                   // the output rate it reads at
-        nframes_t bufferSize{0};        // the buffer size of its rings
-        bool seek{false};               // its seek step is to come
+        TIOStream* stream{nullptr};     // borrowed: until remove_stream()
+        TIOGroup* group{nullptr};       // none: a writer; borrowed: until remove_group()
+        // The output rate it reads at and the buffer size of its rings; 0
+        // for a song's stream until its first seek made them
+        uint rate{0};
+        nframes_t bufferSize{0};
+        bool seek{false};               // its seek step is to come: its song seeks, or its first step
         bool inFlight{false};           // a step of it runs
         bool resamplerPending{false};   // a new resampler, for after the step that runs
         quint64 stepTick{~quint64(0)};  // the tick of its last refill step
-        Removal* removal{nullptr};      // removed once the step that runs is done
+        // Removed once the step that runs is done; removal: the blocking
+        // remove_stream() that waits for it, none for remove_streams()
+        bool removing{false};
+        Removal* removal{nullptr};      // borrowed: the waiter's stack, until done is set
+    };
+    // An owner's request on the streams, in the order it was posted: streams
+    // added (with their set, from add_streams()), streams leaving
+    // (remove_streams(), nobody waits), or a blocking removal of a stream or
+    // of a song
+    struct Request
+    {
+        std::vector<StreamWork> added;
+        std::unique_ptr<FillSet> set;
+        std::vector<TIOStream*> leaving;    // borrowed: until remove_stream()
+        Removal* removal{nullptr};      // borrowed: the waiter's stack, until done is set
     };
     // What a step tells when it is done, from its worker thread
     struct Report
     {
+        // borrowed: m_streams and m_idleTasks keep them while their step runs
         StreamWork* stream{nullptr};
         TaskWork* task{nullptr};
         TIOStream::StepInfo info;
@@ -247,9 +309,20 @@ private:
     void start_stream_step(StreamWork* work, bool idle, int plannedFill, const TIOStream::StepInfo& info, quint64 tick);
     void start_task_step(TaskWork* task);
     void report(const Report& report);
-    // Takes the stream out: its song has one stream less to seek
+    // Takes the stream out: done for the sets that waited for it
     void retire_stream(StreamWork* work);
-    void finish_seeks();
+    // One request of take_requests(), in its order
+    void take_added(Request& request);
+    void take_removal(Removal* removal, std::vector<Removal*>& done);
+    void take_leaving(const std::vector<TIOStream*>& streams);
+    // Its seek is done: ready for every set that waited for it
+    void stream_ready(TIOStream* stream);
+    // It waits for an add_streams() set
+    bool waits_for_add(const TIOStream* stream) const;
+    // The song's seek is a set that has not answered yet
+    bool seeking(const TIOGroup* group) const;
+    // The answers of the sets whose streams were all ready or went
+    void finish_sets();
     bool on_scheduler_thread() const;
 
     std::unique_ptr<QThread> m_thread;
@@ -263,9 +336,9 @@ private:
     // here is not built for one)
     std::mutex m_requestsMutex;
     std::condition_variable m_removalDone;   // a removal is done
-    std::vector<TIOGroup*> m_groupsToAdd;
-    std::vector<StreamWork> m_streamsToAdd;
-    std::vector<Removal*> m_removals;
+    std::vector<TIOGroup*> m_groupsToAdd;  // borrowed: until remove_group()
+    // The streams' requests, in the order they were posted
+    std::vector<Request> m_requests;
     std::vector<std::unique_ptr<TIOIdleTask>> m_tasksToAdd;
 
     // The steps that are done
@@ -290,7 +363,8 @@ private:
 
     // The scheduler thread's
     TIOPlanner m_planner;
-    std::vector<GroupWork> m_groups;
+    std::vector<TIOGroup*> m_groups;       // borrowed: until remove_group()
+    std::vector<std::unique_ptr<FillSet>> m_sets;     // in the order they came
     std::vector<std::unique_ptr<StreamWork>> m_streams;
     std::vector<std::unique_ptr<TaskWork>> m_idleTasks;     // in the order they came
     int m_running{0};                   // steps that run

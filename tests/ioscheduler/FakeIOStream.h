@@ -40,6 +40,15 @@ public:
         if (m_retired.load()) {
             m_stepsAfterRetire.fetch_add(1);
         }
+        // Out of the scheduler since retire(): only a first seek with a new
+        // rate may come, that of the stream added again (it makes new rings)
+        if (m_out.load()) {
+            if (info.seek && info.sampleRateChanged) {
+                m_out.store(false);
+            } else {
+                m_stepsWhileOut.fetch_add(1);
+            }
+        }
         if (m_stepMicroseconds > 0) {
             std::this_thread::sleep_for(std::chrono::microseconds(m_stepMicroseconds));
         }
@@ -63,7 +72,11 @@ public:
     }
     uint get_channel_count() const T_REALTIME_SAFE override { return m_channels; }
     void prepare_ring_buffers(nframes_t) override { m_prepared.fetch_add(1); }
-    void retire() override { m_retired.fetch_add(1); }
+    void retire() override
+    {
+        m_retired.fetch_add(1);
+        m_out.store(true);
+    }
 
     bool m_needsWork;
     int m_fill;
@@ -81,6 +94,8 @@ public:
     std::atomic<int> m_prepared{0};
     std::atomic<int> m_retired{0};
     std::atomic<int> m_stepsAfterRetire{0};
+    std::atomic<bool> m_out{false};          // retired, not added again
+    std::atomic<int> m_stepsWhileOut{0};     // steps on rings that went
     std::atomic<qint64> m_lastTransport{0};
     std::atomic<qint64> m_lastSeek{0};
     std::atomic<quint64> m_lastGeneration{0};
