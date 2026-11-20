@@ -17,7 +17,10 @@
 //   called once its file finished, and every file holds every frame its
 //   recorder captured (a recorder called after its writer's input ended
 //   would lose frames);
-// - an empty take stays, in its undo step, and the session is saved;
+// - an empty take (its start and stop applied in the same cycle) stays, in
+//   its undo step, and the session is saved; a take with one cycle between
+//   its start and stop holds exactly that cycle's buffer. The test holds the
+//   audio thread between cycles for both (CycleGate);
 // - a start where no track records: none started, no step;
 // - close() with a take that runs.
 // Not checked here: a written file opened by its source (the source is a
@@ -183,6 +186,36 @@ struct Finishing
     }
 };
 
+// What it is for: the test decides which messages one cycle applies. The
+// Dummy driver runs its cycles on its own thread, and a cycle applies what
+// was posted before it (TAudioDevice::run_cycle()); a test cannot run a
+// cycle itself.
+// How: at the end of its process callback the audio thread waits while the
+// gate is closed. hold_cycles() closes it, let_one_cycle() lets exactly one
+// more cycle run, open_cycles() lets them all go. The audio thread spins on
+// atomics: no lock and no system call in its callback. A hold lasts
+// milliseconds, far below the device's stall watchdog (2 s).
+struct CycleGate
+{
+    std::atomic<bool> closed{false};
+    // Cycles that may still pass while the gate is closed
+    std::atomic<int> passes{0};
+    // The cycle that waits at the gate, -1 while none waits
+    std::atomic<int> waiting{-1};
+
+    // Audio thread, at the end of a cycle
+    void wait_at_end(int cycle) T_REALTIME_SAFE
+    {
+        while (closed.load() && passes.load() == 0) {
+            waiting.store(cycle);
+        }
+        waiting.store(-1);
+        if (passes.load() > 0) {
+            passes.fetch_sub(1);
+        }
+    }
+};
+
 // The audio thread's side, as the tracks' call graphs and the sheet's tick:
 // the buses filled, the recorders the tracks hold called
 struct Audio
@@ -196,6 +229,7 @@ struct Audio
     TRealTimeValue<TAudioRecorder*> recorderB{nullptr};
     Finishing finishing{};
     std::atomic<int> cycles{0};
+    CycleGate gate{};
 
     int process(TProcessContext& context) T_REALTIME_SAFE
     {
@@ -218,7 +252,8 @@ struct Audio
                 recorder->process(context);
             }
         }
-        cycles.fetch_add(1);
+        const int cycle = cycles.fetch_add(1) + 1;
+        gate.wait_at_end(cycle);
         return 0;
     }
 };
@@ -255,6 +290,28 @@ static bool wait_for(QCoreApplication& app, Done done)
         QThread::msleep(2);
     }
     return done();
+}
+
+// GUI thread: close the gate, and wait until a cycle waits at it
+static bool hold_cycles(QCoreApplication& app, CycleGate& gate)
+{
+    gate.closed.store(true);
+    return wait_for(app, [&] { return gate.waiting.load() >= 0; });
+}
+
+// GUI thread, while a cycle waits at the gate: exactly one more cycle runs,
+// applies what was posted meanwhile and waits at the gate again
+static bool let_one_cycle(QCoreApplication& app, CycleGate& gate)
+{
+    Q_ASSERT(gate.closed.load() && gate.waiting.load() >= 0);
+    const int waiting = gate.waiting.load();
+    gate.passes.store(1);
+    return wait_for(app, [&] { return gate.waiting.load() > waiting; });
+}
+
+static void open_cycles(CycleGate& gate)
+{
+    gate.closed.store(false);
 }
 
 static TAudioBusConfiguration bus_config(const char* name, int channels)
@@ -432,15 +489,30 @@ int main(int argc, char** argv)
     check(seen.saves == 1, "stop: saved once");
     check(wait_for(app, [&] { return seen.recordersDestroyed == 2; }), "stop: the two takes deleted after the audio thread let go");
 
-    // An empty take: it stays, in its undo step, and the session is saved
+    // An empty take: it stays, in its undo step, and the session is saved.
+    // The start and the stop reach the audio thread in the same cycle, as
+    // after a JACK relocate right after the start: the file has no frames,
+    // finish_take() gets writtenFrames == 0
     seen.saves = 0;
+    check(hold_cycles(app, audio.gate), "empty: the audio thread waits between two cycles");
     check(session.start({TrackA}, context) == 1, "empty: one take");
     session.end_takes();
+    open_cycles(audio.gate);
     check(wait_for(app, [&] { return !session.has_takes(); }), "empty: the file finished");
-    // As after a JACK relocate right after the start: the file has no
-    // frames, finish_take() gets writtenFrames == 0
     check(lastWrittenFrames.load() == 0, "empty: fileFinished() carries 0 frames");
     check(undoStack.count() == 2 && seen.saves == 1, "empty: its undo step stays, saved");
+
+    // One cycle between the start and the stop: the file holds that cycle's
+    // buffer, no frame more or less
+    seen.saves = 0;
+    check(hold_cycles(app, audio.gate), "one cycle: the audio thread waits between two cycles");
+    check(session.start({TrackA}, context) == 1, "one cycle: one take");
+    check(let_one_cycle(app, audio.gate), "one cycle: one cycle ran");
+    session.end_takes();
+    open_cycles(audio.gate);
+    check(wait_for(app, [&] { return !session.has_takes(); }), "one cycle: the file finished");
+    check(lastWrittenFrames.load() == qint64(BufferSize), "one cycle: fileFinished() carries one buffer");
+    check(undoStack.count() == 3 && seen.saves == 1, "one cycle: its undo step stays, saved");
 
     // No track records: none started, no step; the unarmed one is not
     // told, the one without its input is

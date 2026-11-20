@@ -2596,11 +2596,12 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     directory, printed when the app fails), so the next failure shows the
     report; then fix what it shows.
 - **T186 The test `recording_session`: its empty take depends on timing**
-  (Remon, 2026-11-20: a test that fails now and then becomes a task;
-  rank: Remon to place).
+  (done 2026-11-20 on `audio-recorder`: the test holds the audio thread
+  between two cycles and tests both paths; Remon, 2026-11-20: a test that
+  fails now and then becomes a task).
   - What it tests: a take started and stopped at once reaches
     `finish_take()` with 0 frames, as after a JACK relocate right after the
-    start (`test_recording_session.cpp:435-443`, the check "empty:
+    start (`test_recording_session.cpp:492-503`, the check "empty:
     fileFinished() carries 0 frames").
   - Why it fails now and then: `start()` and `end_takes()` each publish
     their own transaction (`TRecordingSession.cpp:40`, `:113`), so the
@@ -2618,6 +2619,12 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     gives one buffer. If that is not possible: start and stop in one outer
     transaction, after checking that the session accepts that and ends with
     an empty take as after a JACK relocate.
+  - Built: the test cannot run a cycle itself (`TAudioDevice::run_cycle()`
+    is private). It holds the Dummy driver's audio thread at the end of its
+    own process callback and lets one cycle through at a time (`CycleGate`,
+    `test_recording_session.cpp`). Both paths are checked: "empty:
+    fileFinished() carries 0 frames" and "one cycle: fileFinished() carries
+    one buffer" (`:505-515`).
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
