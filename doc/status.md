@@ -2527,6 +2527,29 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     included by `TAudioDevice.h`).
   - When the process callbacks move into that header, it gets the name of
     what it is.
+- **T185 The test `shortcut_parity` fails now and then under TSan, without
+  output** (Remon, 2026-11-20: a test that fails now and then becomes a
+  task; rank: Remon to place).
+  - What it tests: `tests/shortcut-parity/check.sh` starts the whole app
+    headless (`--dump-shortcut-table`) and compares its key table with the
+    legacy one.
+  - Why there is no output: the script runs the app with `> /dev/null 2>&1`
+    under `set -e`. When the app exits with an error (66 is TSan's exit code
+    after a report), the script stops on that line and the report is gone.
+  - Seen: the night of 2026-11-19 on `poc/atomic-add` (7c8fe037, TSan build
+    against the Qt built with TSan, with `tests/tsan.supp`), once in the
+    full `ctest -j2`, with no output at all; passed alone. Log:
+    `~/Development/Traverso/builds/poc-atomic-add-tsan.night-2026-11-19.ctest.FAILED-keep.log`.
+    The night of 2026-11-20 on `audio-recorder` b7b1b6bd (that Qt, without
+    `tests/tsan.supp`), once with exit 66 in the run of all tests, 2 at a
+    time. Reruns all passed: 63 without the file (23 alone, 40 two at a
+    time, the app itself with TSan's `log_path`: no report written) and 4
+    with it.
+  - Not seen: `audio-recorder` 52e9d755, the night of 2026-11-20 (that Qt,
+    with `tests/tsan.supp`): the full `ctest -j2` and 5 of 5 alone passed.
+  - Proposal: first keep the app's output (into the script's temp
+    directory, printed when the app fails), so the next failure shows the
+    report; then fix what it shows.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
