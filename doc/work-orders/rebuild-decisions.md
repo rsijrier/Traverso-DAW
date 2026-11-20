@@ -46,7 +46,7 @@ New routes and API, every existing caller moved over, and the tests stay green. 
 5. **`TIOTransaction`** over the sets.
 6. **`after_applied()`**, one hop per call.
 7. **Every caller moved to the messenger:** the one `add_io` caller and the six emits after `afterApplied`. `TRtAfterRealTime` goes.
-8. **The delivery thread nested** as `TRealTimeMessenger::DeliveryThread`.
+8. **The delivery thread nested** as `TRealTimeMessenger::DeliveryThread`. Made with `QThread::create()`, as the scheduler's thread, not a `QThread` subclass moved to itself; no `quit()` (2026-11-20).
 9. **Writers leave io by themselves;** `end_inputs` makes a writer due itself. A write error is a latest value the session reads, and ends the take through the stop route.
 10. **The project close and the take's save** (playable first, saved after).
 11. **Contracts,** with `seekFinished` as the one named Qt exception until the transport refactor.
