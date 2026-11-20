@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of TRealTimeMessenger::stop(), the end of the
-// application's messenger (Main.cpp). Two cases, one per process
+// application's messenger (Main.cpp). Three cases, one per process
 // (stop() runs once): the argument says which.
 //   running: the audio thread runs cycles. stop() drains: work committed
 //            just before it still runs, then the worker ends.
+//   idle:    the audio thread runs, nothing is underway: stop() wakes the
+//            worker and it ends at once, not at its wait's deadline.
 //   dead:    the audio thread runs no cycles (the device shut down). The
-//            worker ends at its wait's deadline; nothing came back, so
-//            nothing runs.
+//            transaction posted then is never applied: the worker's last
+//            round waits at most 50 ms for it, its after-applied work never
+//            runs, and it is counted as not applied.
 // With the Dummy driver, so cycles run as in the application.
 
 #include "TAudioDevice.h"
@@ -47,6 +50,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     const bool dead = argc > 1 && std::strcmp(argv[1], "dead") == 0;
+    const bool idle = argc > 1 && std::strcmp(argv[1], "idle") == 0;
 
     // The queue first, in the GUI thread, as the application makes it
     tsmp();
@@ -64,9 +68,12 @@ int main(int argc, char** argv)
         // No audio thread any more: nothing applies the transaction below
         device.shutdown();
     }
-    {
+    if (!idle) {
         TRealTimeTransaction transaction;
         TRtAfterRealTime::add_io(transaction, std::vector<Item*>{&item}, &Item::end);
+    } else {
+        // Nothing underway: what an earlier post brought has come back
+        QThread::msleep(50);
     }
 
     QElapsedTimer timer;
@@ -76,12 +83,17 @@ int main(int argc, char** argv)
     std::printf("stop() took %lld ms\n", static_cast<long long>(elapsed));
 
     if (dead) {
-        // No cycle wakes the worker: its wait's deadline (50 ms) does
-        check(elapsed < 500, "dead: stop() returns at the worker's wait deadline");
-        check(item.calls.load() == 0, "dead: pending work does not run");
+        // No cycle applies the transaction: the last round's wait (50 ms)
+        check(elapsed < 500, "dead: stop() returns after the last round's wait");
+        check(item.calls.load() == 0, "dead: the after-applied work of a transaction never applied does not run");
+        check(tsmp().messages_not_applied() == 1, "dead: the transaction is counted as not applied");
+    } else if (idle) {
+        check(elapsed < 40, "idle: stop() returns at once, before the 50 ms deadline");
+        check(tsmp().messages_not_applied() == 0, "idle: nothing left");
     } else {
         check(elapsed < 1000, "running: stop() returns at the next cycles");
         check(item.calls.load() == 1, "running: work committed before stop() ran (drained)");
+        check(tsmp().messages_not_applied() == 0, "running: everything posted was applied");
     }
 
     if (failures) {

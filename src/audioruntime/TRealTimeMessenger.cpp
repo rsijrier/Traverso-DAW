@@ -23,21 +23,19 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TClock.h"
 #include "TLog.h"
 
+#include <chrono>
 
-/**
- * @brief Continuous background execution loop for processing thread-safe messages.
- *        Monitors the active state lifecycle flag to gracefully break execution.
- */
+
+// The worker: rounds until stop(), then the last round
 void TRealTimeMessengerWorker::run()
 {
     TLog::name_thread("mq");
     while (tsmp().m_running) {
         tsmp().release_applied_events();
     }
-    // Stopped (stop()): what came back meanwhile still runs, the answers
-    // still go, then the thread ends
-    tsmp().run_after_applied();
-    tsmp().deliver_io_replies();
+    // Stopped (stop()): what was posted before it is applied and comes back,
+    // the answers still go, then the thread ends
+    tsmp().run_last_round();
 }
 
 /**
@@ -85,16 +83,29 @@ TRealTimeMessenger::TRealTimeMessenger()
 // The end of the worker at the application's end (the header says how)
 void TRealTimeMessenger::stop()
 {
-    Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TSMP::stop", "not on the GUI thread");
-    Q_ASSERT_X(m_worker, "TSMP::stop", "stopped twice");
+    Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::stop", "not on the GUI thread");
+    Q_ASSERT_X(m_worker, "TRealTimeMessenger::stop", "stopped twice");
 
-    // The worker sees it at its next wake: a cycle's post or its wait's
-    // deadline (50 ms). Not a wake of its own here: the next cycle applies
-    // what was committed just before, and the worker's last round runs it
+    // What was posted to the audio thread up to now: the worker's last round
+    // waits until the audio thread applied it (run_last_round()). Then the
+    // stop, and the wake that makes the worker see it at once
+    m_stopTarget.store(m_postedToAudioThread.load(std::memory_order_relaxed), std::memory_order_relaxed);
     m_running = false;
+    m_workerWake.signal();
     m_worker->wait();
     delete m_worker;
     m_worker = nullptr;
+
+    // Posted, but never applied within the last round's wait (no audio
+    // thread, or one that did not run a cycle in time): their afterApplied
+    // never runs. The audio thread still runs here (the device shuts down
+    // later, ~Traverso()) and is the one consumer of that queue, so they
+    // stay in it: what they hold is not freed
+    const uint64_t neverApplied = messages_not_applied();
+    if (neverApplied > 0) {
+        TLOG_W("mq", "at the stop, {} messages to the audio thread were not applied: their callbacks do not run, "
+                     "what they hold is not freed", neverApplied);
+    }
 
 #ifndef QT_NO_DEBUG
     log_measurement();
@@ -140,8 +151,9 @@ TRealTimeMessenger::~TRealTimeMessenger()
     }
     m_running = false;
 
-    // The worker sees it at its wait's deadline (50 ms): nothing is posted
-    // on the audio thread's queue
+    // The worker sees it at once, as with stop(): its own wake, nothing is
+    // posted on the audio thread's queue
+    m_workerWake.signal();
     m_worker->quit();
     m_worker->wait();
     delete m_worker;
@@ -161,6 +173,32 @@ void TRealTimeMessenger::post_from_gui_thread(TRealTimeMessage &&message)
                m_postedFromGuiThreadQueue.size_approx(), m_postedFromGuiThreadQueue.capacity());
         m_postedFromGuiThreadQueue.push_waiting(std::move(message));
     }
+    // The GUI thread is its only writer
+    m_postedToAudioThread.store(m_postedToAudioThread.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
+
+uint64_t TRealTimeMessenger::messages_not_applied() const
+{
+    return m_postedToAudioThread.load(std::memory_order_relaxed) - m_appliedByAudioThread.load(std::memory_order_acquire);
+}
+
+void TRealTimeMessenger::run_last_round()
+{
+    // Everything posted before stop() is applied by the audio thread's next
+    // cycle, when one runs: at most 50 ms for it. Its post every cycle wakes
+    // this thread; the release of the applied count orders the returned
+    // messages before it. Nothing underway: no wait
+    const uint64_t target = m_stopTarget.load(std::memory_order_relaxed);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+    while (m_appliedByAudioThread.load(std::memory_order_acquire) < target) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            break;
+        }
+        m_workerWake.wait_for(deadline - now);
+    }
+    deliver_from_audio_thread();
+    deliver_from_io();
 }
 
 // Audio thread: into the queue to the worker; never waits, a full queue
@@ -179,9 +217,8 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
     if (!m_postedFromRTThreadQueue.try_push(std::move(message))) {
         m_droppedMessages.fetch_add(1, std::memory_order_relaxed);
     }
-    // The worker's wake: an atomic add, a futex wake only when it sleeps;
-    // real-time safe by contract, as the scheduler's tick
-    T_REALTIME_SAFE_BY_CONTRACT(m_workerWake.signal();)
+    // The worker's wake: real-time safe by its type (TThreadWake)
+    m_workerWake.signal();
 }
 
 // Audio thread, at the start of each cycle: every message the GUI posted,
@@ -217,6 +254,11 @@ void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
     }
 
     if (messages > 0) {
+        // Applied, and their afterApplied in the return queue: the release
+        // makes the worker's last round see both (run_last_round()). The
+        // audio thread is its only writer
+        m_appliedByAudioThread.store(m_appliedByAudioThread.load(std::memory_order_relaxed) + uint64_t(messages),
+                                     std::memory_order_release);
         const uint64_t nanoseconds = TClock::now_nanoseconds() - start;
         // The audio thread is their only writer: a load and a store
         const auto raise = [](auto& maximum, auto value) T_REALTIME_SAFE {
@@ -237,7 +279,7 @@ void TRealTimeMessenger::count_applied_batch(std::size_t changes) T_REALTIME_SAF
     m_cycleChanges += int(changes);
 }
 
-void TRealTimeMessenger::run_after_applied()
+void TRealTimeMessenger::deliver_from_audio_thread()
 {
     TRealTimeMessage message;
 
@@ -269,8 +311,8 @@ void TRealTimeMessenger::release_applied_events()
     Q_ASSERT_X(m_worker->thread() == QThread::currentThread(),
                "TRealTimeMessenger::release_applied_events", "Runs in wrong thread");
 
-    run_after_applied();
-    deliver_io_replies();
+    deliver_from_audio_thread();
+    deliver_from_io();
 
     // Sleeps until a post of the audio thread (every cycle: TAudioDevice::
     // run_cycle()) or an io answer wakes it, or 50 ms at most: the deadline
@@ -278,8 +320,8 @@ void TRealTimeMessenger::release_applied_events()
     // wakes that came meanwhile are taken with this one: the next round takes
     // what they brought (the contract above). The audio thread's queue has
     // one producer (JACK's notification thread is a second one today, T171)
-    m_workerWake.wait(50000);
-    while (m_workerWake.tryWait()) {
+    m_workerWake.wait_for(std::chrono::milliseconds(50));
+    while (m_workerWake.try_wait()) {
     }
 
     // The drops the audio thread counted, taken at once, so a drop between a
@@ -291,7 +333,7 @@ void TRealTimeMessenger::release_applied_events()
     }
 }
 
-void TRealTimeMessenger::deliver_io_replies()
+void TRealTimeMessenger::deliver_from_io()
 {
     TIOReply reply;
     for (TRealTimeQueue<TIOReply>& replies : m_ioReplies) {

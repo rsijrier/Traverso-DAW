@@ -18,6 +18,7 @@ add_library(traversosupport STATIC
     TRealTime.h
     TRealTimeQueue.h
     TIOMessages.h
+    TThreadWake.h
     TTimeRef.h TTimeRef.cpp
     TTypes.h
     defines.h

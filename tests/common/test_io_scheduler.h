@@ -6,6 +6,7 @@
 #include "TIOMessages.h"
 #include "TIOScheduler.h"
 #include "TRealTimeQueue.h"
+#include "TThreadWake.h"
 
 #include <QCoreApplication>
 
@@ -27,8 +28,8 @@ struct TestIOQueues
     TRealTimeQueue<TIORequest*> requestsFromGui;
     TRealTimeQueue<TIORequest*> requestsFromDelivery;
     TRealTimeQueue<TIOReply> replies;
-    moodycamel::spsc_sema::LightweightSemaphore wake;
-    moodycamel::spsc_sema::LightweightSemaphore deliveryWake;
+    TThreadWake wake;
+    TThreadWake deliveryWake;
 };
 
 // A scheduler on a test's own queues. deliver() does the delivery thread's

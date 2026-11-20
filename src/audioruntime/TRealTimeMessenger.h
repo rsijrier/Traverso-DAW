@@ -30,7 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TRealTimeClosure.h"
 #include "TRealTimeQueue.h"
 #include "TIOMessages.h"
-#include "cameron/readerwritercircularbuffer.h"
+#include "TThreadWake.h"
 
 /**
  * @brief A message passed between the GUI thread, the audio thread and the
@@ -132,12 +132,17 @@ public:
     // GUI thread, once, at the end of the application, before the
     // application object goes (Main.cpp). After it no after real-time work
     // is posted to an owner the application's end already deleted.
-    // The worker runs what came back from the audio thread and brings the
-    // io answers that came, then stops. It sees the stop itself, at its next
-    // wake: a cycle or its wait's deadline (50 ms), so it also ends when no
-    // audio thread runs. stop() posts nothing on the audio thread's queue,
-    // which has one producer (T171)
+    // stop() wakes the worker at once (its own wake; nothing is posted on the
+    // audio thread's queue, which has one producer, T171). Its last round
+    // waits until the audio thread applied what was posted before stop(), at
+    // most 50 ms, runs what came back and brings the io answers that came,
+    // then the worker ends. Messages not applied by then never run their
+    // afterApplied: counted (messages_not_applied()) and logged; they stay
+    // in the queue, whose consumer, the audio thread, still runs then
     void stop();
+
+    // Any thread. Messages posted to the audio thread and not applied yet
+    uint64_t messages_not_applied() const;
 
     // The messages dropped in this session: what the worker reported plus what
     // it has not yet. For the exit line, which main() writes before the log
@@ -181,9 +186,9 @@ public:
     TRealTimeQueue<TIORequest*>& io_requests_from_gui(IOScheduler scheduler) { return m_ioRequestsFromGui[index(scheduler)]; }
     TRealTimeQueue<TIORequest*>& io_requests_from_worker(IOScheduler scheduler) { return m_ioRequestsFromWorker[index(scheduler)]; }
     TRealTimeQueue<TIOReply>& io_replies(IOScheduler scheduler) { return m_ioReplies[index(scheduler)]; }
-    moodycamel::spsc_sema::LightweightSemaphore& io_wake(IOScheduler scheduler) { return m_ioWake[index(scheduler)]; }
+    TThreadWake& io_wake(IOScheduler scheduler) { return m_ioWake[index(scheduler)]; }
     // The worker's wake, which an io scheduler signals after an answer
-    moodycamel::spsc_sema::LightweightSemaphore& worker_wake() { return m_workerWake; }
+    TThreadWake& worker_wake() { return m_workerWake; }
 
 private:
     TRealTimeMessenger();
@@ -207,21 +212,22 @@ private:
     // Worker thread: one round, until stop() (the contract at its
     // definition)
     void release_applied_events();
-    // Worker thread: runs the afterApplied of every message that came back,
-    // without waiting
-    void run_after_applied();
+    // Worker thread: what came from the audio thread, without waiting: the
+    // afterApplied of every message it applied, then of those it posted
+    void deliver_from_audio_thread();
     // Worker thread: the io schedulers' answers that came, each posted to
     // the GUI thread (the one queued Qt call of the io routes), without
     // waiting
-    void deliver_io_replies();
+    void deliver_from_io();
+    // Worker thread, after stop(): the last round (stop())
+    void run_last_round();
     static constexpr std::size_t index(IOScheduler scheduler) { return scheduler == IOScheduler::Read ? 0 : 1; }
 
-    // The worker's one wake (Remon, 2026-11-20, choice 2 B): the audio
-    // thread's post and an io scheduler's answer signal it; the worker
-    // waits on it with a deadline of 50 ms, a safety net only. One waiter,
-    // any number of wakers; a signal is an atomic add, and a futex wake only
-    // when the worker sleeps
-    moodycamel::spsc_sema::LightweightSemaphore m_workerWake;
+    // The worker's one wake: the audio thread's post, an io scheduler's
+    // answer and stop() signal it; the worker waits on it with a deadline
+    // of 50 ms, a safety net only. One waiter, any number of signallers
+    // (TThreadWake)
+    TThreadWake m_workerWake;
 
     // Fixed capacity, allocated once, here: nothing allocates at runtime
     TRealTimeQueue<TRealTimeMessage> m_postedFromGuiThreadQueue{1024};
@@ -241,7 +247,7 @@ private:
     TRealTimeQueue<TIORequest*> m_ioRequestsFromGui[2]{TRealTimeQueue<TIORequest*>(1024), TRealTimeQueue<TIORequest*>(1024)};
     TRealTimeQueue<TIORequest*> m_ioRequestsFromWorker[2]{TRealTimeQueue<TIORequest*>(1024), TRealTimeQueue<TIORequest*>(1024)};
     TRealTimeQueue<TIOReply> m_ioReplies[2]{TRealTimeQueue<TIOReply>(1024), TRealTimeQueue<TIOReply>(1024)};
-    moodycamel::spsc_sema::LightweightSemaphore m_ioWake[2];
+    TThreadWake m_ioWake[2];
 
     TRealTimeMessengerWorker* m_worker;
     // Dropped since the worker last reported them (the audio thread counts)
@@ -250,6 +256,12 @@ private:
     // reports (dropped_messages_in_session())
     std::atomic<int64_t> m_droppedMessagesTotal{0};
     std::atomic<bool> m_running{true};
+    // Counted for stop(): posted to the audio thread (the GUI thread writes
+    // it), applied by it (the audio thread writes it, with release, after the
+    // returned messages), and what was posted when stop() came
+    std::atomic<uint64_t> m_postedToAudioThread{0};
+    std::atomic<uint64_t> m_appliedByAudioThread{0};
+    std::atomic<uint64_t> m_stopTarget{0};
 
 public slots:
     void trigger_batch_start() { emit batchTransactionStarted(); }

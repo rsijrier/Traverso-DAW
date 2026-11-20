@@ -101,8 +101,8 @@ struct TIORequest
 };
 
 TIOScheduler::TIOScheduler(TRealTimeQueue<TIORequest*>& requestsFromGui, TRealTimeQueue<TIORequest*>& requestsFromDelivery,
-                           TRealTimeQueue<TIOReply>& replies, moodycamel::spsc_sema::LightweightSemaphore& wake,
-                           moodycamel::spsc_sema::LightweightSemaphore& deliveryWake, int threads)
+                           TRealTimeQueue<TIOReply>& replies, TThreadWake& wake,
+                           TThreadWake& deliveryWake, int threads)
     : m_requestsFromGui(requestsFromGui)
     , m_requestsFromDelivery(requestsFromDelivery)
     , m_replies(replies)
@@ -171,7 +171,7 @@ void TIOScheduler::run()
         // transport stopped), a request, or a step that is done; the wakes
         // that came meanwhile are taken with it
         m_wake.wait();
-        while (m_wake.tryWait()) {
+        while (m_wake.try_wait()) {
         }
         if (m_stopRequested.load()) {
             break;

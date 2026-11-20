@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TIOIdleTask.h"
 #include "TIOMessages.h"
 #include "TRealTimeQueue.h"
+#include "TThreadWake.h"
 #include "TTimeRef.h"
 #include "TTypes.h"
 
@@ -107,8 +108,8 @@ public:
     // deliveryWake: the delivery thread's, signalled after an answer.
     // threads: the worker threads of its pool, at least two
     TIOScheduler(TRealTimeQueue<TIORequest*>& requestsFromGui, TRealTimeQueue<TIORequest*>& requestsFromDelivery,
-                 TRealTimeQueue<TIOReply>& replies, moodycamel::spsc_sema::LightweightSemaphore& wake,
-                 moodycamel::spsc_sema::LightweightSemaphore& deliveryWake, int threads = 2);
+                 TRealTimeQueue<TIOReply>& replies, TThreadWake& wake,
+                 TThreadWake& deliveryWake, int threads = 2);
     // GUI thread.
     // Stops the scheduler thread and hands back the tasks that are left. The
     // streams and groups must have been removed before (an assert)
@@ -129,9 +130,8 @@ public:
     void tick() T_REALTIME_SAFE
     {
         m_ticks.fetch_add(1, std::memory_order_relaxed);
-        // Real-time safe by contract: an atomic add, and a post to the system
-        // semaphore only when the scheduler thread waits; never a wait
-        T_REALTIME_SAFE_BY_CONTRACT(m_wake.signal();)
+        // Real-time safe by its type (TThreadWake)
+        m_wake.signal();
     }
 
     // GUI thread.
@@ -352,8 +352,8 @@ private:
     TRealTimeQueue<TIORequest*>& m_requestsFromGui;
     TRealTimeQueue<TIORequest*>& m_requestsFromDelivery;
     TRealTimeQueue<TIOReply>& m_replies;
-    moodycamel::spsc_sema::LightweightSemaphore& m_wake;
-    moodycamel::spsc_sema::LightweightSemaphore& m_deliveryWake;
+    TThreadWake& m_wake;
+    TThreadWake& m_deliveryWake;
     std::unique_ptr<QThread> m_thread;
     // The worker threads, of this scheduler alone
     QThreadPool m_pool;

@@ -1,22 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// What it is for: moodycamel's LightweightSemaphore (cameron/atomicops.h,
-// namespace spsc_sema, documented as single-producer single-consumer) as the
-// messenger's worker wake and an io scheduler's wake use it: one waiting
-// thread, several signalling threads (the worker's: the audio thread, an io
-// scheduler, the GUI thread's stop()). The test counts, because TSan does not
-// look inside (AE_NO_TSAN): every signal gives exactly one successful wait,
-// no wake is lost and none is made up, with the untimed wait, the timed wait
-// (whose timeout path gives the count back) and the drain with tryWait()
-// after a wake, as the worker does.
+// What it is for: TThreadWake (TThreadWake.h), moodycamel's
+// LightweightSemaphore used outside its documented single-producer contract:
+// one waiting thread, several signalling threads, as the messenger's worker
+// wake (the audio thread, the io schedulers, the GUI thread's stop()) and an
+// io scheduler's wake have them. The test counts, because TSan does not look
+// inside moodycamel (AE_NO_TSAN): every signal gives exactly one wake, no wake
+// is lost and none is made up, with wait(), wait_for() (whose timeout path
+// gives the count back) and the drain with try_wait() after a wake, as the
+// worker does.
 //
 // Three signalling threads, each a known number of signals, in bursts with
 // short sleeps between them, so the waiter both finds counts waiting and
 // sleeps on the system semaphore. A watchdog ends a waiter that a lost wake
 // would leave asleep, and the case fails.
 
-#include "cameron/atomicops.h"
+#include "TThreadWake.h"
 
 #include <atomic>
 #include <chrono>
@@ -41,7 +41,7 @@ static constexpr std::int64_t SignalsEach = 200000;
 
 static void run(Wait mode, const char* name)
 {
-    moodycamel::spsc_sema::LightweightSemaphore wake;
+    TThreadWake wake;
     std::atomic<std::int64_t> signalled{0};
     std::atomic<std::int64_t> woken{0};
     std::atomic<std::int64_t> timeouts{0};
@@ -51,17 +51,17 @@ static void run(Wait mode, const char* name)
     // ends by itself
     std::thread waiter([&] {
         while (woken.load() < total) {
-            bool got = false;
+            bool got = true;
             if (mode == Wait::Untimed) {
-                got = wake.wait();
+                wake.wait();
             } else {
-                got = wake.wait(200);   // microseconds
+                got = wake.wait_for(std::chrono::microseconds(200));
             }
             if (got) {
                 woken.fetch_add(1);
                 if (mode == Wait::TimedThenDrain) {
                     // As the worker: the wakes that came meanwhile, taken with this one
-                    while (wake.tryWait()) {
+                    while (wake.try_wait()) {
                         woken.fetch_add(1);
                     }
                 }
@@ -100,8 +100,8 @@ static void run(Wait mode, const char* name)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     const std::int64_t wokenAtEnd = woken.load();
-    if (wokenAtEnd < total) {
-        wake.signal(total - wokenAtEnd);
+    for (std::int64_t missing = total - wokenAtEnd; missing > 0; --missing) {
+        wake.signal();
     }
     waiter.join();
 
@@ -110,7 +110,7 @@ static void run(Wait mode, const char* name)
     check(signalled.load() == total, "all signals sent");
     check(wokenAtEnd == total, "every signal gave a wake: none lost");
     check(woken.load() == total, "no wake made up: exactly one per signal");
-    check(wokenAtEnd < total || !wake.tryWait(), "nothing left after the last");
+    check(wokenAtEnd < total || !wake.try_wait(), "nothing left after the last");
 }
 
 int main()
@@ -123,6 +123,6 @@ int main()
         std::printf("%d check(s) failed\n", failures);
         return 1;
     }
-    std::printf("all lightweight semaphore tests passed\n");
+    std::printf("all thread wake tests passed\n");
     return 0;
 }
