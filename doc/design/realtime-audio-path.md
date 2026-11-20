@@ -151,7 +151,7 @@ TRealTimeValue<ProcessView> m_processView;
 
 What it is for: doing something once the audio thread applied a change or
 let go of something. For example: taking a removed clip's stream out of the
-read scheduler, ending a writer's input, freeing what the audio thread used.
+io scheduler, ending a writer's input, freeing what the audio thread used.
 
 The mechanism exists; use it. Do not build a second one. Pattern name:
 Hoppy (the round trip GUI, audio thread, worker, and back to the GUI or on
