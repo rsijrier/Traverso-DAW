@@ -43,11 +43,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 // How it works now (the header says what callers may rely on; this may change
 // with the redesign; doc/design/diskio-rounds.md has the full contract):
 //
-// The application has two schedulers (TProjectManager): one for the readers
-// and the idle work, one for the writers (recordings), so a slow read never
-// holds up writing what was recorded. Every sheet is a group (TIOGroup) in the
-// read one. Each has a scheduler thread and a pool of worker threads of its
-// own. The scheduler thread waits for a wake (the audio thread's tick every
+// The application has one scheduler (made by Traverso, handed to
+// TProjectManager) for the readers, the writers (recordings) and the idle
+// work. A slow read never holds up writing what was recorded: the writers'
+// refills go first, and while a writer is registered only a writer takes the
+// last free thread (TIOPlanner). Every sheet is a group (TIOGroup) in it. It
+// has a scheduler thread and a pool of worker threads of its own. The scheduler thread waits for a wake (the audio thread's tick every
 // cycle, a request, a step that is done) and then dispatches: it takes the
 // requests (in the order posted) and the reports of the steps that are done,
 // asks TIOPlanner for the order of what may start, and starts one step of
@@ -422,6 +423,7 @@ void TIOScheduler::take_reports()
 
     trav_time_t stepTime = 0;
     int lowest = 100;
+    int lowestWriter = 100;
     std::vector<Removal*> done;
     for (const Report& report : reports) {
         --m_running;
@@ -445,7 +447,8 @@ void TIOScheduler::take_reports()
         // For the GUI: the emptiest stream in sync since it last asked (a
         // reading it takes meanwhile may miss a low: it is a meter)
         if (report.fill >= 0) {
-            lowest = std::min(lowest, report.fill);
+            int& kind = work->group ? lowest : lowestWriter;
+            kind = std::min(kind, report.fill);
         }
         // A seek done: the stream reads at the rate and with the rings of the
         // seek (a new stream's first seek made them), and it is ready for
@@ -481,6 +484,9 @@ void TIOScheduler::take_reports()
     m_stepTime.fetch_add(stepTime, std::memory_order_relaxed);
     if (lowest < m_lowestBufferFill.load(std::memory_order_relaxed)) {
         m_lowestBufferFill.store(lowest, std::memory_order_relaxed);
+    }
+    if (lowestWriter < m_lowestWriterFill.load(std::memory_order_relaxed)) {
+        m_lowestWriterFill.store(lowestWriter, std::memory_order_relaxed);
     }
 
     finish_sets();
@@ -590,7 +596,10 @@ bool TIOScheduler::start_steps()
     }
     std::vector<TIOStream::State> states;
     std::vector<StreamWork*> streams;
+    bool writerRegistered = false;
     for (const std::unique_ptr<StreamWork>& work : m_streams) {
+        // A writer is a stream of no song
+        writerRegistered = writerRegistered || !work->group;
         if (work->inFlight) {
             continue;
         }
@@ -601,6 +610,7 @@ bool TIOScheduler::start_steps()
             const TTimeRef transport = work->group ? TTimeRef(work->group->m_transportLocation.load(std::memory_order_relaxed)) : TTimeRef();
             TIOStream::State state = work->stream->disk_state(transport);
             state.playing = playing;
+            state.writer = !work->group;
             state.needsWork = state.needsWork && work->stepTick != tick;
             states.push_back(state);
         }
@@ -622,7 +632,7 @@ bool TIOScheduler::start_steps()
     const int threads = m_pool.maxThreadCount();
     const int idleBudget = std::min(std::max(idleLimit, 1), threads - 1) - m_runningIdle;
     const TIOPlanner::Plan plan = m_planner.plan(states, playingSeek, weights, heaviestRunning, idleAllowed, threads - m_running,
-                                                 idleBudget);
+                                                 idleBudget, writerRegistered);
 
     for (const int index : plan.streams) {
         StreamWork* work = streams[size_t(index)];
@@ -887,13 +897,17 @@ bool TIOScheduler::get_step_load(float &time)
 }
 
 
-/**
- * The fill of the emptiest stream in sync since the last call, in percent
- * (a writer's fill is its free part), 100 when no step reported meanwhile.
- */
+// The fill of the emptiest reader in sync since the last call, in percent;
+// 100 when no step reported meanwhile
 int TIOScheduler::lowest_buffer_fill( )
 {
     return m_lowestBufferFill.exchange(100);
+}
+
+// The same for the writers: their free part
+int TIOScheduler::lowest_writer_fill()
+{
+    return m_lowestWriterFill.exchange(100);
 }
 
 void TIOScheduler::set_resampler(const TIOStream::Resampler& resampler)

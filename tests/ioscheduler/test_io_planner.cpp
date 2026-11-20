@@ -45,6 +45,12 @@ static State seeking(bool playing)
     return State{.countsForFill = true, .seekPending = true, .playing = playing};
 }
 
+// A writer with recorded audio to write; its fill is its free part
+static State writer(int freePart)
+{
+    return State{.needsWork = true, .countsForFill = false, .fill = freePart, .writer = true};
+}
+
 int main()
 {
     {
@@ -174,6 +180,41 @@ int main()
         check(planner.plan({}, false, {10, 300, 20}, 300, true, 8, 2).idleTasks == std::vector<int>({0, 1}),
               "an as heavy one runs: in the order they came");
         check(planner.plan({}, false, {7, 7, 7}, -1, true, 8, 2).idleTasks == std::vector<int>({0, 1}), "equal weights: in the order they came");
+    }
+
+    {
+        // A writer's refill goes before every reader's, also before a reader
+        // that is emptier and before the seek of a song that plays
+        TIOPlanner planner;
+        const TIOPlanner::Plan round = planner.plan({reader(10), seeking(true), writer(60)}, false, tasks(0), -1, true, 3, 0, true);
+        check(!round.streams.empty() && round.streams.front() == 2, "writers first: the writer before the readers and the seek");
+        check(round.streams == std::vector<int>({2, 1}), "writers first: then the seek, and the last free thread stays for the writers");
+    }
+    {
+        // The fullest writer first (the least free part)
+        TIOPlanner planner;
+        const TIOPlanner::Plan round = planner.plan({writer(70), writer(20)}, false, tasks(0), -1, true, 2, 0, true);
+        check(round.streams == std::vector<int>({1, 0}), "writers first: the fullest writer first");
+    }
+    {
+        // While a writer is registered, readers leave the last free thread
+        // to it, also when the writer has nothing to write now
+        TIOPlanner planner;
+        const TIOPlanner::Plan withWriter = planner.plan({reader(10), reader(20), reader(30)}, false, tasks(0), -1, true, 2, 0, true);
+        check(withWriter.streams.size() == 1, "reserved: a registered writer keeps one free thread from the readers");
+        const TIOPlanner::Plan without = planner.plan({reader(10), reader(20), reader(30)}, false, tasks(0), -1, true, 2, 0, false);
+        check(without.streams.size() == 2, "reserved: without a writer the readers take every free thread");
+        const TIOPlanner::Plan lastThread = planner.plan({reader(10)}, false, tasks(0), -1, true, 1, 0, true);
+        check(lastThread.streams.empty(), "reserved: one free thread and a writer registered: no reader takes it");
+        const TIOPlanner::Plan writerTakes = planner.plan({reader(10), writer(50)}, false, tasks(0), -1, true, 1, 0, true);
+        check(writerTakes.streams == std::vector<int>({1}), "reserved: the writer takes the last free thread");
+    }
+    {
+        // Idle work leaves the reserved thread too
+        TIOPlanner planner;
+        planner.plan({reader(100)}, false, tasks(4), -1, true, 3, 3, true);   // idle work starts
+        const TIOPlanner::Plan round = planner.plan({reader(100)}, false, tasks(4), -1, true, 3, 3, true);
+        check(round.idleTasks.size() == 2, "reserved: idle work leaves the last free thread while a writer is registered");
     }
 
     if (failures) {

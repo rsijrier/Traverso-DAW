@@ -248,18 +248,10 @@ int main( int argc, char **argv )
 
 	traverso->exec();
 
-	// The messenger's worker runs what came back from the audio thread
-	// and stops, while the application and the audio thread still exist:
-	// after real-time work is never posted to an owner that delete traverso
-	// removed (Remon, 2026-11-17)
-	TLOG_I("app", "the messenger's worker stops");
-	tsmp().stop();
-
+	// The audio device, the io scheduler and the messenger end in
+	// ~Traverso(), in the order of the flow
 	delete traverso;
 
-	// Here, not in the queue's destructor: the queue is destroyed after
-	// main(), when the log has stopped
-	TLOG_I("mq", "dropped real time events in this session: {}", tsmp().dropped_messages_in_session());
 	TLOG_I("app", "Thank you for using Traverso !");
 	TLog::stop();
 	return 0;

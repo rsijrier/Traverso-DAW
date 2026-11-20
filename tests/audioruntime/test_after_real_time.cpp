@@ -83,9 +83,8 @@ struct Item
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    // The messenger first, in the GUI thread, as the application makes
-    // it (Traverso.cpp): the first call decides its thread
-    tsmp();
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     TAudioDevice device;
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");

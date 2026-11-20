@@ -7,6 +7,7 @@
 // one that dies was registered in a nested transaction. With the Dummy
 // driver, so the changes are applied and released as in the application.
 
+#include "TRealTimeMessenger.h"
 #include "TAudioDevice.h"
 #include "TAudioDeviceSetup.h"
 #include "TRealTimeTransaction.h"
@@ -77,6 +78,8 @@ static bool wait_for(QCoreApplication& app, Done done)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     TAudioDevice device;
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");

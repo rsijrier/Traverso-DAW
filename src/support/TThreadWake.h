@@ -11,7 +11,7 @@
 
 // What it is for: the wake of a thread that sleeps until another thread has
 // something for it: the messenger's worker (woken by the audio thread, the
-// io schedulers and stop()), an io scheduler's thread (woken by the audio
+// io scheduler and stop()), the io scheduler's thread (woken by the audio
 // thread's tick, every request and every step that is done).
 //
 // The rules:

@@ -20,7 +20,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 */
 
 #include "TProjectManager.h"
-#include "TRealTimeMessenger.h"
 
 #include <QApplication>
 #include <QFileInfo>
@@ -103,53 +102,30 @@ void TProjectManager::apply_peak_cache_settings()
  * 	Used to get a reference to the TProjectManager
  * @return A reference to the TProjectManager singleton 
  */
+void TProjectManager::set_scheduler(TIOScheduler* scheduler)
+{
+    Q_ASSERT_X(!m_scheduler && scheduler, "TProjectManager::set_scheduler", "set once, with a scheduler");
+    m_scheduler = scheduler;
+}
+
 TIOScheduler* TProjectManager::get_read_scheduler()
 {
     Q_ASSERT_X(QThread::currentThread() == thread(), "TProjectManager::get_read_scheduler", "not on the GUI thread");
-    if (!m_readScheduler) {
-        // Half the cores for the idle work (peak builds), as the global pool
-        // had before, the rest free for the GUI and the audio thread; and one
-        // more, which idle work never takes: a refill finds a thread at once
-        // (in rounds the scheduler thread took part, the dispatcher's never
-        // runs a step)
-        // Its queues and wakes are the messenger's, which owns them
-        TRealTimeMessenger& messenger = tsmp();
-        constexpr TRealTimeMessenger::IOScheduler which = TRealTimeMessenger::IOScheduler::Read;
-        m_readScheduler = new TIOScheduler(messenger.io_requests_from_gui(which), messenger.io_requests_from_worker(which),
-                                           messenger.io_replies(which), messenger.io_wake(which), messenger.worker_wake(),
-                                           std::max(QThread::idealThreadCount() / 2, 1) + 1);
-        m_readScheduler->set_output_sample_rate(audiodevice().get_sample_rate());
-        m_readScheduler->set_buffer_size(audiodevice().get_buffer_size());
-        m_readScheduler->set_resampler(configured_resampler());
-        m_readScheduler->start();
+    Q_ASSERT_X(m_scheduler, "TProjectManager::get_read_scheduler", "no scheduler handed over (Traverso)");
+    if (!m_schedulerStarted) {
+        // At the first ask, as when it was made here: the device runs by now
+        m_scheduler->set_output_sample_rate(audiodevice().get_sample_rate());
+        m_scheduler->set_buffer_size(audiodevice().get_buffer_size());
+        m_scheduler->set_resampler(configured_resampler());
+        m_scheduler->start();
+        m_schedulerStarted = true;
     }
-    return m_readScheduler;
+    return m_scheduler;
 }
 
 TIOScheduler* TProjectManager::get_write_scheduler()
 {
-    Q_ASSERT_X(QThread::currentThread() == thread(), "TProjectManager::get_write_scheduler", "not on the GUI thread");
-    if (!m_writeScheduler) {
-        // Two: one slow encoding step (WavPack) does not hold up the other
-        // writers. A measurement of 32 tracks decides (dispatcher-conclusie.md).
-        // Its queues and wakes are the messenger's, which owns them
-        TRealTimeMessenger& messenger = tsmp();
-        constexpr TRealTimeMessenger::IOScheduler which = TRealTimeMessenger::IOScheduler::Write;
-        m_writeScheduler = new TIOScheduler(messenger.io_requests_from_gui(which), messenger.io_requests_from_worker(which),
-                                            messenger.io_replies(which), messenger.io_wake(which), messenger.worker_wake(),
-                                            2);
-        m_writeScheduler->set_buffer_size(audiodevice().get_buffer_size());
-        m_writeScheduler->start();
-    }
-    return m_writeScheduler;
-}
-
-void TProjectManager::stop_schedulers()
-{
-    delete m_readScheduler;
-    m_readScheduler = nullptr;
-    delete m_writeScheduler;
-    m_writeScheduler = nullptr;
+    return get_read_scheduler();
 }
 
 TProjectManager& pm()

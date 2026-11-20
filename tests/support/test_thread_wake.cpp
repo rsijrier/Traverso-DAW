@@ -4,7 +4,7 @@
 // What it is for: TThreadWake (TThreadWake.h), moodycamel's
 // LightweightSemaphore used outside its documented single-producer contract:
 // one waiting thread, several signalling threads, as the messenger's worker
-// wake (the audio thread, the io schedulers, the GUI thread's stop()) and an
+// wake (the audio thread, the io scheduler, the GUI thread's stop()) and the
 // io scheduler's wake have them. The test counts, because TSan does not look
 // inside moodycamel (AE_NO_TSAN): every signal gives exactly one wake, no wake
 // is lost and none is made up, with wait(), wait_for() (whose timeout path

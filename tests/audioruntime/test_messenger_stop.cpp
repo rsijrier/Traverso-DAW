@@ -52,8 +52,8 @@ int main(int argc, char** argv)
     const bool dead = argc > 1 && std::strcmp(argv[1], "dead") == 0;
     const bool idle = argc > 1 && std::strcmp(argv[1], "idle") == 0;
 
-    // The queue first, in the GUI thread, as the application makes it
-    tsmp();
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     TAudioDevice device;
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");

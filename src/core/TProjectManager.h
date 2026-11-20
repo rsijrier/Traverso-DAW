@@ -74,15 +74,16 @@ public:
 
     TTransport* get_transport() const {return m_transport;}
 
-    // The application's IO schedulers (doc/design/diskio-app-wide.md): one
-    // reads and runs the idle work (peak builds), one writes (recordings),
-    // each with a pool of its own. Made at the first ask, on the GUI thread;
-    // they outlive every project and go with stop_schedulers(), at the end
-    // of the application after the last project (never in a static
-    // destructor: their threads and pools need Qt).
+    // The application's io scheduler: one for reads, writes and the idle
+    // work (peak builds). The application's owner (Traverso) makes it and
+    // ends it; it hands it over here, once, before the first project
+    // (borrowed: it outlives every project).
+    void set_scheduler(TIOScheduler* scheduler);
+    // GUI thread. Both give the one scheduler, which the first ask sets up
+    // (the device's rate and buffer size, the resampler) and starts; the
+    // users move to it in the next step
     TIOScheduler* get_read_scheduler();
     TIOScheduler* get_write_scheduler();
-    void stop_schedulers();
 
     void start(const QString& basepath, const QString& projectname);
 
@@ -105,8 +106,8 @@ private:
     bool		m_closeWithoutQuestions{false};
     QStringList	m_projectDirs;
     QFileSystemWatcher*	m_watcher;
-    TIOScheduler*   m_readScheduler{nullptr};
-    TIOScheduler*   m_writeScheduler{nullptr};
+    TIOScheduler*   m_scheduler{nullptr};       // borrowed: the application's
+    bool            m_schedulerStarted{false};
 
     static QUndoGroup	m_undogroup;
 

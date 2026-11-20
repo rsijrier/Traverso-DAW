@@ -42,7 +42,7 @@ New routes and API, every existing caller moved over, and the tests stay green. 
 1. **The scheduler-level risk tests:** remove from a pending set, rule 4, an add then a remove before the reply, with real threads under TSan.
 2. **The PoC's scheduler part, rebuilt:** sets with one reply, asynchronous removal, rule 4, the `std::vector` API (moved here from phase B on 2026-11-20: the sets exist only on the PoC, and `TIOTransaction` is built on them).
 3. **The queue type in `support`,** reusing the messenger's queue.
-4. **The io inbox and outbox in the messenger:** every request to a scheduler goes through it. Exceptions until T131: the blocking removals in `~TAudioClip` and `~TSheet`.
+4. **The io inbox and outbox in the messenger:** every request to the scheduler goes through it. Exceptions until T131: the blocking removals in `~TAudioClip` and `~TSheet`.
 5. **`TIOTransaction`** over the sets.
 6. **`after_applied()`**, one hop per call.
 7. **Every caller moved to the messenger:** the one `add_io` caller and the six emits after `afterApplied`. `TRtAfterRealTime` goes.

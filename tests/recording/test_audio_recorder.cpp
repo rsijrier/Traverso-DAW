@@ -3,7 +3,7 @@
 
 // Headless test of TAudioRecorder (doc/design/audio-recorder.md): a take
 // recorded by the Dummy driver's cycles into a file in a temporary
-// directory, its writer on the real write scheduler. The input is a ramp,
+// directory, its writer on a real io scheduler. The input is a ramp,
 // every sample the number of its frame, so the file shows which frames it
 // holds. Checked: the length while it records (the count past the latency
 // compensation), the frames in the file and the first of them (the
@@ -12,6 +12,7 @@
 // debug build (the precondition of ringbuffer_write(), in a child process
 // of this test). The session around it (TSheet) is runtime-tested.
 
+#include "TRealTimeMessenger.h"
 #include "AudioBus.h"
 #include "TAudioBusConfiguration.h"
 #include "TAudioBuffer.h"
@@ -173,7 +174,7 @@ struct Take
     bool endInputInLastCycle{false};
 };
 
-// One take as the session runs it: create, into the write scheduler, cycles,
+// One take as the session runs it: create, into the io scheduler, cycles,
 // detached, set_finishing(), the input's end, fileFinished(), out of the
 // scheduler, the file
 static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input, const QString& dir, const Take& take)
@@ -268,6 +269,8 @@ static TAudioDeviceSetup dummy_setup()
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     // The child of the death test: its recorder writes after its input ended
     const bool writeAfterEnd = argc == 2 && std::strcmp(argv[1], "--write-after-end") == 0;
     QTemporaryDir dir;

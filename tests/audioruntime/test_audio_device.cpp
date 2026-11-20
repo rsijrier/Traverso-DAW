@@ -9,6 +9,7 @@
 // (T54) needs a driver that makes xruns: the test audio driver of the
 // headless scenario work (step 8).
 
+#include "TRealTimeMessenger.h"
 #include "TAudioDevice.h"
 #include "TAudioDeviceClient.h"
 #include "TAudioDeviceSetup.h"
@@ -72,6 +73,8 @@ static TAudioDeviceSetup dummy_setup(nframes_t bufferSize)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     TAudioDevice device;
 
     // Start

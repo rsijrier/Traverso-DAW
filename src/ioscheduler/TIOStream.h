@@ -31,6 +31,9 @@ public:
         bool seekPending{false};
         // Its song plays, or plays once its seek is done; a writer has no song
         bool playing{false};
+        // A writer (a stream of no song): its refills go before the readers'
+        // (TIOPlanner)
+        bool writer{false};
     };
 
     // The resampler of a stream that reads at another rate than its file's:

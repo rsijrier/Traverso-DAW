@@ -94,14 +94,13 @@ static void print_queue(const char* name, const Queue& queue)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    // The messenger first, in the GUI thread, as the application makes it
-    TRealTimeMessenger& messenger = tsmp();
-    constexpr TRealTimeMessenger::IOScheduler which = TRealTimeMessenger::IOScheduler::Read;
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
 
     // Through the messenger's queues; no audio device, so no tick at all
     {
-        TIOScheduler scheduler(messenger.io_requests_from_gui(which), messenger.io_requests_from_worker(which),
-                               messenger.io_replies(which), messenger.io_wake(which), messenger.worker_wake(), 2);
+        TIOScheduler scheduler(messenger.io_requests_from_gui(), messenger.io_requests_from_worker(),
+                               messenger.io_replies(), messenger.io_wake(), messenger.worker_wake(), 2);
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -161,7 +160,7 @@ int main(int argc, char** argv)
                       return answered == sets || timer.elapsed() > 2000;
                   }) && answered == sets,
                   "messenger: 1000 sets in a row, all answered within 2 s");
-            check(messenger.io_replies(which).size_approx() == 0, "messenger: the answers' queue is empty after the rounds");
+            check(messenger.io_replies().size_approx() == 0, "messenger: the answers' queue is empty after the rounds");
             bool once = true;
             for (int a : answers) {
                 once = once && a == 1;
@@ -196,9 +195,9 @@ int main(int argc, char** argv)
         }
 
         scheduler.remove_group(&song);
-        print_queue("GUI to read io", messenger.io_requests_from_gui(which));
-        print_queue("worker to read io", messenger.io_requests_from_worker(which));
-        print_queue("read io to worker", messenger.io_replies(which));
+        print_queue("GUI to read io", messenger.io_requests_from_gui());
+        print_queue("worker to read io", messenger.io_requests_from_worker());
+        print_queue("read io to worker", messenger.io_replies());
     }
 
     // Queues of 4: 1000 requests in a row, in order, none lost; the GUI waits

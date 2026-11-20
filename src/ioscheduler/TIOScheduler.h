@@ -85,9 +85,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *   tick() and its group's transport and seek (TIOGroup), and never blocks.
  *
  * How it works now (the redesign may change all of it; the details are at
- * the top of TIOScheduler.cpp and in doc/design/diskio-rounds.md): two
- * schedulers (reads and idle work, writes), each with a scheduler thread and
- * a QThreadPool of its own; the scheduler thread dispatches on a wake (the
+ * the top of TIOScheduler.cpp and in doc/design/diskio-rounds.md): one
+ * scheduler for reads, writes and idle work, with a scheduler thread and a
+ * QThreadPool of its own; the writers' refills go first and keep the last
+ * free thread for themselves; the scheduler thread dispatches on a wake (the
  * audio thread's tick, a request, a step that is done) in the order
  * TIOPlanner gives; a new stream of a song gets its rate and rings in its
  * first step, a seek on a worker; one refill step per stream per tick; idle
@@ -223,10 +224,11 @@ public:
     // disk counts too)
     bool get_step_load(float &time);
     // GUI thread.
-    // The GUI's meter: the fill of the emptiest stream since the last call, in percent (a
-    // writer's fill is its free part), for readers and writers alike; 100
-    // when no step reported meanwhile
+    // The GUI's meters: the fill of the emptiest reader since the last call,
+    // in percent, and the same for the writers (a writer's fill is its free
+    // part); 100 when no step of that kind reported meanwhile
     int lowest_buffer_fill();
+    int lowest_writer_fill();
 
     // Scheduler thread (the GUI thread without start(): a test).
     // One turn: the requests and the reports that came, then the steps there
@@ -381,6 +383,7 @@ private:
     std::atomic<nframes_t> m_bufferSize{0};
 
     std::atomic<int> m_lowestBufferFill{0};
+    std::atomic<int> m_lowestWriterFill{0};
     // The time the steps took (get_step_load())
     std::atomic<trav_time_t> m_stepTime{0};
     trav_time_t m_lastStepLoadTime;

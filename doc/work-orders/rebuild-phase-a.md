@@ -28,7 +28,7 @@ When phase A is done, the code reads like this. The example is the stop of the t
 void TRecordingSession::end_takes()
 {
     TRealTimeTransaction transaction;                        // gui -> rt
-    TIOTransaction endInputs(m_services.writeScheduler);
+    TIOTransaction endInputs(m_services.scheduler);
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
         if (take->is_ended()) {
             continue;
@@ -47,13 +47,13 @@ void TRecordingSession::end_takes()
 }
 ```
 
-- **`TRealTimeMessenger`** is the transport for everything that crosses threads. It has an inbox and an outbox for each io scheduler. Its delivery thread, `TRealTimeMessenger::DeliveryThread`, is nested and private.
+- **`TRealTimeMessenger`** is the transport for everything that crosses threads. It has the inbox and the outbox of the io scheduler. Its delivery thread, `TRealTimeMessenger::DeliveryThread`, is nested and private.
 - **`TIOTransaction`** collects io requests for one scheduler and is sent as one set, with one reply.
 - **`TRealTimeTransaction::after_applied()`** takes an io transaction (with `std::move`) or an owner with a closure. One destination per call. A transaction may carry several calls, also from transactions that joined it; the outermost sends them all once it is applied. A transaction without changes still waits one cycle.
 - **`TIOTransaction::after_io(owner, closure)`** brings the reply back to the owner, as a queued Qt call made by the messenger: the one Qt boundary. It is optional.
 - **Io is woken by delivery** into its inbox, not by the audio thread's tick alone.
 - **A writer leaves io by itself** once its input ended, its ring is empty and its file is closed, or on a write error. The reply says so; the owner deletes it only after.
-- **A project close** ends running takes itself, then waits until the write scheduler holds no writers. `TRecordingSession::close()` is gone.
+- **A project close** ends running takes itself, then waits until the io scheduler holds no writers. `TRecordingSession::close()` is gone.
 - **`TRtAfterRealTime`** is gone. Every former caller uses `after_applied()`.
 
 ## Principles
@@ -111,7 +111,7 @@ After Remon's decisions on the first question. One commit per step, in this orde
 2. **The PoC's scheduler part, rebuilt here:** sets with one reply each, asynchronous removal, rule 4, the `std::vector` API, with the PoC at `071b6138` as reference. The blocking removals in `~TAudioClip` and `~TSheet` stay, as listed exceptions with their reason, until T131.
 3. **The queue type in `support`,** Qt-free, with its own test. Reuse the messenger's existing lock-free queue; do not write a new one.
    - **Then the messenger's own queues move to `TRealTimeQueue`** (added 2026-11-20), so there is one wrapper over the moodycamel queue. Behaviour unchanged, plus the measurement: a high-water mark and a counter of failed or waiting pushes per queue in `TRealTimeQueue`, and in the messenger the highest number of messages the audio thread applied in one cycle.
-4. **The io inbox and outbox in the messenger,** one SPSC queue per pair (GUI to io, delivery thread to io, io to delivery thread). Every request to a scheduler goes through it: adds, removes, `end_inputs`, idle tasks, groups. Delivery wakes the scheduler thread. Tests under TSan: order kept, nothing lost, io woken without a tick.
+4. **The io inbox and outbox in the messenger,** one SPSC queue per pair (GUI to io, delivery thread to io, io to delivery thread). Every request to the scheduler goes through it: adds, removes, `end_inputs`, idle tasks, groups. Delivery wakes the scheduler thread. Tests under TSan: order kept, nothing lost, io woken without a tick.
    - **Then, as its own small step: a stream without channels never enters the scheduler** (Remon, 2026-11-20). `add_stream()` and `add_streams()` assert a channel count above 0 instead of returning silently, and `add_streams()` loses its path that counts such a stream as ready at once. The caller leaves such a stream out, as it already leaves out a reader whose file could not be opened: the project's silent reader (`TResourcesManager::get_silent_readsource()`, used by `TAudioClipFactory::create_silent()` for Insert Silence). On this branch that caller is `TAudioClip::attach_to_sheet()`; in phase B it is `streams_of()`, so a silence clip joins the schedule in the caller's swap without an io hop.
    - **Then, as its own step: one io scheduler at application level** (Remon, 2026-11-20). Created next to the messenger and handed to its users; the scheduler's priorities exist already, so this is a merge, not a rewrite. Writers rank above readers in it if that is possible now (otherwise one priority for both, for now). One owner creates, in this order, the messenger, the scheduler (wired to its three queues, ownership C) and the audio device, so that destruction in reverse order is the shutdown in the order of the flow: the audio device (the audio thread ends), the scheduler, the messenger. With the audio thread gone, the messenger may free what was never applied (with step 7's batch destructor). Two steps if the old accessors can stay as thin forwarders: the owner first, the users second. No measurements in phase A.
 5. **`TIOTransaction`** over the set from step 2: collect, send as one set at the end of its scope or when moved into `after_applied`, one reply; an empty one does nothing.
@@ -119,7 +119,7 @@ After Remon's decisions on the first question. One commit per step, in this orde
 7. **Move every caller to the messenger:** the one caller of `TRtAfterRealTime` (`add_io` in `TRecordingSession::detach_running_takes()`), the six emits after `afterApplied` on the delivery thread (transport stopped and started, prepare recording, recording state, buffer underrun, PipeWire latency) and `pcpairRemoved`. Then remove `TRtAfterRealTime`; its tests go or move. A batch's destructor only frees and never runs a continuation (Remon, 2026-11-20): what was never applied can then be freed at the stop.
 8. **Nest the delivery thread** as `TRealTimeMessenger::DeliveryThread`, private.
 9. **Writers leave io by themselves.** `end_inputs` makes the writer due itself, as if it were a tick: a wake alone does not give a writer its last step. The writer's step reports "done" (a small struct, not a special value of an int); the scheduler takes it out and replies; the owner deletes it only after. A write error: the writer's failure is a second latest value next to the captured length, which the session reads each GUI tick. The session then ends that take through the normal stop route; the writer leaves and the normal reply comes.
-10. **The project close and the take's save:** end running takes first, then wait, blocking and with no timeout, until the write scheduler holds no writers. `TRecordingSession::close()` goes. A write error ends its take and tells the user which file is incomplete. In `finish_take()` the take becomes playable first and the project is saved after (the save, 478 to 603 ms on the GUI thread, is the take's half second). It never saves during a close against "ask". Take along the other close-fix findings: the refusal only `exit()` has, SIGTERM.
+10. **The project close and the take's save:** end running takes first, then wait, blocking and with no timeout, until the io scheduler holds no writers. `TRecordingSession::close()` goes. A write error ends its take and tells the user which file is incomplete. In `finish_take()` the take becomes playable first and the project is saved after (the save, 478 to 603 ms on the GUI thread, is the take's half second). It never saves during a close against "ask". Take along the other close-fix findings: the refusal only `exit()` has, SIGTERM.
 11. **Contracts:** "What callers may rely on" in `TIOScheduler.h` (the PoC's section, plus the writer rule and the listed exceptions), and the same for `TIOTransaction`, `after_applied` and the messenger. The class comment of `TRealTimeMessenger` starts with "The postman between threads. Hoppy is the route a transaction takes with it."
 
 ## The lifetime of a TIOTransaction

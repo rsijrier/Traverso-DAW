@@ -21,7 +21,7 @@
 // - a start where no track records: none started, no step;
 // - close() with a take that runs.
 // Not checked here: a written file opened by its source (the source is a
-// stand-in, so the reader is not put in the read scheduler).
+// stand-in, so the reader is not put in the io scheduler).
 
 #include "AudioBus.h"
 #include "TAudioBusConfiguration.h"
@@ -272,9 +272,8 @@ static TAudioBusConfiguration bus_config(const char* name, int channels)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    // The messenger first, in the GUI thread, as the application makes
-    // it (Traverso.cpp): the first call decides its thread
-    tsmp();
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     QTemporaryDir dir;
     if (!dir.isValid()) {
         std::printf("no temporary directory\n");

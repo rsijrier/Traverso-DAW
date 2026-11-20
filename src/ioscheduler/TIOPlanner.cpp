@@ -7,7 +7,7 @@
 #include <numeric>
 
 TIOPlanner::Plan TIOPlanner::plan(const std::vector<TIOStream::State>& streams, bool playingSeek, const std::vector<qint64>& idleTasks,
-                                   qint64 heaviestRunning, bool idleAllowed, int freeThreads, int idleBudget)
+                                   qint64 heaviestRunning, bool idleAllowed, int freeThreads, int idleBudget, bool writerRegistered)
 {
     Plan plan;
     freeThreads = std::max(freeThreads, 0);
@@ -15,6 +15,7 @@ TIOPlanner::Plan TIOPlanner::plan(const std::vector<TIOStream::State>& streams, 
     // The emptiest reader of the songs that play; none: nothing holds idle
     // work back
     int lowest = 100;
+    std::vector<int> writerRefills;
     std::vector<int> refills;
     for (int i = 0; i < int(streams.size()); ++i) {
         const TIOStream::State& stream = streams[size_t(i)];
@@ -32,16 +33,23 @@ TIOPlanner::Plan TIOPlanner::plan(const std::vector<TIOStream::State>& streams, 
             lowest = std::min(lowest, stream.fill);
         }
         if (stream.needsWork) {
-            refills.push_back(i);
+            (stream.writer ? writerRefills : refills).push_back(i);
         }
     }
-    // The emptiest first
-    std::stable_sort(refills.begin(), refills.end(), [&streams](int a, int b) {
-        return streams[size_t(a)].fill < streams[size_t(b)].fill;
-    });
+    // The emptiest first (a writer's fill is its free part: the fullest
+    // writer first)
+    const auto emptiest = [&streams](int a, int b) { return streams[size_t(a)].fill < streams[size_t(b)].fill; };
+    std::stable_sort(writerRefills.begin(), writerRefills.end(), emptiest);
+    std::stable_sort(refills.begin(), refills.end(), emptiest);
+    // The writers first, then the seeks of songs that play, then the readers
+    plan.streams.insert(plan.streams.begin(), writerRefills.begin(), writerRefills.end());
     plan.streams.insert(plan.streams.end(), refills.begin(), refills.end());
-    // What there are no free threads for waits
-    plan.streams.resize(std::min(plan.streams.size(), size_t(freeThreads)));
+    // What there are no free threads for waits; while a writer is
+    // registered, only a writer takes the last free thread
+    const size_t writers = std::min(writerRefills.size(), size_t(freeThreads));
+    const int reserved = writerRegistered ? 1 : 0;
+    const size_t others = size_t(std::max(freeThreads - int(writers) - reserved, 0));
+    plan.streams.resize(std::min(plan.streams.size(), writers + others));
 
     if (playingSeek) {
         m_idleRunning = false;
@@ -52,7 +60,7 @@ TIOPlanner::Plan TIOPlanner::plan(const std::vector<TIOStream::State>& streams, 
     m_idleRunning = m_idleRunning ? lowest >= IdleStopThreshold : lowest > IdleStartThreshold;
     int budget = 0;
     if (m_idleRunning && idleAllowed) {
-        budget = std::clamp(freeThreads - int(plan.streams.size()), 0, std::max(idleBudget, 0));
+        budget = std::clamp(freeThreads - int(plan.streams.size()) - reserved, 0, std::max(idleBudget, 0));
     }
     plan.idleSeeks.resize(std::min(plan.idleSeeks.size(), size_t(budget)));
 

@@ -1735,11 +1735,11 @@ int TProject::process(TProcessContext &context) T_REALTIME_SAFE
     // Mix the result into the AudioDevice "physical" buffers
     m_masterOutBusTrack->process(context);
 
-    // The schedulers are woken once per cycle, after the sheets took from
+    // The io scheduler is woken once per cycle, after the sheets took from
     // the rings and asked for their seeks; also with the transport stopped
-    // (a seek, a writer that finishes its file after recording)
+    // (a seek, a writer that finishes its file after recording). Both
+    // accessors give the one scheduler: one tick
     m_readScheduler->tick();
-    m_writeScheduler->tick();
 
     return result;
 }

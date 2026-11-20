@@ -28,6 +28,8 @@
 #include <memory>
 
 class TAudioDevice;
+class TIOScheduler;
+class TRealTimeMessenger;
 
 class Traverso : public QApplication
 {
@@ -48,8 +50,13 @@ protected:
         void commitData ( QSessionManager& manager );
 
 private :
-        // Made before the configuration is read (it hands the driver
-        // settings to the device), gone after the projects and the window
+        // The three that carry the audio and the io, in the order of the
+        // flow: made in this order, ended the other way round (the device
+        // first, so no audio thread runs when the scheduler and the messenger
+        // stop; ~Traverso()). The device is made before the configuration is
+        // read (it hands the driver settings to the device)
+        std::unique_ptr<TRealTimeMessenger> m_messenger;
+        std::unique_ptr<TIOScheduler> m_scheduler;
         std::unique_ptr<TAudioDevice> m_audioDevice;
 
         void prepare_audio_device();

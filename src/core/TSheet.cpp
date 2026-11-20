@@ -1222,7 +1222,8 @@ int TSheet::get_read_lowest_buffer_fill()
 
 int TSheet::get_write_lowest_buffer_fill()
 {
-    return m_writeScheduler->lowest_buffer_fill();
+    // The one scheduler keeps the writers' meter apart
+    return m_writeScheduler->lowest_writer_fill();
 }
 
 bool TSheet::get_read_step_load(float &time)
