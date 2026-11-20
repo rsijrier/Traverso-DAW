@@ -48,8 +48,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 // work. A slow read never holds up writing what was recorded: the writers'
 // refills go first, and while a writer is registered only a writer takes the
 // last free thread (TIOPlanner). Every sheet is a group (TIOGroup) in it. It
-// has a scheduler thread and a pool of worker threads of its own. The scheduler thread waits for a wake (the audio thread's tick every
-// cycle, a request, a step that is done) and then dispatches: it takes the
+// has a scheduler thread and a pool of worker threads of its own. The
+// scheduler thread waits for a wake (the audio thread's tick every cycle, a
+// request, a step that is done) and then dispatches: it takes the
 // requests (in the order posted) and the reports of the steps that are done,
 // asks TIOPlanner for the order of what may start, and starts one step of
 // each on the pool, as many as there are threads free. A step that is done
@@ -75,7 +76,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 //   in plain variables. It blocks on the wake only, and never runs a step.
 // - worker threads: step() of one stream or one task, then the report.
 //
-// Hand-overs, five: the wake (a semaphore, the messenger's), the requests
+// Hand-overs, five: the wake (a semaphore, the inbox's), the requests
 // (an inbox queue per producer, and the wake), the answers (their queue,
 // and the delivery thread's wake), a step to the pool
 // (QThreadPool::start()), and a step done (a lock, swapped out, and a wake).
