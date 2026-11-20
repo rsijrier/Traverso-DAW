@@ -12,6 +12,7 @@
 
 #include "TAudioReader.h"
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TIOIdleTask.h"
 #include "TPeakBuildTask.h"
 #include "TPeakStream.h"
@@ -79,7 +80,7 @@ int main(int argc, char** argv)
     std::atomic<qint64> stepNanoseconds{0};
     const QStringList files = directory.entryList(QDir::Files, QDir::Name);
 
-    TIOScheduler scheduler(threads);
+    TestIOScheduler scheduler(threads);
     scheduler.set_idle_limit(idleLimit);
     scheduler.start();
 

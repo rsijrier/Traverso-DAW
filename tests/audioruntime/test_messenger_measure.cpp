@@ -98,6 +98,9 @@ int main(int argc, char** argv)
     check(s_applied.load() == transactions * changesEach, "1000 transactions: every change applied");
     check(s_freed.load() == transactions * changesEach, "1000 transactions: every batch came back and was freed");
     check(tsmp().dropped_messages_in_session() == 0, "1000 transactions: none dropped");
+    // The worker's rounds take every queue until it is empty: nothing of the
+    // 1000 is left in the return queue (nothing else posts with a callback)
+    check(tsmp().queue_applied_to_worker().size_approx() == 0, "1000 transactions: the return queue is empty after the rounds");
 
     const TRealTimeMessenger::CycleMaxima maxima = tsmp().cycle_maxima();
     check(maxima.transactions >= 1 && maxima.transactions <= transactions, "the most transactions in a cycle is counted");

@@ -23,6 +23,7 @@
 #include "TBufferedAudioStreamWriter.h"
 #include "TInformUser.h"
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TPeakCache.h"
 #include "TProcessContext.h"
 #include "TProject.h"
@@ -281,7 +282,7 @@ int main(int argc, char** argv)
     device.set_parameters(dummy_setup());
     check(device.get_buffer_size() == BufferSize, "the Dummy driver starts");
 
-    TIOScheduler scheduler;
+    TestIOScheduler scheduler;
     scheduler.set_output_sample_rate(Rate);
     scheduler.set_buffer_size(BufferSize);
     scheduler.start();

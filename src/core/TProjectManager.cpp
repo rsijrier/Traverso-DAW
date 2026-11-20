@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 */
 
 #include "TProjectManager.h"
+#include "TRealTimeMessenger.h"
 
 #include <QApplication>
 #include <QFileInfo>
@@ -111,7 +112,12 @@ TIOScheduler* TProjectManager::get_read_scheduler()
         // more, which idle work never takes: a refill finds a thread at once
         // (in rounds the scheduler thread took part, the dispatcher's never
         // runs a step)
-        m_readScheduler = new TIOScheduler(std::max(QThread::idealThreadCount() / 2, 1) + 1);
+        // Its queues and wakes are the messenger's, which owns them
+        TRealTimeMessenger& messenger = tsmp();
+        constexpr TRealTimeMessenger::IOScheduler which = TRealTimeMessenger::IOScheduler::Read;
+        m_readScheduler = new TIOScheduler(messenger.io_requests_from_gui(which), messenger.io_requests_from_worker(which),
+                                           messenger.io_replies(which), messenger.io_wake(which), messenger.worker_wake(),
+                                           std::max(QThread::idealThreadCount() / 2, 1) + 1);
         m_readScheduler->set_output_sample_rate(audiodevice().get_sample_rate());
         m_readScheduler->set_buffer_size(audiodevice().get_buffer_size());
         m_readScheduler->set_resampler(configured_resampler());
@@ -126,7 +132,12 @@ TIOScheduler* TProjectManager::get_write_scheduler()
     if (!m_writeScheduler) {
         // Two: one slow encoding step (WavPack) does not hold up the other
         // writers. A measurement of 32 tracks decides (dispatcher-conclusie.md).
-        m_writeScheduler = new TIOScheduler(2);
+        // Its queues and wakes are the messenger's, which owns them
+        TRealTimeMessenger& messenger = tsmp();
+        constexpr TRealTimeMessenger::IOScheduler which = TRealTimeMessenger::IOScheduler::Write;
+        m_writeScheduler = new TIOScheduler(messenger.io_requests_from_gui(which), messenger.io_requests_from_worker(which),
+                                            messenger.io_replies(which), messenger.io_wake(which), messenger.worker_wake(),
+                                            2);
         m_writeScheduler->set_buffer_size(audiodevice().get_buffer_size());
         m_writeScheduler->start();
     }

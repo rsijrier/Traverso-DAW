@@ -17,6 +17,7 @@
 //     the planner's order, idle work, threads). These may go with it.
 
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TIOStream.h"
 #include "TIOIdleTask.h"
 #include "FakeIOStream.h"
@@ -103,7 +104,7 @@ public:
 };
 
 // What one set's answer brought, read in the test's thread. The answer
-// is a queued call: deliver() runs it
+// comes through the scheduler's outbox: scheduler.deliver() runs it
 struct Answer
 {
     int count{0};
@@ -125,11 +126,6 @@ static std::function<void(std::vector<TIOStream*>)> answer_into(Answer& answer, 
     };
 }
 
-static void deliver()
-{
-    QCoreApplication::processEvents();
-}
-
 int main(int argc, char** argv)
 {
     // The answers of add_streams() are queued calls to their context
@@ -138,7 +134,7 @@ int main(int argc, char** argv)
     // Internal. The generation is the stream's: a seek raises it for the streams of its
     // song, not for others, and a step carries the one it was made with
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup seeks;
@@ -174,7 +170,7 @@ int main(int argc, char** argv)
     // with a new rate, to where its song's transport is, and that seek makes
     // them (TBufferedAudioStream::step()); a writer gets them in add_stream()
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -203,7 +199,7 @@ int main(int argc, char** argv)
     // Contract. add_streams(), a set of one stream: one answer, after its first seek,
     // as a queued call in the owner's thread
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -213,16 +209,16 @@ int main(int argc, char** argv)
         FakeStream a(false, 100);
         Answer answer;
         scheduler.add_streams({&a}, &song, &owner, answer_into(answer, &a));
-        deliver();
+        scheduler.deliver();
         check(answer.count == 0, "no answer before the fill");
         scheduler.dispatch();
         check(answer.count == 0, "the answer is a queued call");
-        deliver();
+        scheduler.deliver();
         check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&a}) && answer.seeks == 1,
               "one answer after its first seek, with the stream ready");
         check(a.m_prepared.load() == 0 && a.m_rateChanges.load() == 1, "its rings come with that seek");
         scheduler.dispatch();
-        deliver();
+        scheduler.deliver();
         check(answer.count == 1, "a set answers once");
         scheduler.remove_stream(&a);
         scheduler.remove_group(&song);
@@ -234,7 +230,7 @@ int main(int argc, char** argv)
     // the 50 come during the seek (their first seek goes to the seek's
     // position)
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -271,7 +267,7 @@ int main(int argc, char** argv)
         }
         // b next: the song's seek is done without c and the 50
         scheduler.dispatch();
-        deliver();
+        scheduler.deliver();
         int answered = answerC.count;
         for (const Answer& answer : answers) {
             answered += answer.count;
@@ -281,7 +277,7 @@ int main(int argc, char** argv)
 
         for (int i = 0; i < 200 && answered < 51; ++i) {
             scheduler.dispatch();
-            deliver();
+            scheduler.deliver();
             answered = answerC.count;
             for (const Answer& answer : answers) {
                 answered += answer.count;
@@ -310,7 +306,7 @@ int main(int argc, char** argv)
     // seek. Ready already: the set answers at once with it. Still waiting:
     // the set waits for the same seek
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -325,7 +321,7 @@ int main(int argc, char** argv)
         Answer again;
         scheduler.add_streams({&a}, &song, &owner, answer_into(again));
         scheduler.dispatch();
-        deliver();
+        scheduler.deliver();
         check(again.count == 1 && again.ready == std::vector<TIOStream*>({&a}), "a ready stream: the set answers at once");
         check(a.m_seeks.load() == 1 && a.m_rateChanges.load() == 1, "no new seek and no new rings");
 
@@ -334,7 +330,7 @@ int main(int argc, char** argv)
         scheduler.add_streams({&b}, &song, &owner, answer_into(one));
         scheduler.add_streams({&b}, &song, &owner, answer_into(two));
         scheduler.dispatch();
-        deliver();
+        scheduler.deliver();
         check(one.count == 1 && two.count == 1 && one.ready == std::vector<TIOStream*>({&b}) && two.ready == one.ready,
               "two sets that wait for one stream: both answer after its fill");
         check(b.m_seeks.load() == 1, "one seek for both");
@@ -346,7 +342,7 @@ int main(int argc, char** argv)
     // Contract. Rule 4: a stream removed before it was ready counts as done and is not
     // in ready. The removal is taken after the add, in the order posted
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -360,7 +356,7 @@ int main(int argc, char** argv)
         scheduler.remove_stream(&x);
         check(x.m_retired.load() == 1 && x.m_seeks.load() == 0, "added, then removed before its first step");
         scheduler.dispatch();
-        deliver();
+        scheduler.deliver();
         check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&y}), "the set answered without it");
         scheduler.remove_stream(&y);
         scheduler.remove_group(&song);
@@ -369,7 +365,7 @@ int main(int argc, char** argv)
     // Contract. A failed fill counts as ready, as in a seek: a set never waits on a
     // read error. A silent stream is ready at once and never in the scheduler
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -382,7 +378,7 @@ int main(int argc, char** argv)
         Answer answer;
         scheduler.add_streams({&failing, &silent}, &song, &owner, answer_into(answer));
         scheduler.dispatch();
-        deliver();
+        scheduler.deliver();
         check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&silent, &failing}),
               "a failed fill and a silent stream are ready");
         check(silent.m_steps.load() == 0, "the silent stream got no step");
@@ -396,7 +392,7 @@ int main(int argc, char** argv)
     // the seek step at the new position
     {
         std::atomic<int> finished{0};
-        TIOScheduler scheduler(2);
+        TestIOScheduler scheduler(2);
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -415,7 +411,7 @@ int main(int argc, char** argv)
         song.request_seek(TTimeRef(qint64(5000)));
         scheduler.tick();
         for (int i = 0; i < 5000 && answer.count == 0; ++i) {
-            deliver();
+            scheduler.deliver();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         check(finished.load() == 1, "the song's seek did not wait for the set");
@@ -430,7 +426,7 @@ int main(int argc, char** argv)
     // and only then is the seek done
     {
         std::atomic<int> finished{0};
-        TIOScheduler scheduler(2);
+        TestIOScheduler scheduler(2);
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -461,7 +457,7 @@ int main(int argc, char** argv)
     // work get one step per dispatch, an idle task runs to its end and is
     // handed back once
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_buffer_size(256);
         FakeStream reading(true, 50);
         FakeStream full(false, 100);
@@ -495,7 +491,7 @@ int main(int argc, char** argv)
     // remove_stream() returns only once the scheduler thread let go of it, no step of it
     // runs after that
     for (int run = 0; run < 20; ++run) {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_buffer_size(256);
         FakeStream removed(true, 50, 200);
         FakeStream stays(true, 50, 200);
@@ -532,7 +528,7 @@ int main(int argc, char** argv)
         std::atomic<int> retired{0};
         std::atomic<int> done{0};
         {
-            TIOScheduler scheduler;
+            TestIOScheduler scheduler;
             scheduler.set_idle_limit(2);
             for (int i = 0; i < 4; ++i) {
                 scheduler.add_idle_task(std::make_unique<FakeTask>(1000, retired, done, 300));
@@ -551,7 +547,7 @@ int main(int argc, char** argv)
     {
         std::atomic<int> retired{0};
         std::atomic<int> done{0};
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.start();
         scheduler.add_idle_task(std::make_unique<FakeTask>(5, retired, done));
         for (int i = 0; i < 2000 && retired.load() == 0; ++i) {
@@ -563,7 +559,7 @@ int main(int argc, char** argv)
     // Contract. A seek: one seek step per stream of the song, then seekFinished for
     // it; a new rate is passed to the next seek only
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_buffer_size(256);
         TIOGroup song;
         song.set_playing(true);
@@ -591,7 +587,7 @@ int main(int argc, char** argv)
     // Internal. After a seek the transport goes on from where the streams seeked to,
     // until the audio thread tells the next location
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_buffer_size(256);
         TIOGroup song;
         scheduler.add_group(&song);
@@ -614,7 +610,7 @@ int main(int argc, char** argv)
     // Contract. Two songs: a seek of one does not seek the other, and the other's
     // streams read at its own transport
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_buffer_size(256);
         TIOGroup one;
         TIOGroup two;
@@ -644,7 +640,7 @@ int main(int argc, char** argv)
     // seeks (idle limit 1) one stream at a time, after the refills; done, the
     // song hears it once
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_buffer_size(256);
         TIOGroup song;
         song.set_idle_limit(1);
@@ -683,7 +679,7 @@ int main(int argc, char** argv)
 
     // Contract. A stream removed while its song seeks: the seek finishes without it
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_buffer_size(256);
         TIOGroup song;
         song.set_idle_limit(1);
@@ -708,7 +704,7 @@ int main(int argc, char** argv)
     // the new rate with its own song's seek, and a new resampler meanwhile
     // keeps the rate the stream reads at
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_buffer_size(256);
         scheduler.set_output_sample_rate(44100);
         TIOGroup one;
@@ -746,7 +742,7 @@ int main(int argc, char** argv)
     // the step still runs when both are taken). The add cancels the removal:
     // the set's ready holds the stream, and the stream stays in the scheduler
     {
-        TIOScheduler scheduler(2);
+        TestIOScheduler scheduler(2);
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -769,7 +765,7 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         gate.release();
         for (int i = 0; i < 5000 && answer.count == 0; ++i) {
-            deliver();
+            scheduler.deliver();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&s}), "remove, then add while its step runs: ready holds it");
@@ -783,7 +779,7 @@ int main(int argc, char** argv)
     // after that step (no step after its rings went), and the set that waited
     // for it answers without it. A blocking removal afterwards returns at once
     {
-        TIOScheduler scheduler(2);
+        TestIOScheduler scheduler(2);
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -805,7 +801,7 @@ int main(int argc, char** argv)
         check(x.m_retired.load() == 0, "not while its step runs");
         gate.release();
         for (int i = 0; i < 5000 && answer.count == 0; ++i) {
-            deliver();
+            scheduler.deliver();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         check(answer.count == 1 && answer.ready.empty(), "the set answered without it");
@@ -818,7 +814,7 @@ int main(int argc, char** argv)
     // Contract. Rule 4 with remove_streams(): added, then removed before its first step;
     // the set answers without it
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -831,7 +827,7 @@ int main(int argc, char** argv)
         scheduler.add_streams({&x, &y}, &song, &owner, answer_into(answer));
         scheduler.remove_streams({&x});
         scheduler.dispatch();
-        deliver();
+        scheduler.deliver();
         check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&y}), "remove_streams() before ready: not in ready");
         check(x.m_retired.load() == 1 && x.m_seeks.load() == 0, "it went before its first step");
         scheduler.remove_stream(&x);
@@ -843,7 +839,7 @@ int main(int argc, char** argv)
     // batch ends with the stream in the scheduler, filled again (taking all
     // adds first would answer without it)
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -858,7 +854,7 @@ int main(int argc, char** argv)
         scheduler.remove_streams({&s});
         scheduler.add_streams({&s}, &song, &owner, answer_into(again));
         scheduler.dispatch();
-        deliver();
+        scheduler.deliver();
         check(again.count == 1 && again.ready == std::vector<TIOStream*>({&s}), "remove, then add in one batch: ready holds it");
         check(s.m_retired.load() == 1 && s.m_seeks.load() == 2, "it went and came back with a new first seek");
         scheduler.remove_stream(&s);
@@ -869,7 +865,7 @@ int main(int argc, char** argv)
     // Contract. A set of silent streams only and the removal of its song in one batch:
     // the set still answers
     {
-        TIOScheduler scheduler;
+        TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -880,7 +876,7 @@ int main(int argc, char** argv)
         Answer answer;
         scheduler.add_streams({&silent}, &song, &owner, answer_into(answer));
         scheduler.remove_group(&song);
-        deliver();
+        scheduler.deliver();
         check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&silent}), "the song went: its set answered first");
     }
 
@@ -890,7 +886,7 @@ int main(int argc, char** argv)
     {
         std::atomic<int> retired{0};
         std::atomic<int> first{0}, heavy{0}, middle{0}, last{0};
-        TIOScheduler scheduler(3);
+        TestIOScheduler scheduler(3);
         scheduler.set_idle_limit(2);
         scheduler.add_idle_task(std::make_unique<FakeTask>(3, retired, first, 0, nullptr, nullptr, nullptr, 10));
         scheduler.add_idle_task(std::make_unique<FakeTask>(3, retired, heavy, 0, nullptr, nullptr, nullptr, 500));
@@ -913,7 +909,7 @@ int main(int argc, char** argv)
         std::atomic<int> order{0};
         int slowAs = -1;
         int fastAs = -1;
-        TIOScheduler scheduler(4);
+        TestIOScheduler scheduler(4);
         scheduler.set_idle_limit(4);
         scheduler.add_idle_task(std::make_unique<FakeTask>(5, retired, done, 20000, nullptr, &order, &slowAs));
         scheduler.add_idle_task(std::make_unique<FakeTask>(40, retired, done, 1000, nullptr, &order, &fastAs));
@@ -931,7 +927,7 @@ int main(int argc, char** argv)
         std::atomic<int> retired{0};
         std::atomic<int> done{0};
         Concurrency idle;
-        TIOScheduler scheduler(3);
+        TestIOScheduler scheduler(3);
         scheduler.set_buffer_size(256);
         scheduler.set_idle_limit(8);
         TIOGroup song;
@@ -969,7 +965,7 @@ int main(int argc, char** argv)
     {
         std::atomic<int> retired{0};
         std::atomic<int> done{0};
-        TIOScheduler scheduler(4);
+        TestIOScheduler scheduler(4);
         scheduler.set_buffer_size(256);
         scheduler.set_idle_limit(2);
         std::vector<std::unique_ptr<FakeStream>> streams;
@@ -1006,7 +1002,7 @@ int main(int argc, char** argv)
         std::atomic<int> retired{0};
         std::atomic<int> done{0};
         std::atomic<int> finished{0};
-        TIOScheduler scheduler(2);
+        TestIOScheduler scheduler(2);
         scheduler.set_buffer_size(256);
         TIOGroup song;
         song.set_idle_limit(4);

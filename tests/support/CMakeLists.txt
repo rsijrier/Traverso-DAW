@@ -38,3 +38,10 @@ add_test(NAME audio_cycle COMMAND traverso_audio_cycle_test)
 add_executable(traverso_realtime_queue_test test_realtime_queue.cpp)
 target_link_libraries(traverso_realtime_queue_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME realtime_queue COMMAND traverso_realtime_queue_test)
+
+# moodycamel's LightweightSemaphore with one waiter and three signalling
+# threads, as the worker's wake and an io scheduler's wake use it; it counts
+# (TSan does not look inside). Qt6::Core only for TPlatform.h
+add_executable(traverso_lightweight_semaphore_test test_lightweight_semaphore.cpp)
+target_link_libraries(traverso_lightweight_semaphore_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME lightweight_semaphore COMMAND traverso_lightweight_semaphore_test)

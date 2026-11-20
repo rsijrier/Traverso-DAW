@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QThreadPool>
 
 #include <algorithm>
@@ -61,18 +62,22 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 // - audio thread: tick(), the transport and the seek of a group; never
 //   blocks (atomics, the wake). It reads or writes the rings of the streams
 //   it processes.
-// - owner thread (GUI): the constructor, start(), the destructor,
-//   add_group(), remove_group(), add_stream(), remove_stream(), the meters.
-// - any thread: add_streams(), remove_streams(), add_idle_task() and the
-//   setters (atomics, or the request lock for a moment).
+// - owner thread (GUI): the constructor, start(), the destructor, every
+//   request (add_group(), remove_group(), add_stream(), remove_stream(),
+//   add_streams(), remove_streams(), add_idle_task()), the meters. It is the
+//   one producer of the GUI's inbox queue.
+// - delivery thread (the messenger's worker): the one producer of the
+//   second inbox queue, and the consumer of the answers' queue.
+// - any thread: the setters (atomics).
 // - scheduler thread: dispatch(); it alone has the streams, the tasks, the
 //   sets (a song's seek, an add_streams() call), the planner and what runs,
 //   in plain variables. It blocks on the wake only, and never runs a step.
 // - worker threads: step() of one stream or one task, then the report.
 //
-// Hand-overs, four: the wake (a semaphore), the requests (a lock, swapped
-// out, and a wake), a step to the pool (QThreadPool::start()), and a step
-// done (a lock, swapped out, and a wake).
+// Hand-overs, five: the wake (a semaphore, the messenger's), the requests
+// (an inbox queue per producer, and the wake), the answers (their queue,
+// and the delivery thread's wake), a step to the pool
+// (QThreadPool::start()), and a step done (a lock, swapped out, and a wake).
 //
 // A new stream of a song gets its rate, resampler and rings in its first
 // step, a seek on a worker (TBufferedAudioStream::step()); a writer gets them
@@ -88,8 +93,22 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 std::atomic<quint64> TIOScheduler::s_handOverFence{0};
 
-TIOScheduler::TIOScheduler(int threads)
-    : m_lastStepLoadTime(TTimeRef::get_nanoseconds_since_epoch())
+// A request as it travels through an inbox queue (TIOMessages.h): allocated by
+// its producer (post()), deleted by the scheduler once taken
+struct TIORequest
+{
+    TIOScheduler::Request request;
+};
+
+TIOScheduler::TIOScheduler(TRealTimeQueue<TIORequest*>& requestsFromGui, TRealTimeQueue<TIORequest*>& requestsFromDelivery,
+                           TRealTimeQueue<TIOReply>& replies, moodycamel::spsc_sema::LightweightSemaphore& wake,
+                           moodycamel::spsc_sema::LightweightSemaphore& deliveryWake, int threads)
+    : m_requestsFromGui(requestsFromGui)
+    , m_requestsFromDelivery(requestsFromDelivery)
+    , m_replies(replies)
+    , m_wake(wake)
+    , m_deliveryWake(deliveryWake)
+    , m_lastStepLoadTime(TTimeRef::get_nanoseconds_since_epoch())
 {
     m_pool.setMaxThreadCount(std::max(threads, 2));
 }
@@ -107,13 +126,25 @@ TIOScheduler::~TIOScheduler()
         m_thread->wait();
     }
     m_pool.waitForDone();
-    Q_ASSERT_X(m_streams.empty() && std::none_of(m_requests.begin(), m_requests.end(), [](const Request& r) { return !r.added.empty(); }),
-               "TIOScheduler", "streams are still registered");
-    Q_ASSERT_X(m_sets.empty(), "TIOScheduler", "a set still waits for streams");
-    Q_ASSERT_X(m_groups.empty() && m_groupsToAdd.empty(), "TIOScheduler", "groups are still registered");
-    for (const std::unique_ptr<TIOIdleTask>& task : m_tasksToAdd) {
-        task->retire();
+    // What is left in the inboxes: no streams or groups (an assert), the
+    // tasks go back to their owners; the queues outlive this scheduler, so
+    // they are left empty
+    bool streamsLeft = false;
+    bool groupsLeft = false;
+    for (TRealTimeQueue<TIORequest*>* inbox : {&m_requestsFromGui, &m_requestsFromDelivery}) {
+        TIORequest* left = nullptr;
+        while (inbox->try_pop(left)) {
+            std::unique_ptr<TIORequest> owned(left);
+            streamsLeft = streamsLeft || !owned->request.added.empty();
+            groupsLeft = groupsLeft || owned->request.group;
+            if (owned->request.task) {
+                owned->request.task->retire();
+            }
+        }
     }
+    Q_ASSERT_X(m_streams.empty() && !streamsLeft, "TIOScheduler", "streams are still registered");
+    Q_ASSERT_X(m_sets.empty(), "TIOScheduler", "a set still waits for streams");
+    Q_ASSERT_X(m_groups.empty() && !groupsLeft, "TIOScheduler", "groups are still registered");
     for (const std::unique_ptr<TaskWork>& task : m_idleTasks) {
         task->task->retire();
     }
@@ -184,35 +215,17 @@ void TIOScheduler::take_requests()
 {
     Q_ASSERT_X(on_scheduler_thread(), "TIOScheduler::take_requests", "not on the scheduler thread");
 
-    // Under the lock only the swap: a request never waits for retire()
-    std::vector<TIOGroup*> groups;
-    std::vector<Request> requests;
-    std::vector<std::unique_ptr<TIOIdleTask>> tasks;
-    {
-        std::lock_guard locker(m_requestsMutex);
-        groups.swap(m_groupsToAdd);
-        requests.swap(m_requests);
-        tasks.swap(m_tasksToAdd);
-    }
-
-    // A song comes before its streams, so its own list is taken first
-    for (TIOGroup* group : groups) {
-        m_groups.push_back(group);
-    }
-    for (std::unique_ptr<TIOIdleTask>& task : tasks) {
-        m_idleTasks.push_back(std::make_unique<TaskWork>(TaskWork{std::move(task)}));
-    }
-
-    // The streams' requests in the order they were posted: a stream removed
-    // and added again, or added and removed, ends as its owner left it
+    // The requests of each inbox in the order they were posted: a stream
+    // removed and added again, or added and removed, ends as its owner left
+    // it; a song comes before its streams. The GUI's inbox first, then the
+    // delivery thread's: between the two there is no order (a producer's own
+    // requests keep theirs)
     std::vector<Removal*> done;
-    for (Request& request : requests) {
-        if (request.removal) {
-            take_removal(request.removal, done);
-        } else if (!request.leaving.empty()) {
-            take_leaving(request.leaving);
-        } else {
-            take_added(request);
+    for (TRealTimeQueue<TIORequest*>* inbox : {&m_requestsFromGui, &m_requestsFromDelivery}) {
+        TIORequest* taken = nullptr;
+        while (inbox->try_pop(taken)) {
+            std::unique_ptr<TIORequest> owned(taken);
+            take_request(owned->request, done);
         }
     }
 
@@ -230,6 +243,30 @@ void TIOScheduler::take_requests()
         }
         m_removalDone.notify_all();
     }
+}
+
+void TIOScheduler::take_request(Request& request, std::vector<Removal*>& done)
+{
+    if (request.removal) {
+        take_removal(request.removal, done);
+    } else if (request.group) {
+        m_groups.push_back(request.group);
+    } else if (request.task) {
+        m_idleTasks.push_back(std::make_unique<TaskWork>(TaskWork{std::move(request.task)}));
+    } else if (!request.leaving.empty()) {
+        take_leaving(request.leaving);
+    } else {
+        take_added(request);
+    }
+}
+
+void TIOScheduler::post(Request&& request)
+{
+    Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::post",
+               "a request from another thread than the owner's: the GUI inbox has one producer");
+    // The GUI waits when the inbox is full (measured: waited_pushes())
+    m_requestsFromGui.push_waiting(new TIORequest{std::move(request)});
+    m_wake.signal();
 }
 
 void TIOScheduler::take_added(Request& request)
@@ -323,14 +360,14 @@ void TIOScheduler::stream_ready(TIOStream* stream)
 bool TIOScheduler::waits_for_add(const TIOStream* stream) const
 {
     return std::any_of(m_sets.begin(), m_sets.end(), [stream](const std::unique_ptr<FillSet>& set) {
-        return set->context && std::ranges::find(set->waiting, stream) != set->waiting.end();
+        return set->work && std::ranges::find(set->waiting, stream) != set->waiting.end();
     });
 }
 
 bool TIOScheduler::seeking(const TIOGroup* group) const
 {
     return std::any_of(m_sets.begin(), m_sets.end(),
-                       [group](const std::unique_ptr<FillSet>& set) { return !set->context && set->group == group; });
+                       [group](const std::unique_ptr<FillSet>& set) { return !set->work && set->group == group; });
 }
 
 void TIOScheduler::finish_sets()
@@ -347,14 +384,12 @@ void TIOScheduler::finish_sets()
         }
     }
     for (std::unique_ptr<FillSet>& set : finished) {
-        if (set->context) {
-            // In the owner's thread, as a queued call: it reads the GUI
-            // when it runs
-            // borrowed: context (Qt drops the call when it goes); ready:
-            // borrowed: until remove_stream()
-            QMetaObject::invokeMethod(set->context,
-                                      [work = std::move(set->work), ready = std::move(set->ready)]() mutable { work(std::move(ready)); },
-                                      Qt::QueuedConnection);
+        if (set->work) {
+            // To the delivery thread, which brings it to the GUI thread: it
+            // reads the GUI when it runs. ready: borrowed: until
+            // remove_stream(). io waits when the outbox is full (measured)
+            m_replies.push_waiting(TIOReply{std::move(set->work), std::move(set->ready)});
+            m_deliveryWake.signal();
         } else {
             set->group->m_seeking.store(false, std::memory_order_relaxed);
             emit seekFinished(set->group);
@@ -702,22 +737,19 @@ int TIOScheduler::idle_limit_for(const QString& directory)
 
 void TIOScheduler::add_idle_task(std::unique_ptr<TIOIdleTask> task)
 {
-    {
-        std::lock_guard locker(m_requestsMutex);
-        m_tasksToAdd.push_back(std::move(task));
-    }
-    // Also without a driver: the task does not wait for a tick
-    m_wake.signal();
+    // Also without a driver: the push wakes the scheduler, the task does
+    // not wait for a tick
+    Request request;
+    request.task = std::move(task);
+    post(std::move(request));
 }
 
 void TIOScheduler::add_group(TIOGroup* group)
 {
     Q_ASSERT(group);
-    {
-        std::lock_guard locker(m_requestsMutex);
-        m_groupsToAdd.push_back(group);
-    }
-    m_wake.signal();
+    Request request;
+    request.group = group;
+    post(std::move(request));
 }
 
 void TIOScheduler::remove_group(TIOGroup* group)
@@ -725,15 +757,13 @@ void TIOScheduler::remove_group(TIOGroup* group)
     Removal removal{nullptr, group};
     Request request;
     request.removal = &removal;
-    std::unique_lock locker(m_requestsMutex);
-    m_requests.push_back(std::move(request));
+    post(std::move(request));
     if (!m_thread) {
         // No scheduler thread: this thread is the only one
-        locker.unlock();
         take_requests();
         return;
     }
-    m_wake.signal();
+    std::unique_lock locker(m_requestsMutex);
     m_removalDone.wait(locker, [&removal] { return removal.done; });
 }
 
@@ -767,11 +797,7 @@ void TIOScheduler::add_stream(TIOStream* stream, TIOGroup* group)
 
     Request request;
     request.added.push_back(work);
-    {
-        std::lock_guard locker(m_requestsMutex);
-        m_requests.push_back(std::move(request));
-    }
-    m_wake.signal();
+    post(std::move(request));
 }
 
 void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
@@ -782,8 +808,14 @@ void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group,
     Q_ASSERT(group && context && work);
     auto set = std::make_unique<FillSet>();
     set->group = group;
-    set->context = context;
-    set->work = std::move(work);
+    // The answer watches its context: made here and read on the GUI thread,
+    // where the delivery thread brings the answer; a context that went gets
+    // nothing
+    set->work = [guard = QPointer<QObject>(context), work = std::move(work)](std::vector<TIOStream*> ready) {
+        if (guard) {
+            work(std::move(ready));
+        }
+    };
     Request request;
     for (TIOStream* stream : streams) {
         Q_ASSERT(stream);
@@ -800,11 +832,7 @@ void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group,
         set->waiting.push_back(stream);
     }
     request.set = std::move(set);
-    {
-        std::lock_guard locker(m_requestsMutex);
-        m_requests.push_back(std::move(request));
-    }
-    m_wake.signal();
+    post(std::move(request));
 }
 
 void TIOScheduler::remove_stream(TIOStream* stream)
@@ -814,18 +842,17 @@ void TIOScheduler::remove_stream(TIOStream* stream)
     Removal removal{stream};
     Request request;
     request.removal = &removal;
-    std::unique_lock locker(m_requestsMutex);
-    m_requests.push_back(std::move(request));
+    post(std::move(request));
     if (!m_thread) {
         // No scheduler thread: this thread is the only one (and no step runs
         // between two dispatch() calls)
-        locker.unlock();
         take_requests();
         return;
     }
     // Until the scheduler thread let go of it: at once, or once its step
-    // that runs is done; no step of it runs after that
-    m_wake.signal();
+    // that runs is done; no step of it runs after that. done is set under
+    // the lock, so a set before this wait is seen
+    std::unique_lock locker(m_requestsMutex);
     m_removalDone.wait(locker, [&removal] { return removal.done; });
 }
 
@@ -839,11 +866,7 @@ void TIOScheduler::remove_streams(std::vector<TIOStream*> streams)
     }
     Request request;
     request.leaving = std::move(streams);
-    {
-        std::lock_guard locker(m_requestsMutex);
-        m_requests.push_back(std::move(request));
-    }
-    m_wake.signal();
+    post(std::move(request));
 }
 
 /**

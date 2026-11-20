@@ -29,6 +29,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TRealTime.h"
 #include "TRealTimeClosure.h"
 #include "TRealTimeQueue.h"
+#include "TIOMessages.h"
+#include "cameron/readerwritercircularbuffer.h"
 
 /**
  * @brief A message passed between the GUI thread, the audio thread and the
@@ -130,10 +132,11 @@ public:
     // GUI thread, once, at the end of the application, before the
     // application object goes (Main.cpp). After it no after real-time work
     // is posted to an owner the application's end already deleted.
-    // The worker runs what came back from the audio thread, then stops. It
-    // sees the stop itself, at its next wake: a cycle or its wait's deadline
-    // (50 ms), so it also ends when no audio thread runs. stop() posts
-    // nothing on the audio thread's queue, which has one producer (T171)
+    // The worker runs what came back from the audio thread and brings the
+    // io answers that came, then stops. It sees the stop itself, at its next
+    // wake: a cycle or its wait's deadline (50 ms), so it also ends when no
+    // audio thread runs. stop() posts nothing on the audio thread's queue,
+    // which has one producer (T171)
     void stop();
 
     // The messages dropped in this session: what the worker reported plus what
@@ -164,6 +167,24 @@ public:
     const TRealTimeQueue<TRealTimeMessage>& queue_applied_to_worker() const { return m_processedByRTThreadQueue; }
     const TRealTimeQueue<TRealTimeMessage>& queue_from_audio_thread() const { return m_postedFromRTThreadQueue; }
 
+    // The application's two io schedulers (TProjectManager)
+    enum class IOScheduler { Read, Write };
+    // GUI thread, when a scheduler is made (TProjectManager). The queues and
+    // wakes of an io scheduler: the
+    // messenger owns them, the scheduler keeps references (TIOScheduler's
+    // constructor). One queue per producer and consumer: the GUI thread's
+    // requests, the worker's (the delivery thread's) requests, the
+    // scheduler's answers, which the worker brings to the GUI thread. The
+    // scheduler thread waits on io_wake(); every producer of a request
+    // signals it after the push. A full queue makes its producer wait;
+    // measured per queue (TRealTimeQueue). They live as long as the messenger
+    TRealTimeQueue<TIORequest*>& io_requests_from_gui(IOScheduler scheduler) { return m_ioRequestsFromGui[index(scheduler)]; }
+    TRealTimeQueue<TIORequest*>& io_requests_from_worker(IOScheduler scheduler) { return m_ioRequestsFromWorker[index(scheduler)]; }
+    TRealTimeQueue<TIOReply>& io_replies(IOScheduler scheduler) { return m_ioReplies[index(scheduler)]; }
+    moodycamel::spsc_sema::LightweightSemaphore& io_wake(IOScheduler scheduler) { return m_ioWake[index(scheduler)]; }
+    // The worker's wake, which an io scheduler signals after an answer
+    moodycamel::spsc_sema::LightweightSemaphore& worker_wake() { return m_workerWake; }
+
 private:
     TRealTimeMessenger();
     ~TRealTimeMessenger() override;
@@ -183,10 +204,24 @@ private:
     void count_applied_batch(std::size_t changes) T_REALTIME_SAFE;
     // GUI thread, debug build: the measurement into the log
     void log_measurement() const;
+    // Worker thread: one round, until stop() (the contract at its
+    // definition)
     void release_applied_events();
     // Worker thread: runs the afterApplied of every message that came back,
     // without waiting
     void run_after_applied();
+    // Worker thread: the io schedulers' answers that came, each posted to
+    // the GUI thread (the one queued Qt call of the io routes), without
+    // waiting
+    void deliver_io_replies();
+    static constexpr std::size_t index(IOScheduler scheduler) { return scheduler == IOScheduler::Read ? 0 : 1; }
+
+    // The worker's one wake (Remon, 2026-11-20, choice 2 B): the audio
+    // thread's post and an io scheduler's answer signal it; the worker
+    // waits on it with a deadline of 50 ms, a safety net only. One waiter,
+    // any number of wakers; a signal is an atomic add, and a futex wake only
+    // when the worker sleeps
+    moodycamel::spsc_sema::LightweightSemaphore m_workerWake;
 
     // Fixed capacity, allocated once, here: nothing allocates at runtime
     TRealTimeQueue<TRealTimeMessage> m_postedFromGuiThreadQueue{1024};
@@ -200,6 +235,13 @@ private:
     std::atomic<int> m_maxTransactions{0};
     std::atomic<int> m_maxChanges{0};
     std::atomic<uint64_t> m_maxApplyNanoseconds{0};
+
+    // The io schedulers' queues and wakes, by IOScheduler (index()); their
+    // answers wake the worker. Capacity 1024 each, allocated once
+    TRealTimeQueue<TIORequest*> m_ioRequestsFromGui[2]{TRealTimeQueue<TIORequest*>(1024), TRealTimeQueue<TIORequest*>(1024)};
+    TRealTimeQueue<TIORequest*> m_ioRequestsFromWorker[2]{TRealTimeQueue<TIORequest*>(1024), TRealTimeQueue<TIORequest*>(1024)};
+    TRealTimeQueue<TIOReply> m_ioReplies[2]{TRealTimeQueue<TIOReply>(1024), TRealTimeQueue<TIOReply>(1024)};
+    moodycamel::spsc_sema::LightweightSemaphore m_ioWake[2];
 
     TRealTimeMessengerWorker* m_worker;
     // Dropped since the worker last reported them (the audio thread counts)

@@ -17,7 +17,7 @@ add_executable(traverso_audio_recorder_test test_audio_recorder.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.h ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.cpp)
 get_target_property(TRAVERSO_CORE_INCLUDES traversocore INCLUDE_DIRECTORIES)
 target_include_directories(traverso_audio_recorder_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
-target_link_libraries(traverso_audio_recorder_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
+target_link_libraries(traverso_audio_recorder_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
 add_test(NAME audio_recorder COMMAND traverso_audio_recorder_test)
 
 # Headless test of TAudioTake (T136 step 1): check first, then create; the
@@ -47,7 +47,7 @@ add_executable(traverso_recording_session_test test_recording_session.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.h ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.cpp)
 target_include_directories(traverso_recording_session_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
-target_link_libraries(traverso_recording_session_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
+target_link_libraries(traverso_recording_session_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
 add_test(NAME recording_session COMMAND traverso_recording_session_test)
 
 # Headless test of TTakeName: the take's name and file name from given ids

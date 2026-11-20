@@ -6,7 +6,7 @@
 // the owner (this thread) that posts requests and gets the answers. Run it
 // under TSan too.
 //
-// The risks (rebuild phase A, step 1):
+// The risks:
 //   - remove from a set that is still pending;
 //   - rule 4: a stream removed before it was ready counts as done for its
 //     set and is not in its ready list; the set never hangs;
@@ -23,6 +23,7 @@
 // on").
 
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TIOStream.h"
 #include "FakeIOStream.h"
 
@@ -47,8 +48,8 @@ static void check(bool ok, const char* what)
     }
 }
 
-// What one set's answer brought. The answer is a queued call to the owner,
-// in this thread: it runs in deliver()
+// What one set's answer brought. The answer comes through the scheduler's
+// outbox, to this thread: it runs in TestIOScheduler::deliver()
 struct Answer
 {
     int count{0};
@@ -63,23 +64,18 @@ static std::function<void(std::vector<TIOStream*>)> answer_into(Answer& answer)
     };
 }
 
-static void deliver()
-{
-    QCoreApplication::processEvents();
-}
-
 // Delivers the answers until done() holds, at most two seconds; true when it
 // held
-static bool wait_for(const std::function<bool()>& done)
+static bool wait_for(TestIOScheduler& scheduler, const std::function<bool()>& done)
 {
     for (int i = 0; i < 2000; ++i) {
-        deliver();
+        scheduler.deliver();
         if (done()) {
             return true;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    deliver();
+    scheduler.deliver();
     return done();
 }
 
@@ -110,7 +106,7 @@ private:
 // A song that plays, in a running scheduler with two pool threads
 struct Running
 {
-    TIOScheduler scheduler{2};
+    TestIOScheduler scheduler{2};
     TIOGroup song;
     QObject owner;
 
@@ -165,7 +161,7 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         check(x.stream.m_retired.load() == 0, "pending set, remove_streams(): not out while its step runs");
         x.release();
-        check(wait_for([&] { return answer.count == 1; }), "pending set, remove_streams(): the set answers");
+        check(wait_for(run.scheduler, [&] { return answer.count == 1; }), "pending set, remove_streams(): the set answers");
         check(answer.ready == std::vector<TIOStream*>({&y}), "pending set, remove_streams(): ready holds the other stream only");
         check(x.stream.m_retired.load() == 1 && x.stream.m_stepsAfterRetire.load() == 0,
               "pending set, remove_streams(): out after its step, no step after");
@@ -194,7 +190,7 @@ int main(int argc, char** argv)
         releaser.join();
         check(x.stream.m_retired.load() == 1 && x.stream.m_stepsAfterRetire.load() == 0,
               "pending set, remove_stream(): returns after its step, no step after");
-        check(wait_for([&] { return answer.count == 1; }), "pending set, remove_stream(): the set answers");
+        check(wait_for(run.scheduler, [&] { return answer.count == 1; }), "pending set, remove_stream(): the set answers");
         check(answer.ready == std::vector<TIOStream*>({&y}), "pending set, remove_stream(): ready holds the other stream only");
         run.scheduler.remove_stream(&y);
         run.scheduler.remove_group(&run.song);
@@ -211,11 +207,11 @@ int main(int argc, char** argv)
         run.scheduler.add_streams({&x, &y.stream}, &run.song, &run.owner, answer_into(answer));
         y.wait_until_entered();
         run.scheduler.remove_streams({&x});
-        const bool gone = wait_for([&] { return x.m_retired.load() == 1; });
+        const bool gone = wait_for(run.scheduler, [&] { return x.m_retired.load() == 1; });
         check(gone, "rule 4: the removed stream went");
         check(answer.count == 0, "rule 4: the set still waits for the other stream");
         y.release();
-        check(wait_for([&] { return answer.count == 1; }), "rule 4: then the set answers");
+        check(wait_for(run.scheduler, [&] { return answer.count == 1; }), "rule 4: then the set answers");
         check(answer.ready == std::vector<TIOStream*>({&y.stream}), "rule 4: not in ready");
         run.scheduler.remove_stream(&y.stream);
         run.scheduler.remove_group(&run.song);
@@ -236,7 +232,7 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         x.release();
         y.release();
-        check(wait_for([&] { return answer.count == 1; }), "rule 4, all removed: the set answers");
+        check(wait_for(run.scheduler, [&] { return answer.count == 1; }), "rule 4, all removed: the set answers");
         check(answer.ready.empty(), "rule 4, all removed: nothing ready");
         check(x.stream.m_retired.load() == 1 && y.stream.m_retired.load() == 1, "rule 4, all removed: both went");
         run.scheduler.remove_group(&run.song);
@@ -256,7 +252,7 @@ int main(int argc, char** argv)
             run.scheduler.add_streams({streams.back().get()}, &run.song, &run.owner, answer_into(answers[size_t(i)]));
             run.scheduler.remove_streams({streams.back().get()});
         }
-        const bool all = wait_for([&] {
+        const bool all = wait_for(run.scheduler, [&] {
             for (int i = 0; i < count; ++i) {
                 if (answers[size_t(i)].count == 0 || streams[size_t(i)]->m_retired.load() == 0) {
                     return false;
@@ -301,7 +297,7 @@ int main(int argc, char** argv)
             run.scheduler.remove_streams({stream});
             run.scheduler.add_streams({stream}, &run.song, &run.owner, answer_into(last[size_t(i)]));
         }
-        const bool all = wait_for([&] {
+        const bool all = wait_for(run.scheduler, [&] {
             for (int i = 0; i < count; ++i) {
                 if (first[size_t(i)].count == 0 || last[size_t(i)].count == 0) {
                     return false;
@@ -350,7 +346,7 @@ int main(int argc, char** argv)
         // Time for the scheduler thread to take both while the step is held
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         s.release();
-        check(wait_for([&] { return added.count == 1 && again.count == 1; }), "remove, add while its step runs: both sets answer");
+        check(wait_for(run.scheduler, [&] { return added.count == 1 && again.count == 1; }), "remove, add while its step runs: both sets answer");
         check(again.ready == std::vector<TIOStream*>({&s.stream}), "remove, add while its step runs: ready holds it");
         check(s.stream.m_retired.load() == 0 && s.stream.m_seeks.load() == 1, "remove, add while its step runs: it stayed, no new fill");
         run.scheduler.remove_stream(&s.stream);

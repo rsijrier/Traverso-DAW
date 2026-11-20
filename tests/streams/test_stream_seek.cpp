@@ -13,6 +13,7 @@
 #include "TBufferedAudioStreamReader.h"
 #include "TIOGroup.h"
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TProject.h"
 #include "TProjectManager.h"
 #include "TQueueBufferSlot.h"
@@ -141,7 +142,7 @@ static void test_stale_refill(Stream& stream)
 // slots between them so refills run while the next seek comes
 static void test_seeks_while_refilling(Stream& stream)
 {
-    TIOScheduler scheduler;
+    TestIOScheduler scheduler;
     scheduler.set_output_sample_rate(Rate);
     scheduler.set_buffer_size(BufferSize);
     TIOGroup group;

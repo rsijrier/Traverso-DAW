@@ -1,0 +1,235 @@
+// SPDX-FileCopyrightText: 2026 Remon Sijrier
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// What it is for: the io scheduler's inbox and outbox, with real threads;
+// run it under TSan too.
+//   - Through the messenger's queues, as the application uses them: io is
+//     woken by a request without any audio tick; a set's answer reaches the
+//     GUI thread through the messenger's worker; 1000 sets in a row, every
+//     answer once; an answer to a context that went is dropped.
+//   - With queues of 4: 1000 requests in a row, taken in the order posted,
+//     none lost, the GUI waiting while the inbox is full (measured).
+
+#include "FakeIOStream.h"
+#include "TIOGroup.h"
+#include "TIOIdleTask.h"
+#include "TIOScheduler.h"
+#include "TRealTimeMessenger.h"
+#include "test_io_scheduler.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QObject>
+#include <QThread>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <thread>
+#include <vector>
+
+static int failures = 0;
+
+static void check(bool ok, const char* what)
+{
+    if (!ok) {
+        ++failures;
+        std::printf("FAIL: %s\n", what);
+    }
+}
+
+// The GUI's events until done() holds, at most five seconds; true when it
+// held
+static bool wait_for(const std::function<bool()>& done, const std::function<void()>& deliver = {})
+{
+    for (int i = 0; i < 5000; ++i) {
+        if (deliver) {
+            deliver();
+        }
+        QCoreApplication::processEvents();
+        if (done()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return done();
+}
+
+// A task of one step that writes down when it ran; done counts last, after
+// the write, so the test reads ranAs only after it
+class OrderedTask final : public TIOIdleTask
+{
+public:
+    OrderedTask(int number, std::atomic<int>& next, std::vector<int>& ranAs, std::atomic<int>& done)
+        : m_number(number), m_next(next), m_ranAs(ranAs), m_done(done) {}
+
+    bool step() override
+    {
+        m_ranAs[size_t(m_number)] = m_next.fetch_add(1);
+        m_done.fetch_add(1, std::memory_order_release);
+        return false;
+    }
+
+private:
+    int m_number;
+    std::atomic<int>& m_next;
+    std::vector<int>& m_ranAs;
+    std::atomic<int>& m_done;
+};
+
+static void print_queue(const char* name, std::size_t capacity, std::size_t highWater, std::uint64_t failed, std::uint64_t waited)
+{
+    std::printf("queue %s: capacity %zu, high water %zu, failed pushes %llu, waited pushes %llu\n", name, capacity,
+                highWater, static_cast<unsigned long long>(failed), static_cast<unsigned long long>(waited));
+}
+
+template <class Queue>
+static void print_queue(const char* name, const Queue& queue)
+{
+    print_queue(name, queue.capacity(), queue.high_water(), queue.failed_pushes(), queue.waited_pushes());
+}
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    // The messenger first, in the GUI thread, as the application makes it
+    TRealTimeMessenger& messenger = tsmp();
+    constexpr TRealTimeMessenger::IOScheduler which = TRealTimeMessenger::IOScheduler::Read;
+
+    // Through the messenger's queues; no audio device, so no tick at all
+    {
+        TIOScheduler scheduler(messenger.io_requests_from_gui(which), messenger.io_requests_from_worker(which),
+                               messenger.io_replies(which), messenger.io_wake(which), messenger.worker_wake(), 2);
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        scheduler.start();
+
+        // An idle task runs: its request woke io
+        {
+            std::atomic<int> next{0};
+            std::atomic<int> done{0};
+            std::vector<int> ranAs(1, -1);
+            scheduler.add_idle_task(std::make_unique<OrderedTask>(0, next, ranAs, done));
+            check(wait_for([&] { return done.load(std::memory_order_acquire) == 1; }), "messenger: a request wakes io without a tick");
+        }
+
+        // A set's answer: once, on the GUI thread, through the worker
+        {
+            FakeStream stream(false, 100);
+            QObject owner;
+            int count = 0;
+            bool guiThread = false;
+            scheduler.add_streams({&stream}, &song, &owner, [&](std::vector<TIOStream*> ready) {
+                ++count;
+                guiThread = QThread::currentThread() == app.thread() && ready.size() == 1;
+            });
+            check(wait_for([&] { return count == 1; }), "messenger: the set's answer arrives without a tick");
+            check(guiThread, "messenger: the answer runs on the GUI thread, with the stream ready");
+            scheduler.remove_stream(&stream);
+        }
+
+        // 1000 sets in a row: every answer once
+        {
+            constexpr int sets = 1000;
+            std::vector<std::unique_ptr<FakeStream>> streams;
+            QObject owner;
+            std::vector<int> answers(sets, 0);
+            for (int i = 0; i < sets; ++i) {
+                streams.push_back(std::make_unique<FakeStream>(false, 100));
+                scheduler.add_streams({streams.back().get()}, &song, &owner, [&answers, i](std::vector<TIOStream*>) {
+                    ++answers[size_t(i)];
+                });
+            }
+            // All within 2 s, with no audio tick: a worker round takes every
+            // answer that came (the round's contract,
+            // TRealTimeMessenger::release_applied_events()); a round that
+            // took one would leave the rest to its 50 ms deadline, 50 s for
+            // 1000
+            QElapsedTimer timer;
+            timer.start();
+            int answered = 0;
+            check(wait_for([&] {
+                      answered = 0;
+                      for (int a : answers) {
+                          answered += a > 0 ? 1 : 0;
+                      }
+                      return answered == sets || timer.elapsed() > 2000;
+                  }) && answered == sets,
+                  "messenger: 1000 sets in a row, all answered within 2 s");
+            check(messenger.io_replies(which).size_approx() == 0, "messenger: the answers' queue is empty after the rounds");
+            bool once = true;
+            for (int a : answers) {
+                once = once && a == 1;
+            }
+            check(once, "messenger: 1000 sets in a row, each answered once");
+            std::vector<TIOStream*> leaving;
+            for (const std::unique_ptr<FakeStream>& stream : streams) {
+                leaving.push_back(stream.get());
+            }
+            scheduler.remove_streams(std::move(leaving));
+            for (const std::unique_ptr<FakeStream>& stream : streams) {
+                scheduler.remove_stream(stream.get());
+            }
+        }
+
+        // The context goes before the answer is delivered: dropped
+        {
+            FakeStream stream(false, 100);
+            auto owner = std::make_unique<QObject>();
+            int count = 0;
+            scheduler.add_streams({&stream}, &song, owner.get(), [&count](std::vector<TIOStream*>) { ++count; });
+            owner.reset();
+            wait_for([&] { return stream.m_seeks.load() >= 1; });
+            // Time for the answer to come through, if it came
+            for (int i = 0; i < 50; ++i) {
+                QCoreApplication::processEvents();
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            check(stream.m_seeks.load() >= 1, "messenger: the set of a context that went still fills");
+            check(count == 0, "messenger: the answer to a context that went is dropped");
+            scheduler.remove_stream(&stream);
+        }
+
+        scheduler.remove_group(&song);
+        print_queue("GUI to read io", messenger.io_requests_from_gui(which));
+        print_queue("worker to read io", messenger.io_requests_from_worker(which));
+        print_queue("read io to worker", messenger.io_replies(which));
+    }
+
+    // Queues of 4: 1000 requests in a row, in order, none lost; the GUI waits
+    // while the inbox is full. Idle tasks: no answers, so no delivery needed
+    {
+        TestIOScheduler scheduler(2, 4);
+        scheduler.set_idle_limit(1);
+        scheduler.start();
+        constexpr int tasks = 1000;
+        std::atomic<int> next{0};
+        std::atomic<int> done{0};
+        std::vector<int> ranAs(tasks, -1);
+        for (int i = 0; i < tasks; ++i) {
+            scheduler.add_idle_task(std::make_unique<OrderedTask>(i, next, ranAs, done));
+        }
+        check(wait_for([&] { return done.load(std::memory_order_acquire) == tasks; }), "queues of 4: 1000 requests, every one taken");
+        bool inOrder = true;
+        for (int i = 0; i < tasks; ++i) {
+            inOrder = inOrder && ranAs[size_t(i)] == i;
+        }
+        check(inOrder, "queues of 4: taken in the order posted");
+        check(scheduler.requestsFromGui.waited_pushes() > 0, "queues of 4: the GUI waited while the inbox was full");
+        check(scheduler.requestsFromGui.high_water() <= scheduler.requestsFromGui.capacity(),
+              "queues of 4: the inbox never held more than its capacity");
+        print_queue("GUI to io, capacity 4", scheduler.requestsFromGui);
+    }
+
+    if (failures > 0) {
+        std::printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("all io queue tests passed\n");
+    return 0;
+}

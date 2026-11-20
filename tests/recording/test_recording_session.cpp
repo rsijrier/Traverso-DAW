@@ -36,6 +36,7 @@
 #include "TInformUser.h"
 #include "TIOGroup.h"
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TPeakBuildService.h"
 #include "TPeakCache.h"
 #include "TProcessContext.h"
@@ -288,11 +289,11 @@ int main(int argc, char** argv)
     setup.set_buffer_size(BufferSize);
     device.set_parameters(setup);
 
-    TIOScheduler readScheduler;
+    TestIOScheduler readScheduler;
     readScheduler.set_output_sample_rate(Rate);
     readScheduler.set_buffer_size(BufferSize);
     readScheduler.start();
-    TIOScheduler writeScheduler;
+    TestIOScheduler writeScheduler;
     writeScheduler.set_output_sample_rate(Rate);
     writeScheduler.set_buffer_size(BufferSize);
     writeScheduler.start();

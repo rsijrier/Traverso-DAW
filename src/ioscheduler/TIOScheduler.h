@@ -36,6 +36,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TIOPlanner.h"
 #include "TIOStream.h"
 #include "TIOIdleTask.h"
+#include "TIOMessages.h"
+#include "TRealTimeQueue.h"
 #include "TTimeRef.h"
 #include "TTypes.h"
 
@@ -47,13 +49,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *
  * What callers may rely on (a redesign keeps this):
  * - Sets. add_streams() takes streams of one song as one set and answers
- *   once: its work runs in the context's thread (a queued call) when every
- *   stream of the set is ready or went; ready holds the streams ready then.
+ *   once: its work runs on the GUI thread, brought there by the delivery
+ *   thread (the messenger's worker), when every stream of the set is ready or went;
+ *   ready holds the streams ready then. A set whose context went meanwhile
+ *   is answered with nothing.
  *   A song's seek is a set too; its answer is seekFinished(group). Ready: the
  *   stream's last seek is done, filled around the transport, or out of its
  *   window there.
  * - Requests are taken in the order one thread posted them: the adds and
- *   removals of streams and songs, never all adds before all removals.
+ *   removals of streams and songs, the groups and the idle tasks, never all
+ *   adds before all removals. Every request goes through an inbox queue
+ *   (one per producer: the GUI thread, the delivery thread); its push wakes
+ *   the scheduler thread, also when no audio thread ticks.
  * - A stream removed before it was ready counts as done for its sets and is
  *   not in their ready lists (nor one removed after it was ready, before the
  *   answer).
@@ -91,8 +98,17 @@ class TIOScheduler : public QObject
 
 public:
     // GUI thread.
+    // The queues and wakes it talks through, all borrowed: the messenger's
+    // (TRealTimeMessenger::io_requests_from_gui() and the others), or a
+    // test's; they outlive the scheduler. requestsFromGui: the GUI thread's
+    // requests; requestsFromDelivery: the delivery thread's; replies: the
+    // sets' answers to the delivery thread; wake: the one semaphore the
+    // scheduler thread waits on, which every producer signals after a push;
+    // deliveryWake: the delivery thread's, signalled after an answer.
     // threads: the worker threads of its pool, at least two
-    explicit TIOScheduler(int threads = 2);
+    TIOScheduler(TRealTimeQueue<TIORequest*>& requestsFromGui, TRealTimeQueue<TIORequest*>& requestsFromDelivery,
+                 TRealTimeQueue<TIOReply>& replies, moodycamel::spsc_sema::LightweightSemaphore& wake,
+                 moodycamel::spsc_sema::LightweightSemaphore& deliveryWake, int threads = 2);
     // GUI thread.
     // Stops the scheduler thread and hands back the tasks that are left. The
     // streams and groups must have been removed before (an assert)
@@ -143,7 +159,7 @@ public:
     // it waits.
     void remove_stream(TIOStream* stream);
 
-    // Any thread.
+    // GUI thread (the one producer of the GUI's inbox queue).
     // The streams leave without waiting; it hands no stream back: the owner
     // deletes one only after a returned remove_stream() of it (which returns
     // at once when it went, requests being taken in order). Call it only once
@@ -156,23 +172,22 @@ public:
     // decides which; the end state is the same. An empty list posts nothing.
     void remove_streams(std::vector<TIOStream*> streams);
 
-    // Any thread.
-    // work runs once, in context's thread (a queued call), when every stream
-    // of the set is ready or was removed before it was; ready holds the ones
-    // that are ready then. The rules at the top of the class hold for it
+    // GUI thread (the one producer of the GUI's inbox queue).
+    // work runs once, on the GUI thread, when every stream of the set is
+    // ready or was removed before it was; ready holds the ones that are ready
+    // then. It is dropped when context went before it runs. The rules at the top of the class hold for it
     // (sets, order, removals, cancelling, read errors, seeks).
     // The streams are of one song (group). A caller with one stream passes
     // {stream}: one request per set, whatever its size. A stream without
     // channels (silence) is ready at once and never in the scheduler. A read
     // error goes to the log only (T10: no path to the user yet).
     // streams: borrowed: until remove_stream(); group: borrowed: until
-    // remove_group(); context: borrowed: it must live until work was posted,
-    // at the latest when the last stream of the set is removed (Qt drops a
-    // queued call to a context deleted after the post)
+    // remove_group(); context: watched, not borrowed: it may go at any time
+    // (a QPointer made here, on the GUI thread, and read there)
     void add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
                      std::function<void(std::vector<TIOStream*> ready)> work);
 
-    // Any thread.
+    // GUI thread (the one producer of the GUI's inbox queue).
     // Background work for the idle time; the scheduler owns the task until
     // it is done (and deletes it then, or when it goes). It runs also without
     // a driver: its next step starts once its step before reported.
@@ -246,7 +261,8 @@ private:
         // borrowed: until remove_stream() (a stream that goes leaves both)
         std::vector<TIOStream*> waiting;    // whose seek is to come
         std::vector<TIOStream*> ready;      // whose seek is done
-        QObject* context{nullptr};          // borrowed: context, until the answer was posted
+        // The answer of an add_streams() set, none for a seek; it watches
+        // its context itself
         std::function<void(std::vector<TIOStream*> ready)> work;
     };
     // A removal the owner waits for (on its stack)
@@ -273,17 +289,20 @@ private:
         bool removing{false};
         Removal* removal{nullptr};      // borrowed: the waiter's stack, until done is set
     };
-    // An owner's request on the streams, in the order it was posted: streams
-    // added (with their set, from add_streams()), streams leaving
-    // (remove_streams(), nobody waits), or a blocking removal of a stream or
-    // of a song
+    // A request, in the order it was posted, one of: streams added (with
+    // their set, from add_streams()), streams leaving (remove_streams(),
+    // nobody waits), a blocking removal of a stream or of a song, a song
+    // added, an idle task added. It travels as a TIORequest (TIOMessages.h)
     struct Request
     {
         std::vector<StreamWork> added;
         std::unique_ptr<FillSet> set;
         std::vector<TIOStream*> leaving;    // borrowed: until remove_stream()
         Removal* removal{nullptr};      // borrowed: the waiter's stack, until done is set
+        TIOGroup* group{nullptr};       // added; borrowed: until remove_group()
+        std::unique_ptr<TIOIdleTask> task;
     };
+    friend struct TIORequest;
     // What a step tells when it is done, from its worker thread
     struct Report
     {
@@ -298,9 +317,13 @@ private:
     };
 
     void run();
-    // The owners' requests: groups and streams added and removed, new idle
-    // tasks
+    // GUI thread: into the GUI's inbox queue, then the wake
+    void post(Request&& request);
+    // The requests of both inboxes: groups and streams added and removed,
+    // new idle tasks; the GUI's first, then the delivery thread's
     void take_requests();
+    // One request of take_requests()
+    void take_request(Request& request, std::vector<Removal*>& done);
     // The steps that are done
     void take_reports();
     // The steps there are threads for, in the planner's order; true when
@@ -325,21 +348,23 @@ private:
     void finish_sets();
     bool on_scheduler_thread() const;
 
+    // The queues and wakes it talks through, borrowed (the constructor)
+    TRealTimeQueue<TIORequest*>& m_requestsFromGui;
+    TRealTimeQueue<TIORequest*>& m_requestsFromDelivery;
+    TRealTimeQueue<TIOReply>& m_replies;
+    moodycamel::spsc_sema::LightweightSemaphore& m_wake;
+    moodycamel::spsc_sema::LightweightSemaphore& m_deliveryWake;
     std::unique_ptr<QThread> m_thread;
     // The worker threads, of this scheduler alone
     QThreadPool m_pool;
-    moodycamel::spsc_sema::LightweightSemaphore m_wake;
     std::atomic<bool> m_stopRequested{false};
     std::atomic<quint64> m_ticks{0};
 
-    // The owners' requests (std::mutex: a thread sanitizer sees it, Qt's own
-    // here is not built for one)
+    // The blocking removals' done flags (std::mutex: a thread sanitizer sees
+    // it, Qt's own here is not built for one); the requests themselves come
+    // through the inbox queues
     std::mutex m_requestsMutex;
     std::condition_variable m_removalDone;   // a removal is done
-    std::vector<TIOGroup*> m_groupsToAdd;  // borrowed: until remove_group()
-    // The streams' requests, in the order they were posted
-    std::vector<Request> m_requests;
-    std::vector<std::unique_ptr<TIOIdleTask>> m_tasksToAdd;
 
     // The steps that are done
     std::mutex m_reportsMutex;
