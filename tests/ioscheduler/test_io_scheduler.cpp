@@ -12,6 +12,7 @@
 #include "TIOScheduler.h"
 #include "TIOStream.h"
 #include "TIOIdleTask.h"
+#include "FakeIOStream.h"
 
 
 #include <atomic>
@@ -30,64 +31,6 @@ static void check(bool ok, const char* what)
         std::printf("FAIL: %s\n", what);
     }
 }
-
-// A stream that counts what the scheduler does with it
-class FakeStream final : public TIOStream
-{
-public:
-    explicit FakeStream(bool needsWork, int fill = 100, int stepMicroseconds = 0)
-        : m_needsWork(needsWork), m_fill(fill), m_stepMicroseconds(stepMicroseconds) {}
-
-    TIOStream::State disk_state(const TTimeRef&) override { return {.needsWork = m_needsWork, .countsForFill = true, .fill = m_fill}; }
-    int step(const StepInfo& info) override
-    {
-        return step_body(info);
-    }
-    int step_body(const StepInfo& info)
-    {
-        if (m_retired.load()) {
-            m_stepsAfterRetire.fetch_add(1);
-        }
-        if (m_stepMicroseconds > 0) {
-            std::this_thread::sleep_for(std::chrono::microseconds(m_stepMicroseconds));
-        }
-        m_lastTransport.store(info.transportLocation.universal_frame());
-        m_lastGeneration.store(info.generation);
-        if (info.seek) {
-            m_lastSeek.store(info.seekLocation.universal_frame());
-            m_seeks.fetch_add(1);
-            if (info.sampleRateChanged) {
-                m_rateChanges.fetch_add(1);
-                m_rate.store(info.outputRate);
-            }
-        }
-        m_steps.fetch_add(1);
-        return m_fill;
-    }
-    void set_output_rate_and_resampler(int outputRate, const Resampler& resampler) override
-    {
-        m_rate.store(uint(outputRate));
-        m_quality.store(resampler.choice.quality);
-    }
-    uint get_channel_count() const T_REALTIME_SAFE override { return 1; }
-    void prepare_ring_buffers(nframes_t) override { m_prepared.fetch_add(1); }
-    void retire() override { m_retired.fetch_add(1); }
-
-    bool m_needsWork;
-    int m_fill;
-    int m_stepMicroseconds;
-    std::atomic<int> m_steps{0};
-    std::atomic<int> m_seeks{0};
-    std::atomic<int> m_rateChanges{0};
-    std::atomic<uint> m_rate{0};
-    std::atomic<int> m_quality{-1};
-    std::atomic<int> m_prepared{0};
-    std::atomic<int> m_retired{0};
-    std::atomic<int> m_stepsAfterRetire{0};
-    std::atomic<qint64> m_lastTransport{0};
-    std::atomic<qint64> m_lastSeek{0};
-    std::atomic<quint64> m_lastGeneration{0};
-};
 
 // How many steps run at the same time, and the most there were
 struct Concurrency
