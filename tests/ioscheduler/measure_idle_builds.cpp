@@ -29,7 +29,7 @@
 #include <memory>
 #include <thread>
 
-// A build as the read scheduler runs it, timed per step
+// A build as the io scheduler runs it, timed per step
 class MeasuredBuild final : public TIOIdleTask
 {
 public:

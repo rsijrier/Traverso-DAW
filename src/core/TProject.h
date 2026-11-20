@@ -108,6 +108,9 @@ public :
     using IdTag = ProjectTag;
     ProjectId object_id() const { return ProjectId::root(); }
     TPeakBuildService* get_peak_builds() const { return m_peakBuilds.get(); }
+    // The application's io scheduler, which the project was handed; its
+    // sheets are groups in it
+    TIOScheduler& get_io_scheduler() const { return m_ioScheduler; }
     QString get_title() const;
     QString get_engineer() const;
     QString get_description() const;
@@ -202,7 +205,8 @@ public slots:
     TCommand* remove_child_session();
 
 private:
-    TProject(TAudioDevice& device, const QString& title);
+    // scheduler: borrowed, the application's, started; it outlives the project
+    TProject(TAudioDevice& device, TIOScheduler& scheduler, const QString& title);
 
 
     // First: everything made below gets its id from them
@@ -215,9 +219,9 @@ private:
     TSheet*                  m_activeSheet;
     TSession*               m_activeSession;
     TAudioDeviceClient*     m_audiodeviceClient;
-    // The application's (TProjectManager), woken once per cycle from here
-    TIOScheduler*           m_readScheduler;
-    TIOScheduler*           m_writeScheduler;
+    // The application's (handed by TProjectManager), woken once per cycle
+    // from here
+    TIOScheduler&           m_ioScheduler;
     SpectralMeter*          m_spectralMeter;
     CorrelationMeter*       m_correlationMeter;
 

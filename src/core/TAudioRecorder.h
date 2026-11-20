@@ -70,7 +70,7 @@ public:
     int process(TProcessContext& context) T_REALTIME_SAFE;
 
     // GUI thread, at the stop (step 1): it is detached and its file is being
-    // finished. The writer's input ends through the write scheduler once the
+    // finished. The writer's input ends through the io scheduler once the
     // audio thread applied the detach (step 2), so only DiskIO's side
     // changes the writer
     void set_finishing();

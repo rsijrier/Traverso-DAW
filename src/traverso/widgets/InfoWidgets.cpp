@@ -174,12 +174,11 @@ void SystemResources::update_status( )
 
         bufReadStatus = sheet->get_read_lowest_buffer_fill();
         bufWriteStatus = sheet->get_write_lowest_buffer_fill();
-        float time;
-        if (sheet->get_read_step_load(time)) {
-            m_diskReadCpuUsage->set_value(time);
-        }
-        if (sheet->get_write_step_load(time)) {
-            m_diskWriteCpuUsage->set_value(time);
+        // One io scheduler: one step load, read once, shown in both bars
+        float stepLoad;
+        if (sheet->get_step_load(stepLoad)) {
+            m_diskReadCpuUsage->set_value(stepLoad);
+            m_diskWriteCpuUsage->set_value(stepLoad);
         }
 	}
 

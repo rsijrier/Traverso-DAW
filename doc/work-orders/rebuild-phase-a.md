@@ -28,7 +28,7 @@ When phase A is done, the code reads like this. The example is the stop of the t
 void TRecordingSession::end_takes()
 {
     TRealTimeTransaction transaction;                        // gui -> rt
-    TIOTransaction endInputs(m_services.scheduler);
+    TIOTransaction endInputs(m_services.ioScheduler);
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
         if (take->is_ended()) {
             continue;

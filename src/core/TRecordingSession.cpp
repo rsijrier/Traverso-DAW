@@ -21,7 +21,7 @@ TRecordingSession::TRecordingSession(TRecordingServices services, QObject* paren
     : QObject(parent)
     , m_services(std::move(services))
 {
-    Q_ASSERT(m_services.readScheduler && m_services.writeScheduler && m_services.ioGroup && m_services.peakBuilds);
+    Q_ASSERT(m_services.ioScheduler && m_services.ioGroup && m_services.peakBuilds);
     Q_ASSERT(m_services.prepareTake && m_services.startTake && m_services.stopTake);
     Q_ASSERT(m_services.addTakes && m_services.save && m_services.inform);
 }
@@ -53,7 +53,7 @@ int TRecordingSession::start(const QList<TAudioTrack*>& armedTracks, const TTake
             tell_failure(target, failure);
             continue;
         }
-        m_services.writeScheduler->add_stream(take->writer());
+        m_services.ioScheduler->add_stream(take->writer());
         // From the DiskIO thread
         connect(take->writer(), &TBufferedAudioStreamWriter::fileFinished, this,
                 [this, t = take.get()](qint64 writtenFrames) { finish_take(t, writtenFrames); }, Qt::QueuedConnection);
@@ -160,7 +160,7 @@ void TRecordingSession::finish_take(TAudioTake* finished, qint64 writtenFrames)
     // the clip's file waveform asks for its peak file: that one joins the
     // job and shows level 0 meanwhile.
     if (const std::shared_ptr<TPeakStream> peaks = recorder->peaks(); peaks && !peaks->write_failed()) {
-        m_services.peakBuilds->post_process(peaks, m_services.readScheduler);
+        m_services.peakBuilds->post_process(peaks, m_services.ioScheduler);
     }
 
     // No frames: the take stopped at once, or within the latency
@@ -173,11 +173,11 @@ void TRecordingSession::finish_take(TAudioTake* finished, qint64 writtenFrames)
             TLOG_E("recording", "{}: the recorded file cannot be read", finished->name().toStdString());
         }
     } else {
-        m_services.readScheduler->add_stream(finished->source(), m_services.ioGroup);
+        m_services.ioScheduler->add_stream(finished->source(), m_services.ioGroup);
     }
 
     // The writer is done: out of the disk io, it goes with the recorder
-    m_services.writeScheduler->remove_stream(finished->writer());
+    m_services.ioScheduler->remove_stream(finished->writer());
 
     // Deleted when this function returns, in the GUI thread. The audio
     // thread let go of its recorder before the writer's input ended (the
@@ -218,7 +218,7 @@ void TRecordingSession::finish_take(TAudioTake* finished, qint64 writtenFrames)
 void TRecordingSession::close()
 {
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
-        m_services.writeScheduler->remove_stream(take->writer());
+        m_services.ioScheduler->remove_stream(take->writer());
     }
     m_running.clear();
 }

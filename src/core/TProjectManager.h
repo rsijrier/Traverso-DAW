@@ -79,11 +79,6 @@ public:
     // ends it; it hands it over here, once, before the first project
     // (borrowed: it outlives every project).
     void set_scheduler(TIOScheduler* scheduler);
-    // GUI thread. Both give the one scheduler, which the first ask sets up
-    // (the device's rate and buffer size, the resampler) and starts; the
-    // users move to it in the next step
-    TIOScheduler* get_read_scheduler();
-    TIOScheduler* get_write_scheduler();
 
     void start(const QString& basepath, const QString& projectname);
 
@@ -106,10 +101,14 @@ private:
     bool		m_closeWithoutQuestions{false};
     QStringList	m_projectDirs;
     QFileSystemWatcher*	m_watcher;
-    TIOScheduler*   m_scheduler{nullptr};       // borrowed: the application's
+    TIOScheduler*   m_ioScheduler{nullptr};       // borrowed: the application's
     bool            m_schedulerStarted{false};
 
     static QUndoGroup	m_undogroup;
+
+    // GUI thread. The scheduler a new project is handed; the first call sets
+    // it up (the device's rate and buffer size, the resampler) and starts it
+    TIOScheduler& started_io_scheduler();
 
     void set_current_project(TProject* project);
     void cleanup_backupfiles_for_project(const QString& projectname);

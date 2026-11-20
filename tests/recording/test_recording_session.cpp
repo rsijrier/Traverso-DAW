@@ -4,7 +4,7 @@
 // Headless test of TRecordingSession (doc/design/recording-session-work-order.md,
 // step 2), with stand-ins for the tracks, the clips, the undo steps and the
 // resources manager (TRecordingServices, TTakeClipCreator), and the real
-// takes, recorders, writers, schedulers, peak builds and undo stack. The
+// takes, recorders, writers, io scheduler, peak builds and undo stack. The
 // Dummy driver's cycles feed the recorders that the stand-in tracks hold,
 // as a track's call graph does.
 // Checked:
@@ -188,8 +188,7 @@ struct Finishing
 // the buses filled, the recorders the tracks hold called
 struct Audio
 {
-    TIOScheduler& readScheduler;
-    TIOScheduler& writeScheduler;
+    TIOScheduler& scheduler;
     AudioBus& busA;
     AudioBus& busB;
     // Into and out of the "call graph" through the transaction, as a track's
@@ -200,8 +199,7 @@ struct Audio
 
     int process(TProcessContext& context) T_REALTIME_SAFE
     {
-        readScheduler.tick();
-        writeScheduler.tick();
+        scheduler.tick();
         const nframes_t nframes = context.get_nframes_to_process();
         for (AudioBus* bus : {&busA, &busB}) {
             for (uint channel = 0; channel < bus->get_channel_count(); ++channel) {
@@ -288,16 +286,14 @@ int main(int argc, char** argv)
     setup.set_buffer_size(BufferSize);
     device.set_parameters(setup);
 
-    TestIOScheduler readScheduler;
-    readScheduler.set_output_sample_rate(Rate);
-    readScheduler.set_buffer_size(BufferSize);
-    readScheduler.start();
-    TestIOScheduler writeScheduler;
-    writeScheduler.set_output_sample_rate(Rate);
-    writeScheduler.set_buffer_size(BufferSize);
-    writeScheduler.start();
+    // One scheduler for the readers and the writers, as the application's;
+    // the threads of the two it replaces
+    TestIOScheduler scheduler(4);
+    scheduler.set_output_sample_rate(Rate);
+    scheduler.set_buffer_size(BufferSize);
+    scheduler.start();
     TIOGroup ioGroup;
-    readScheduler.add_group(&ioGroup);
+    scheduler.add_group(&ioGroup);
     TPeakBuildService peakBuilds;
     QUndoStack undoStack;
 
@@ -305,7 +301,7 @@ int main(int argc, char** argv)
     AudioBus busB(device, bus_config("b", 1));
     AudioBus busSilent(device, bus_config("silent", 0));
 
-    Audio audio{readScheduler, writeScheduler, busA, busB};
+    Audio audio{scheduler, busA, busB};
     TAudioDeviceClient client(QStringLiteral("test session"));
     client.set_process_callback(TProcessCallBack::from_method<Audio, &Audio::process>(&audio));
     device.add_client(&client);
@@ -320,8 +316,7 @@ int main(int argc, char** argv)
     // The frames of the last file that finished (fileFinished's argument)
     std::atomic<qint64> lastWrittenFrames{-1};
     TRecordingServices services{
-        .readScheduler = &readScheduler,
-        .writeScheduler = &writeScheduler,
+        .ioScheduler = &scheduler,
         .ioGroup = &ioGroup,
         .peakBuilds = &peakBuilds,
         .prepareTake = [&](TAudioTrack* track, TTakeTarget& target) {
@@ -472,7 +467,7 @@ int main(int argc, char** argv)
     check(filesMissingFrames.load() == 0, "every file holds every frame its recorder captured");
 
     device.remove_client(&client);
-    readScheduler.remove_group(&ioGroup);
+    scheduler.remove_group(&ioGroup);
     check(device.shutdown() != 0, "the device shuts down");
 
     if (failures) {

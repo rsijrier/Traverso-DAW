@@ -129,8 +129,8 @@ TSheet::~TSheet()
     TLOG_I("app", "sheet {} deleted", get_name().toStdString());
 
     // Its streams went before (~TProject deletes the clips first); the
-    // schedulers are the application's
-    m_readScheduler->remove_group(&m_ioGroup);
+    // scheduler is the application's
+    m_ioScheduler->remove_group(&m_ioGroup);
     // Before the history stack goes: the session holds it
     m_recordingSession->close();
     delete m_masterOutBusTrack;
@@ -150,22 +150,20 @@ void TSheet::init()
     set_transport_locate_requested_state(false);
     set_transport_stop_requested_state(false);
 
-    // The application's schedulers: this song is a group in the read one
-    m_readScheduler = pm().get_read_scheduler();
-    m_readScheduler->set_output_sample_rate(audio_device().get_sample_rate());
-    m_readScheduler->set_buffer_size(audio_device().get_buffer_size());
-    m_readScheduler->set_resampler(configured_resampler());
-    m_readScheduler->add_group(&m_ioGroup);
+    // The application's io scheduler, which the project was handed: this
+    // song is a group in it
+    m_ioScheduler = &m_project->get_io_scheduler();
+    m_ioScheduler->set_output_sample_rate(audio_device().get_sample_rate());
+    m_ioScheduler->set_buffer_size(audio_device().get_buffer_size());
+    m_ioScheduler->set_resampler(configured_resampler());
+    m_ioScheduler->add_group(&m_ioGroup);
     update_idle_limit();
 
-    connect(m_readScheduler, &TIOScheduler::seekFinished, this, [this](TIOGroup* group) {
+    connect(m_ioScheduler, &TIOScheduler::seekFinished, this, [this](TIOGroup* group) {
         if (group == &m_ioGroup) {
             seek_finished();
         }
     }, Qt::QueuedConnection);
-
-    m_writeScheduler = pm().get_write_scheduler();
-    m_writeScheduler->set_buffer_size(audio_device().get_buffer_size());
 
     m_audioClipManager = new TAudioClipManager(this);
     set_related_context_item( m_audioClipManager );
@@ -537,7 +535,7 @@ void TSheet::apply_solo_state()
 //
 int TSheet::process(TProcessContext &context) T_REALTIME_SAFE
 {
-    // The schedulers are woken by the project, once per cycle after all
+    // The io scheduler is woken by the project, once per cycle after all
     // sheets (TProject::process())
     if (transport_locate_requested()) {
         TLOG_RT_D("transport", "starting the seek");
@@ -634,9 +632,8 @@ void TSheet::audiodevice_params_changed()
     // We need to seek to a different position then the current one,
     // else the seek won't happen at all :)
     auto outputRate = audio_device().get_sample_rate();
-    m_readScheduler->set_buffer_size(audio_device().get_buffer_size());
-    m_writeScheduler->set_buffer_size(audio_device().get_buffer_size());
-    m_readScheduler->set_output_sample_rate(outputRate);
+    m_ioScheduler->set_buffer_size(audio_device().get_buffer_size());
+    m_ioScheduler->set_output_sample_rate(outputRate);
     locate_transport(m_transportLocation + TTimeRef(audio_device().get_buffer_size(), outputRate));
 }
 
@@ -1002,8 +999,7 @@ TTakeContext TSheet::take_context() const
 TRecordingServices TSheet::recording_services()
 {
     return TRecordingServices{
-        .readScheduler = m_readScheduler,
-        .writeScheduler = m_writeScheduler,
+        .ioScheduler = m_ioScheduler,
         .ioGroup = &m_ioGroup,
         .peakBuilds = m_project->get_peak_builds(),
         .prepareTake = [this](TAudioTrack* track, TTakeTarget& target) {
@@ -1160,8 +1156,8 @@ bool TSheet::seek_refused() const
 void TSheet::config_changed()
 {
     const TIOStream::Resampler resampler = configured_resampler();
-    if (m_readScheduler->get_resampler() != resampler) {
-        m_readScheduler->set_resampler(resampler);
+    if (m_ioScheduler->get_resampler() != resampler) {
+        m_ioScheduler->set_resampler(resampler);
     }
     update_idle_limit();
 }
@@ -1197,43 +1193,39 @@ TAudioTrack * TSheet::get_audio_track_for_index(int index)
 }
 
 void TSheet::add_audio_source_to_diskio(TBufferedAudioStreamReader *source) const {
-    m_readScheduler->add_stream(source, &m_ioGroup);
+    m_ioScheduler->add_stream(source, &m_ioGroup);
 }
 
 void TSheet::remove_audio_source_from_diskio(TBufferedAudioStreamReader *source) const {
     // Once the scheduler let go of it
-    m_readScheduler->remove_stream(source);
+    m_ioScheduler->remove_stream(source);
     delete source;
 }
 
 void TSheet::add_audio_source_to_diskio(TBufferedAudioStreamWriter *source) const {
-    m_writeScheduler->add_stream(source);
+    m_ioScheduler->add_stream(source);
 }
 
 void TSheet::remove_audio_source_from_diskio(TBufferedAudioStreamWriter *source) const {
     // Returns once the scheduler let go of it; its recorder deletes it
-    m_writeScheduler->remove_stream(source);
+    m_ioScheduler->remove_stream(source);
 }
 
 int TSheet::get_read_lowest_buffer_fill()
 {
-    return m_readScheduler->lowest_buffer_fill();
+    return m_ioScheduler->lowest_buffer_fill();
 }
 
 int TSheet::get_write_lowest_buffer_fill()
 {
-    // The one scheduler keeps the writers' meter apart
-    return m_writeScheduler->lowest_writer_fill();
+    // The scheduler keeps the writers' meter apart
+    return m_ioScheduler->lowest_writer_fill();
 }
 
-bool TSheet::get_read_step_load(float &time)
+// One step load for the reads and the writes: the scheduler's steps
+bool TSheet::get_step_load(float &time)
 {
-    return m_readScheduler->get_step_load(time);
-}
-
-bool TSheet::get_write_step_load(float &time)
-{
-    return m_writeScheduler->get_step_load(time);
+    return m_ioScheduler->get_step_load(time);
 }
 
 QList<TAudioTrack *> TSheet::get_solo_tracks() const
@@ -1357,12 +1349,12 @@ QUndoCommand* TSheet::create_command_split_entities(const QList<TSplitableTimeLi
 
 TPeakBuild TSheet::request_peak_build(const QString& audioPath, const QString& peakPath, uint rate, int channelCount, qint64 frames)
 {
-    return m_project->get_peak_builds()->build(audioPath, peakPath, rate, channelCount, frames, m_readScheduler);
+    return m_project->get_peak_builds()->build(audioPath, peakPath, rate, channelCount, frames, m_ioScheduler);
 }
 
 void TSheet::post_process_peaks(std::shared_ptr<TPeakStream> recorded)
 {
-    m_project->get_peak_builds()->post_process(std::move(recorded), m_readScheduler);
+    m_project->get_peak_builds()->post_process(std::move(recorded), m_ioScheduler);
 }
 
 TAudioTrack* TSheet::new_audio_track(const QString& name, int height)

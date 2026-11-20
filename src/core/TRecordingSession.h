@@ -33,10 +33,9 @@ class TPeakBuildService;
 // functions give way to the objects (doc/decisions.md, 2026-11-14).
 struct TRecordingServices
 {
-    // The song's read scheduler and the application's write scheduler
-    TIOScheduler*      readScheduler{nullptr};
-    TIOScheduler*      writeScheduler{nullptr};
-    // The song in the read scheduler: no idle work while it records
+    // The application's io scheduler: the takes' writers and sources
+    TIOScheduler*      ioScheduler{nullptr};
+    // The song in the io scheduler: no idle work while it records
     TIOGroup*          ioGroup{nullptr};
     // The project's peak builds: a recording's levels above level 0
     TPeakBuildService* peakBuilds{nullptr};

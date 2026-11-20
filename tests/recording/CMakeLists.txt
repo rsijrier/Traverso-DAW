@@ -8,7 +8,7 @@ target_link_libraries(traverso_recording_latency_test PRIVATE traverso_compiler_
 add_test(NAME recording_latency COMMAND traverso_recording_latency_test)
 
 # Headless test of TAudioRecorder: takes recorded by the Dummy driver's
-# cycles, the writer on the real write scheduler; the recorder's and the
+# cycles, the writer on the real io scheduler; the recorder's and the
 # writer's own sources, not traversocore
 add_executable(traverso_audio_recorder_test test_audio_recorder.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.h ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.cpp

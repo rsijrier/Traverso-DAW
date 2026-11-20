@@ -83,8 +83,9 @@ static_assert(objects_fit<CurveTag, FadeInCurveTag, FadeOutCurveTag>());
  */
 
 
-TProject::TProject(TAudioDevice& device, const QString& title)
+TProject::TProject(TAudioDevice& device, TIOScheduler& scheduler, const QString& title)
     : TSession(device)
+    , m_ioScheduler(scheduler)
 {
     PENTERCONS;
     m_name = title;
@@ -108,9 +109,6 @@ TProject::TProject(TAudioDevice& device, const QString& title)
     create_history_stack();
 
     m_audiodeviceClient = new TAudioDeviceClient(QString::fromStdString(object_id().to_string()));
-    // Made here, on the GUI thread, if not yet: process() only wakes them
-    m_readScheduler = pm().get_read_scheduler();
-    m_writeScheduler = pm().get_write_scheduler();
     m_audiodeviceClient->set_process_callback(
         TProcessCallBack::from_method<TProject, &TProject::process>(this)
         );
@@ -1737,9 +1735,8 @@ int TProject::process(TProcessContext &context) T_REALTIME_SAFE
 
     // The io scheduler is woken once per cycle, after the sheets took from
     // the rings and asked for their seeks; also with the transport stopped
-    // (a seek, a writer that finishes its file after recording). Both
-    // accessors give the one scheduler: one tick
-    m_readScheduler->tick();
+    // (a seek, a writer that finishes its file after recording)
+    m_ioScheduler.tick();
 
     return result;
 }
