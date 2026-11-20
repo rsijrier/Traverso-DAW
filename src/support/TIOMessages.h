@@ -3,19 +3,27 @@
 
 #pragma once
 
+#include "TRealTime.h"
+#include "TThreadQueue.h"
+#include "TThreadWake.h"
+
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 
-// What it is for: the messages between an io scheduler and the threads that
-// talk to it, in a header both audioruntime (the messenger, which owns the
-// queues) and ioscheduler (the scheduler, which gets references to them)
-// see; neither library links to the other.
+// What it is for: the messages between the io scheduler and the threads
+// that talk to it, and the inbox and outbox that carry them, in a header
+// both audioruntime (the messenger, which owns the inbox and the outbox)
+// and ioscheduler (the scheduler, which gets references to them) see;
+// neither library links to the other.
 
 class TIOStream;
 
-// A request to an io scheduler: its kinds and contents are the scheduler's
-// own (TIOScheduler.cpp). A queue carries it as an owning pointer: the
-// producer allocates it, the scheduler takes it and deletes it.
+// A request to the io scheduler: its kinds and contents are the scheduler's
+// own (TIOScheduler.cpp). The inbox carries it as an owning pointer: the
+// sender allocates it, the scheduler takes it and deletes it.
 struct TIORequest;
 
 // A set's answer, from io to the delivery thread (the messenger's worker),
@@ -25,4 +33,121 @@ struct TIOReply
 {
     std::function<void(std::vector<TIOStream*> ready)> work;
     std::vector<TIOStream*> ready;
+};
+
+// The io scheduler's inbox: one queue per sender (the GUI thread, the
+// delivery thread), each with one producer, and the wake the scheduler
+// thread sleeps on. A post pushes, then signals the wake; a full queue makes
+// its sender wait. The scheduler thread is the one consumer.
+//
+// The wait cycle, parked by decision (measure first): the scheduler thread
+// waits on a full TIOOutbox while the delivery thread waits on a full
+// delivery-thread queue of this inbox; neither then drains the other. Not
+// reachable while the delivery thread posts no requests. The warning sign:
+// waited_pushes() above zero on the outbox and on Sender::DeliveryThread.
+class TIOInbox
+{
+public:
+    enum class Sender { GuiThread, DeliveryThread };
+
+    // Any thread, once. capacity: per queue
+    explicit TIOInbox(std::size_t capacity = 1024)
+        : m_fromGuiThread(capacity)
+        , m_fromDeliveryThread(capacity)
+    {
+    }
+    TIOInbox(const TIOInbox&) = delete;
+    TIOInbox& operator=(const TIOInbox&) = delete;
+
+    // GUI thread, the one producer of its queue. request: handed over
+    void post_from_gui_thread(TIORequest* request) T_BLOCKING
+    {
+        m_fromGuiThread.push_waiting(std::move(request));
+        m_wake.signal();
+    }
+    // The delivery thread, the one producer of its queue. request: handed
+    // over
+    void post_from_delivery_thread(TIORequest* request) T_BLOCKING
+    {
+        m_fromDeliveryThread.push_waiting(std::move(request));
+        m_wake.signal();
+    }
+
+    // The scheduler thread. The next request, nullptr when there is none:
+    // the GUI thread's queue first, then the delivery thread's. Each sender's
+    // requests keep their order; between the two senders there is no order.
+    // The request is the caller's then
+    TIORequest* try_pop()
+    {
+        TIORequest* request = nullptr;
+        if (m_fromGuiThread.try_pop(request) || m_fromDeliveryThread.try_pop(request)) {
+            return request;
+        }
+        return nullptr;
+    }
+
+    // The wake the scheduler thread sleeps on. Every post signals it, and so
+    // do the audio thread's tick and a step that is done (TIOScheduler)
+    TThreadWake& wake() T_REALTIME_SAFE { return m_wake; }
+
+    // Any thread. The measurement of a sender's queue (TThreadQueue)
+    std::size_t capacity() const { return m_fromGuiThread.capacity(); }
+    std::size_t high_water(Sender sender) const { return queue(sender).high_water(); }
+    std::uint64_t failed_pushes(Sender sender) const { return queue(sender).failed_pushes(); }
+    std::uint64_t waited_pushes(Sender sender) const { return queue(sender).waited_pushes(); }
+
+private:
+    const TThreadQueue<TIORequest*>& queue(Sender sender) const
+    {
+        return sender == Sender::GuiThread ? m_fromGuiThread : m_fromDeliveryThread;
+    }
+
+    TThreadQueue<TIORequest*> m_fromGuiThread;
+    TThreadQueue<TIORequest*> m_fromDeliveryThread;
+    TThreadWake m_wake;
+};
+
+// The io scheduler's outbox: the sets' answers, from the scheduler thread
+// (the one producer) to the delivery thread (the one consumer). A post
+// pushes, then signals the delivery thread's wake; a full outbox makes the
+// scheduler thread wait.
+//
+// The wait cycle, parked by decision (measure first): the scheduler thread
+// waits on a full outbox while the delivery thread waits on a full
+// delivery-thread queue of the TIOInbox; neither then drains the other. The
+// warning sign: waited_pushes() above zero on the outbox and on the inbox's
+// Sender::DeliveryThread queue.
+class TIOOutbox
+{
+public:
+    // Any thread, once. deliveryWake: borrowed: the delivery thread's wake,
+    // which outlives the outbox
+    explicit TIOOutbox(TThreadWake& deliveryWake, std::size_t capacity = 1024)
+        : m_replies(capacity)
+        , m_deliveryWake(deliveryWake)
+    {
+    }
+    TIOOutbox(const TIOOutbox&) = delete;
+    TIOOutbox& operator=(const TIOOutbox&) = delete;
+
+    // The scheduler thread
+    void post(TIOReply&& reply) T_BLOCKING
+    {
+        m_replies.push_waiting(std::move(reply));
+        m_deliveryWake.signal();
+    }
+
+    // The delivery thread. False when there is no answer: reply is left as
+    // it was
+    bool try_pop(TIOReply& reply) { return m_replies.try_pop(reply); }
+
+    // Any thread. The measurement of the queue (TThreadQueue)
+    std::size_t capacity() const { return m_replies.capacity(); }
+    std::size_t high_water() const { return m_replies.high_water(); }
+    std::uint64_t failed_pushes() const { return m_replies.failed_pushes(); }
+    std::uint64_t waited_pushes() const { return m_replies.waited_pushes(); }
+
+private:
+    TThreadQueue<TIOReply> m_replies;
+    TThreadWake& m_deliveryWake;
 };

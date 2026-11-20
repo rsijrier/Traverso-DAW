@@ -37,8 +37,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TIOStream.h"
 #include "TIOIdleTask.h"
 #include "TIOMessages.h"
-#include "TThreadQueue.h"
-#include "TThreadWake.h"
 #include "TTimeRef.h"
 #include "TTypes.h"
 
@@ -100,17 +98,11 @@ class TIOScheduler : public QObject
 
 public:
     // GUI thread.
-    // The queues and wakes it talks through, all borrowed: the messenger's
-    // (TRealTimeMessenger::io_requests_from_gui() and the others), or a
-    // test's; they outlive the scheduler. requestsFromGui: the GUI thread's
-    // requests; requestsFromDelivery: the delivery thread's; replies: the
-    // sets' answers to the delivery thread; wake: the one semaphore the
-    // scheduler thread waits on, which every producer signals after a push;
-    // deliveryWake: the delivery thread's, signalled after an answer.
-    // threads: the worker threads of its pool, at least two
-    TIOScheduler(TThreadQueue<TIORequest*>& requestsFromGui, TThreadQueue<TIORequest*>& requestsFromDelivery,
-                 TThreadQueue<TIOReply>& replies, TThreadWake& wake,
-                 TThreadWake& deliveryWake, int threads = 2);
+    // inbox, outbox: borrowed: what it talks through (TIOMessages.h), the
+    // messenger's or a test's; they outlive the scheduler. Its thread sleeps
+    // on the inbox's wake. threads: the worker threads of its pool, at least
+    // two
+    TIOScheduler(TIOInbox& inbox, TIOOutbox& outbox, int threads = 2);
     // GUI thread.
     // Stops the scheduler thread and hands back the tasks that are left. The
     // streams and groups must have been removed before (an assert)
@@ -132,7 +124,7 @@ public:
     {
         m_ticks.fetch_add(1, std::memory_order_relaxed);
         // Real-time safe by its type (TThreadWake)
-        m_wake.signal();
+        m_inbox.wake().signal();
     }
 
     // GUI thread.
@@ -350,12 +342,9 @@ private:
     void finish_sets();
     bool on_scheduler_thread() const;
 
-    // The queues and wakes it talks through, borrowed (the constructor)
-    TThreadQueue<TIORequest*>& m_requestsFromGui;
-    TThreadQueue<TIORequest*>& m_requestsFromDelivery;
-    TThreadQueue<TIOReply>& m_replies;
-    TThreadWake& m_wake;
-    TThreadWake& m_deliveryWake;
+    // What it talks through, borrowed (the constructor)
+    TIOInbox& m_inbox;
+    TIOOutbox& m_outbox;
     std::unique_ptr<QThread> m_thread;
     // The worker threads, of this scheduler alone
     QThreadPool m_pool;
@@ -364,7 +353,7 @@ private:
 
     // The blocking removals' done flags (std::mutex: a thread sanitizer sees
     // it, Qt's own here is not built for one); the requests themselves come
-    // through the inbox queues
+    // through the inbox
     std::mutex m_requestsMutex;
     std::condition_variable m_removalDone;   // a removal is done
 

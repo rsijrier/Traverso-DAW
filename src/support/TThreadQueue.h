@@ -28,8 +28,11 @@
 //   audio driver brings a new audio thread), never two at a time.
 // - Fixed capacity, allocated in the constructor; nothing allocates after.
 // - try_push() and try_pop() never wait. They are real-time safe when moving
-//   a T is (a trivially copyable T, the compiler checks it): try_pop()
-//   overwrites the caller's item, which must free nothing.
+//   a T is (a trivially copyable T, the compiler checks it): in the audio
+//   thread, try_pop() overwrites the caller's item, which must free nothing.
+//   On a path that is not real-time a T that owns memory is fine: the io
+//   scheduler's outbox carries TIOReply (a std::function and a vector) from
+//   the io thread to the delivery thread.
 // - push_waiting() and pop_waiting_for() wait: never in the audio thread.
 //
 // The measurement, its only logic of its own: the

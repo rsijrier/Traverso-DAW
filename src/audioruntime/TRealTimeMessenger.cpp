@@ -123,9 +123,14 @@ void TRealTimeMessenger::log_measurement() const
     queue("GUI to audio", m_postedFromGuiThreadQueue);
     queue("audio to worker, applied", m_processedByRTThreadQueue);
     queue("audio to worker, posted", m_postedFromRTThreadQueue);
-    queue("GUI to io", m_ioRequestsFromGui);
-    queue("worker to io", m_ioRequestsFromWorker);
-    queue("io to worker", m_ioReplies);
+    const auto inbox = [this](const char* name, TIOInbox::Sender sender) {
+        TLOG_I("mq", "queue {}: capacity {}, high water {}, failed pushes {}, waited pushes {}", name,
+               m_ioInbox.capacity(), m_ioInbox.high_water(sender), m_ioInbox.failed_pushes(sender),
+               m_ioInbox.waited_pushes(sender));
+    };
+    inbox("GUI to io", TIOInbox::Sender::GuiThread);
+    inbox("worker to io", TIOInbox::Sender::DeliveryThread);
+    queue("io to worker", m_ioOutbox);
     const CycleMaxima maxima = cycle_maxima();
     TLOG_I("mq", "most in one cycle: {} messages, {} transactions, {} changes, {:.1f} us applying", maxima.messages,
            maxima.transactions, maxima.changes, double(maxima.applyNanoseconds) / 1000.0);
@@ -329,7 +334,7 @@ void TRealTimeMessenger::release_applied_events()
 void TRealTimeMessenger::deliver_from_io()
 {
     TIOReply reply;
-    while (m_ioReplies.try_pop(reply)) {
+    while (m_ioOutbox.try_pop(reply)) {
         // To the GUI thread, where the messenger lives: the work reads the GUI
         // there, and checks there whether its owner is still there. ready:
         // borrowed: until remove_stream()

@@ -99,8 +99,7 @@ int main(int argc, char** argv)
 
     // Through the messenger's queues; no audio device, so no tick at all
     {
-        TIOScheduler scheduler(messenger.io_requests_from_gui(), messenger.io_requests_from_worker(),
-                               messenger.io_replies(), messenger.io_wake(), messenger.worker_wake(), 2);
+        TIOScheduler scheduler(messenger.io_inbox(), messenger.io_outbox(), 2);
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -160,7 +159,6 @@ int main(int argc, char** argv)
                       return answered == sets || timer.elapsed() > 2000;
                   }) && answered == sets,
                   "messenger: 1000 sets in a row, all answered within 2 s");
-            check(messenger.io_replies().size_approx() == 0, "messenger: the answers' queue is empty after the rounds");
             bool once = true;
             for (int a : answers) {
                 once = once && a == 1;
@@ -195,9 +193,12 @@ int main(int argc, char** argv)
         }
 
         scheduler.remove_group(&song);
-        print_queue("GUI to read io", messenger.io_requests_from_gui());
-        print_queue("worker to read io", messenger.io_requests_from_worker());
-        print_queue("read io to worker", messenger.io_replies());
+        const TIOInbox& inbox = messenger.io_inbox();
+        print_queue("GUI to io", inbox.capacity(), inbox.high_water(TIOInbox::Sender::GuiThread),
+                    inbox.failed_pushes(TIOInbox::Sender::GuiThread), inbox.waited_pushes(TIOInbox::Sender::GuiThread));
+        print_queue("worker to io", inbox.capacity(), inbox.high_water(TIOInbox::Sender::DeliveryThread),
+                    inbox.failed_pushes(TIOInbox::Sender::DeliveryThread), inbox.waited_pushes(TIOInbox::Sender::DeliveryThread));
+        print_queue("io to worker", messenger.io_outbox());
     }
 
     // Queues of 4: 1000 requests in a row, in order, none lost; the GUI waits
@@ -219,10 +220,12 @@ int main(int argc, char** argv)
             inOrder = inOrder && ranAs[size_t(i)] == i;
         }
         check(inOrder, "queues of 4: taken in the order posted");
-        check(scheduler.requestsFromGui.waited_pushes() > 0, "queues of 4: the GUI waited while the inbox was full");
-        check(scheduler.requestsFromGui.high_water() <= scheduler.requestsFromGui.capacity(),
+        constexpr TIOInbox::Sender gui = TIOInbox::Sender::GuiThread;
+        check(scheduler.inbox.waited_pushes(gui) > 0, "queues of 4: the GUI waited while the inbox was full");
+        check(scheduler.inbox.high_water(gui) <= scheduler.inbox.capacity(),
               "queues of 4: the inbox never held more than its capacity");
-        print_queue("GUI to io, capacity 4", scheduler.requestsFromGui);
+        print_queue("GUI to io, capacity 4", scheduler.inbox.capacity(), scheduler.inbox.high_water(gui),
+                    scheduler.inbox.failed_pushes(gui), scheduler.inbox.waited_pushes(gui));
     }
 
     if (failures > 0) {

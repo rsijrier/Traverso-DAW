@@ -101,14 +101,9 @@ struct TIORequest
     TIOScheduler::Request request;
 };
 
-TIOScheduler::TIOScheduler(TThreadQueue<TIORequest*>& requestsFromGui, TThreadQueue<TIORequest*>& requestsFromDelivery,
-                           TThreadQueue<TIOReply>& replies, TThreadWake& wake,
-                           TThreadWake& deliveryWake, int threads)
-    : m_requestsFromGui(requestsFromGui)
-    , m_requestsFromDelivery(requestsFromDelivery)
-    , m_replies(replies)
-    , m_wake(wake)
-    , m_deliveryWake(deliveryWake)
+TIOScheduler::TIOScheduler(TIOInbox& inbox, TIOOutbox& outbox, int threads)
+    : m_inbox(inbox)
+    , m_outbox(outbox)
     , m_lastStepLoadTime(TTimeRef::get_nanoseconds_since_epoch())
 {
     m_pool.setMaxThreadCount(std::max(threads, 2));
@@ -123,24 +118,21 @@ TIOScheduler::~TIOScheduler()
     // back to their owners
     m_stopRequested.store(true);
     if (m_thread) {
-        m_wake.signal();
+        m_inbox.wake().signal();
         m_thread->wait();
     }
     m_pool.waitForDone();
-    // What is left in the inboxes: no streams or groups (an assert), the
-    // tasks go back to their owners; the queues outlive this scheduler, so
-    // they are left empty
+    // What is left in the inbox: no streams or groups (an assert), the tasks
+    // go back to their owners; the inbox outlives this scheduler, so it is
+    // left empty
     bool streamsLeft = false;
     bool groupsLeft = false;
-    for (TThreadQueue<TIORequest*>* inbox : {&m_requestsFromGui, &m_requestsFromDelivery}) {
-        TIORequest* left = nullptr;
-        while (inbox->try_pop(left)) {
-            std::unique_ptr<TIORequest> owned(left);
-            streamsLeft = streamsLeft || !owned->request.added.empty();
-            groupsLeft = groupsLeft || owned->request.group;
-            if (owned->request.task) {
-                owned->request.task->retire();
-            }
+    while (TIORequest* left = m_inbox.try_pop()) {
+        std::unique_ptr<TIORequest> owned(left);
+        streamsLeft = streamsLeft || !owned->request.added.empty();
+        groupsLeft = groupsLeft || owned->request.group;
+        if (owned->request.task) {
+            owned->request.task->retire();
         }
     }
     Q_ASSERT_X(m_streams.empty() && !streamsLeft, "TIOScheduler", "streams are still registered");
@@ -171,8 +163,8 @@ void TIOScheduler::run()
         // The wake: the audio thread's tick every cycle (also with the
         // transport stopped), a request, or a step that is done; the wakes
         // that came meanwhile are taken with it
-        m_wake.wait();
-        while (m_wake.try_wait()) {
+        m_inbox.wake().wait();
+        while (m_inbox.wake().try_wait()) {
         }
         if (m_stopRequested.load()) {
             break;
@@ -222,12 +214,9 @@ void TIOScheduler::take_requests()
     // delivery thread's: between the two there is no order (a producer's own
     // requests keep theirs)
     std::vector<Removal*> done;
-    for (TThreadQueue<TIORequest*>* inbox : {&m_requestsFromGui, &m_requestsFromDelivery}) {
-        TIORequest* taken = nullptr;
-        while (inbox->try_pop(taken)) {
-            std::unique_ptr<TIORequest> owned(taken);
-            take_request(owned->request, done);
-        }
+    while (TIORequest* taken = m_inbox.try_pop()) {
+        std::unique_ptr<TIORequest> owned(taken);
+        take_request(owned->request, done);
     }
 
     // The sets whose streams were all ready or went: their answers, before a
@@ -266,8 +255,7 @@ void TIOScheduler::post(Request&& request)
     Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::post",
                "a request from another thread than the owner's: the GUI inbox has one producer");
     // The GUI waits when the inbox is full (measured: waited_pushes())
-    m_requestsFromGui.push_waiting(new TIORequest{std::move(request)});
-    m_wake.signal();
+    m_inbox.post_from_gui_thread(new TIORequest{std::move(request)});
 }
 
 void TIOScheduler::take_added(Request& request)
@@ -389,8 +377,7 @@ void TIOScheduler::finish_sets()
             // To the delivery thread, which brings it to the GUI thread: it
             // reads the GUI when it runs. ready: borrowed: until
             // remove_stream(). io waits when the outbox is full (measured)
-            m_replies.push_waiting(TIOReply{std::move(set->work), std::move(set->ready)});
-            m_deliveryWake.signal();
+            m_outbox.post(TIOReply{std::move(set->work), std::move(set->ready)});
         } else {
             set->group->m_seeking.store(false, std::memory_order_relaxed);
             emit seekFinished(set->group);
@@ -404,7 +391,7 @@ void TIOScheduler::report(const Report& report)
         std::lock_guard locker(m_reportsMutex);
         m_reports.push_back(report);
     }
-    m_wake.signal();
+    m_inbox.wake().signal();
 }
 
 void TIOScheduler::take_reports()

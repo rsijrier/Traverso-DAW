@@ -174,21 +174,13 @@ public:
     const TThreadQueue<TRealTimeMessage>& queue_applied_to_worker() const { return m_processedByRTThreadQueue; }
     const TThreadQueue<TRealTimeMessage>& queue_from_audio_thread() const { return m_postedFromRTThreadQueue; }
 
-    // GUI thread, when the scheduler is made (Traverso). The queues and wakes
-    // of the application's io scheduler: the messenger owns them, the
-    // scheduler keeps references (TIOScheduler's constructor). One queue per
-    // producer and consumer: the GUI thread's requests, the worker's (the
-    // delivery thread's) requests, the scheduler's answers, which the worker
-    // brings to the GUI thread. The scheduler thread waits on io_wake();
-    // every producer of a request signals it after the push. A full queue
-    // makes its producer wait; measured per queue (TThreadQueue). They live
-    // as long as the messenger
-    TThreadQueue<TIORequest*>& io_requests_from_gui() { return m_ioRequestsFromGui; }
-    TThreadQueue<TIORequest*>& io_requests_from_worker() { return m_ioRequestsFromWorker; }
-    TThreadQueue<TIOReply>& io_replies() { return m_ioReplies; }
-    TThreadWake& io_wake() { return m_ioWake; }
-    // The worker's wake, which the io scheduler signals after an answer
-    TThreadWake& worker_wake() { return m_workerWake; }
+    // GUI thread, when the scheduler is made (Traverso). The application's
+    // io scheduler's inbox and outbox (TIOMessages.h): the messenger owns
+    // them, the scheduler keeps references (TIOScheduler's constructor). The
+    // outbox wakes this messenger's worker, which brings the answers to the
+    // GUI thread. They live as long as the messenger
+    TIOInbox& io_inbox() { return m_ioInbox; }
+    TIOOutbox& io_outbox() { return m_ioOutbox; }
 
     // GUI thread, once: the application's owner (Traverso) makes it first,
     // before the scheduler and the audio device, and it goes last; a test
@@ -244,12 +236,10 @@ private:
     std::atomic<int> m_maxChanges{0};
     std::atomic<uint64_t> m_maxApplyNanoseconds{0};
 
-    // The io scheduler's queues and wake; its answers wake the worker.
-    // Capacity 1024 each, allocated once
-    TThreadQueue<TIORequest*> m_ioRequestsFromGui{1024};
-    TThreadQueue<TIORequest*> m_ioRequestsFromWorker{1024};
-    TThreadQueue<TIOReply> m_ioReplies{1024};
-    TThreadWake m_ioWake;
+    // The io scheduler's inbox and outbox; the outbox wakes the worker.
+    // Capacity 1024 per queue, allocated once
+    TIOInbox m_ioInbox{1024};
+    TIOOutbox m_ioOutbox{m_workerWake, 1024};
 
     TRealTimeMessengerWorker* m_worker;
     // Dropped since the worker last reported them (the audio thread counts)
