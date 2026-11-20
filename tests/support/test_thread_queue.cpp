@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// What it is for: the queue between two threads (TRealTimeQueue.h) keeps
+// What it is for: the queue between two threads (TThreadQueue.h) keeps
 // the order, loses nothing, says when it is full or empty, is real-time
 // safe for a trivially copyable item only, and measures its highest fill and
 // its failed and waiting pushes. No Qt. Run it under TSan too.
 
-#include "TRealTimeQueue.h"
+#include "TThreadQueue.h"
 
 #include <atomic>
 #include <chrono>
@@ -35,17 +35,17 @@ struct Pair
 };
 
 // Real-time safe for a trivially copyable item, not for one that frees
-static_assert(noexcept(std::declval<TRealTimeQueue<int>&>().try_push(0)));
-static_assert(noexcept(std::declval<TRealTimeQueue<int>&>().try_pop(std::declval<int&>())));
-static_assert(!noexcept(std::declval<TRealTimeQueue<std::unique_ptr<int>>&>().try_push(std::unique_ptr<int>())));
-static_assert(!noexcept(std::declval<TRealTimeQueue<std::unique_ptr<int>>&>().try_pop(std::declval<std::unique_ptr<int>&>())));
+static_assert(noexcept(std::declval<TThreadQueue<int>&>().try_push(0)));
+static_assert(noexcept(std::declval<TThreadQueue<int>&>().try_pop(std::declval<int&>())));
+static_assert(!noexcept(std::declval<TThreadQueue<std::unique_ptr<int>>&>().try_push(std::unique_ptr<int>())));
+static_assert(!noexcept(std::declval<TThreadQueue<std::unique_ptr<int>>&>().try_pop(std::declval<std::unique_ptr<int>&>())));
 
 int main()
 {
     // Empty: nothing to take, the item stays as it was; a wait ends at its
     // deadline
     {
-        TRealTimeQueue<int> queue(4);
+        TThreadQueue<int> queue(4);
         int item = 7;
         check(!queue.try_pop(item) && item == 7, "empty: try_pop() takes nothing and leaves the item");
         const auto start = std::chrono::steady_clock::now();
@@ -56,7 +56,7 @@ int main()
     // Full: try_push() says so, the item stays the caller's; one taken
     // makes room for one
     {
-        TRealTimeQueue<std::unique_ptr<int>> queue(3);
+        TThreadQueue<std::unique_ptr<int>> queue(3);
         check(queue.capacity() >= 3, "full: the capacity holds at least what was asked");
         int pushed = 0;
         while (queue.try_push(std::make_unique<int>(pushed))) {
@@ -75,7 +75,7 @@ int main()
     // waits with a deadline
     {
         constexpr std::int64_t count = 200000;
-        TRealTimeQueue<Pair> queue(64);
+        TThreadQueue<Pair> queue(64);
         std::atomic<std::int64_t> refusals{0};
         std::thread producer([&queue, &refusals] {
             for (std::int64_t i = 0; i < count; ++i) {
@@ -111,7 +111,7 @@ int main()
     // push_waiting(): the producer waits while the queue is full, until the
     // consumer takes one
     {
-        TRealTimeQueue<int> queue(1);
+        TThreadQueue<int> queue(1);
         int filled = 0;
         while (queue.try_push(int(filled))) {
             ++filled;
@@ -137,7 +137,7 @@ int main()
     // The measurement: the highest fill after a push, the failed and the
     // waiting pushes; the consumer's pops do not lower the mark
     {
-        TRealTimeQueue<int> queue(2);
+        TThreadQueue<int> queue(2);
         check(queue.high_water() == 0 && queue.failed_pushes() == 0 && queue.waited_pushes() == 0,
               "measurement: a new queue has none");
         check(queue.try_push(1) && queue.high_water() == 1, "measurement: one pushed, the mark is 1");

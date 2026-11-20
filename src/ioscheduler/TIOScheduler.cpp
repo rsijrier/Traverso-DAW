@@ -100,8 +100,8 @@ struct TIORequest
     TIOScheduler::Request request;
 };
 
-TIOScheduler::TIOScheduler(TRealTimeQueue<TIORequest*>& requestsFromGui, TRealTimeQueue<TIORequest*>& requestsFromDelivery,
-                           TRealTimeQueue<TIOReply>& replies, TThreadWake& wake,
+TIOScheduler::TIOScheduler(TThreadQueue<TIORequest*>& requestsFromGui, TThreadQueue<TIORequest*>& requestsFromDelivery,
+                           TThreadQueue<TIOReply>& replies, TThreadWake& wake,
                            TThreadWake& deliveryWake, int threads)
     : m_requestsFromGui(requestsFromGui)
     , m_requestsFromDelivery(requestsFromDelivery)
@@ -131,7 +131,7 @@ TIOScheduler::~TIOScheduler()
     // they are left empty
     bool streamsLeft = false;
     bool groupsLeft = false;
-    for (TRealTimeQueue<TIORequest*>* inbox : {&m_requestsFromGui, &m_requestsFromDelivery}) {
+    for (TThreadQueue<TIORequest*>* inbox : {&m_requestsFromGui, &m_requestsFromDelivery}) {
         TIORequest* left = nullptr;
         while (inbox->try_pop(left)) {
             std::unique_ptr<TIORequest> owned(left);
@@ -221,7 +221,7 @@ void TIOScheduler::take_requests()
     // delivery thread's: between the two there is no order (a producer's own
     // requests keep theirs)
     std::vector<Removal*> done;
-    for (TRealTimeQueue<TIORequest*>* inbox : {&m_requestsFromGui, &m_requestsFromDelivery}) {
+    for (TThreadQueue<TIORequest*>* inbox : {&m_requestsFromGui, &m_requestsFromDelivery}) {
         TIORequest* taken = nullptr;
         while (inbox->try_pop(taken)) {
             std::unique_ptr<TIORequest> owned(taken);

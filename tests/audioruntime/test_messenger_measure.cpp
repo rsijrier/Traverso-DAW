@@ -59,7 +59,7 @@ private:
     std::unique_ptr<TRealTimeChange> create_change() override { return std::make_unique<CountingChange>(); }
 };
 
-static void print_queue(const char* name, const TRealTimeQueue<TRealTimeMessage>& queue)
+static void print_queue(const char* name, const TThreadQueue<TRealTimeMessage>& queue)
 {
     std::printf("queue %s: capacity %zu, high water %zu, failed pushes %llu, waited pushes %llu\n", name,
                 queue.capacity(), queue.high_water(), static_cast<unsigned long long>(queue.failed_pushes()),
@@ -107,8 +107,8 @@ int main(int argc, char** argv)
     check(maxima.changes == maxima.transactions * changesEach, "the most changes in a cycle go with its transactions");
     check(maxima.messages >= maxima.transactions, "every transaction is a message");
     check(maxima.applyNanoseconds > 0, "the time applying is measured");
-    const TRealTimeQueue<TRealTimeMessage>& toAudio = tsmp().queue_to_audio_thread();
-    const TRealTimeQueue<TRealTimeMessage>& applied = tsmp().queue_applied_to_worker();
+    const TThreadQueue<TRealTimeMessage>& toAudio = tsmp().queue_to_audio_thread();
+    const TThreadQueue<TRealTimeMessage>& applied = tsmp().queue_applied_to_worker();
     check(toAudio.high_water() >= 1 && toAudio.high_water() <= toAudio.capacity(), "the queue to the audio thread has a mark");
     check(applied.high_water() >= 1 && applied.high_water() <= applied.capacity(), "the return queue has a mark");
 

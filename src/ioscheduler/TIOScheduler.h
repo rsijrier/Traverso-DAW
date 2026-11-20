@@ -37,7 +37,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TIOStream.h"
 #include "TIOIdleTask.h"
 #include "TIOMessages.h"
-#include "TRealTimeQueue.h"
+#include "TThreadQueue.h"
 #include "TThreadWake.h"
 #include "TTimeRef.h"
 #include "TTypes.h"
@@ -107,8 +107,8 @@ public:
     // scheduler thread waits on, which every producer signals after a push;
     // deliveryWake: the delivery thread's, signalled after an answer.
     // threads: the worker threads of its pool, at least two
-    TIOScheduler(TRealTimeQueue<TIORequest*>& requestsFromGui, TRealTimeQueue<TIORequest*>& requestsFromDelivery,
-                 TRealTimeQueue<TIOReply>& replies, TThreadWake& wake,
+    TIOScheduler(TThreadQueue<TIORequest*>& requestsFromGui, TThreadQueue<TIORequest*>& requestsFromDelivery,
+                 TThreadQueue<TIOReply>& replies, TThreadWake& wake,
                  TThreadWake& deliveryWake, int threads = 2);
     // GUI thread.
     // Stops the scheduler thread and hands back the tasks that are left. The
@@ -349,9 +349,9 @@ private:
     bool on_scheduler_thread() const;
 
     // The queues and wakes it talks through, borrowed (the constructor)
-    TRealTimeQueue<TIORequest*>& m_requestsFromGui;
-    TRealTimeQueue<TIORequest*>& m_requestsFromDelivery;
-    TRealTimeQueue<TIOReply>& m_replies;
+    TThreadQueue<TIORequest*>& m_requestsFromGui;
+    TThreadQueue<TIORequest*>& m_requestsFromDelivery;
+    TThreadQueue<TIOReply>& m_replies;
     TThreadWake& m_wake;
     TThreadWake& m_deliveryWake;
     std::unique_ptr<QThread> m_thread;

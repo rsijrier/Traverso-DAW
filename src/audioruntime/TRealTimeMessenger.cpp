@@ -211,7 +211,7 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
                "a post from the GUI thread");
 
     // Never a wait: a full queue drops the message and counts it. try_push()
-    // is real-time safe for a message (TRealTimeQueue): it moves the inline
+    // is real-time safe for a message (TThreadQueue): it moves the inline
     // closures; its own semaphore has no waiter (the worker waits on
     // m_workerWake), so it is an atomic add
     if (!m_postedFromRTThreadQueue.try_push(std::move(message))) {
@@ -225,7 +225,7 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
 // applied, each with an afterApplied into the return queue; measured
 void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
 {
-    // The queues' calls are real-time safe for a message (TRealTimeQueue):
+    // The queues' calls are real-time safe for a message (TThreadQueue):
     // moving or overwriting one frees nothing, also when a full return queue
     // drops its afterApplied here. The rtTask is real-time safe by its type
     // (TRealTimeClosure). A message's constructor is trivial
@@ -336,7 +336,7 @@ void TRealTimeMessenger::release_applied_events()
 void TRealTimeMessenger::deliver_from_io()
 {
     TIOReply reply;
-    for (TRealTimeQueue<TIOReply>& replies : m_ioReplies) {
+    for (TThreadQueue<TIOReply>& replies : m_ioReplies) {
         while (replies.try_pop(reply)) {
             // To the GUI thread, where the messenger lives: the work reads
             // the GUI there, and checks there whether its owner is still

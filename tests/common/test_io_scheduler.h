@@ -5,7 +5,7 @@
 
 #include "TIOMessages.h"
 #include "TIOScheduler.h"
-#include "TRealTimeQueue.h"
+#include "TThreadQueue.h"
 #include "TThreadWake.h"
 
 #include <QCoreApplication>
@@ -25,9 +25,9 @@ struct TestIOQueues
     {
     }
 
-    TRealTimeQueue<TIORequest*> requestsFromGui;
-    TRealTimeQueue<TIORequest*> requestsFromDelivery;
-    TRealTimeQueue<TIOReply> replies;
+    TThreadQueue<TIORequest*> requestsFromGui;
+    TThreadQueue<TIORequest*> requestsFromDelivery;
+    TThreadQueue<TIOReply> replies;
     TThreadWake wake;
     TThreadWake deliveryWake;
 };

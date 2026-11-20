@@ -28,7 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <type_traits>
 #include "TRealTime.h"
 #include "TRealTimeClosure.h"
-#include "TRealTimeQueue.h"
+#include "TThreadQueue.h"
 #include "TIOMessages.h"
 #include "TThreadWake.h"
 
@@ -86,7 +86,7 @@ struct TRealTimeMessage {
     TAfterAppliedClosure afterApplied;
 };
 // Moving or overwriting a message frees nothing: its queues are real-time
-// safe by their type (TRealTimeQueue)
+// safe by their type (TThreadQueue)
 static_assert(std::is_trivially_copyable_v<TRealTimeMessage>);
 
 class TRealTimeMessengerWorker : public QThread
@@ -166,11 +166,11 @@ public:
     };
     // Any thread
     CycleMaxima cycle_maxima() const;
-    // Any thread. The queues, for their measurement (TRealTimeQueue): read
+    // Any thread. The queues, for their measurement (TThreadQueue): read
     // only
-    const TRealTimeQueue<TRealTimeMessage>& queue_to_audio_thread() const { return m_postedFromGuiThreadQueue; }
-    const TRealTimeQueue<TRealTimeMessage>& queue_applied_to_worker() const { return m_processedByRTThreadQueue; }
-    const TRealTimeQueue<TRealTimeMessage>& queue_from_audio_thread() const { return m_postedFromRTThreadQueue; }
+    const TThreadQueue<TRealTimeMessage>& queue_to_audio_thread() const { return m_postedFromGuiThreadQueue; }
+    const TThreadQueue<TRealTimeMessage>& queue_applied_to_worker() const { return m_processedByRTThreadQueue; }
+    const TThreadQueue<TRealTimeMessage>& queue_from_audio_thread() const { return m_postedFromRTThreadQueue; }
 
     // The application's two io schedulers (TProjectManager)
     enum class IOScheduler { Read, Write };
@@ -182,10 +182,10 @@ public:
     // scheduler's answers, which the worker brings to the GUI thread. The
     // scheduler thread waits on io_wake(); every producer of a request
     // signals it after the push. A full queue makes its producer wait;
-    // measured per queue (TRealTimeQueue). They live as long as the messenger
-    TRealTimeQueue<TIORequest*>& io_requests_from_gui(IOScheduler scheduler) { return m_ioRequestsFromGui[index(scheduler)]; }
-    TRealTimeQueue<TIORequest*>& io_requests_from_worker(IOScheduler scheduler) { return m_ioRequestsFromWorker[index(scheduler)]; }
-    TRealTimeQueue<TIOReply>& io_replies(IOScheduler scheduler) { return m_ioReplies[index(scheduler)]; }
+    // measured per queue (TThreadQueue). They live as long as the messenger
+    TThreadQueue<TIORequest*>& io_requests_from_gui(IOScheduler scheduler) { return m_ioRequestsFromGui[index(scheduler)]; }
+    TThreadQueue<TIORequest*>& io_requests_from_worker(IOScheduler scheduler) { return m_ioRequestsFromWorker[index(scheduler)]; }
+    TThreadQueue<TIOReply>& io_replies(IOScheduler scheduler) { return m_ioReplies[index(scheduler)]; }
     TThreadWake& io_wake(IOScheduler scheduler) { return m_ioWake[index(scheduler)]; }
     // The worker's wake, which an io scheduler signals after an answer
     TThreadWake& worker_wake() { return m_workerWake; }
@@ -230,9 +230,9 @@ private:
     TThreadWake m_workerWake;
 
     // Fixed capacity, allocated once, here: nothing allocates at runtime
-    TRealTimeQueue<TRealTimeMessage> m_postedFromGuiThreadQueue{1024};
-    TRealTimeQueue<TRealTimeMessage> m_postedFromRTThreadQueue{4096};
-    TRealTimeQueue<TRealTimeMessage> m_processedByRTThreadQueue{5120};
+    TThreadQueue<TRealTimeMessage> m_postedFromGuiThreadQueue{1024};
+    TThreadQueue<TRealTimeMessage> m_postedFromRTThreadQueue{4096};
+    TThreadQueue<TRealTimeMessage> m_processedByRTThreadQueue{5120};
 
     // The audio thread's count in the cycle it applies (count_applied_batch())
     int m_cycleTransactions{0};
@@ -244,9 +244,9 @@ private:
 
     // The io schedulers' queues and wakes, by IOScheduler (index()); their
     // answers wake the worker. Capacity 1024 each, allocated once
-    TRealTimeQueue<TIORequest*> m_ioRequestsFromGui[2]{TRealTimeQueue<TIORequest*>(1024), TRealTimeQueue<TIORequest*>(1024)};
-    TRealTimeQueue<TIORequest*> m_ioRequestsFromWorker[2]{TRealTimeQueue<TIORequest*>(1024), TRealTimeQueue<TIORequest*>(1024)};
-    TRealTimeQueue<TIOReply> m_ioReplies[2]{TRealTimeQueue<TIOReply>(1024), TRealTimeQueue<TIOReply>(1024)};
+    TThreadQueue<TIORequest*> m_ioRequestsFromGui[2]{TThreadQueue<TIORequest*>(1024), TThreadQueue<TIORequest*>(1024)};
+    TThreadQueue<TIORequest*> m_ioRequestsFromWorker[2]{TThreadQueue<TIORequest*>(1024), TThreadQueue<TIORequest*>(1024)};
+    TThreadQueue<TIOReply> m_ioReplies[2]{TThreadQueue<TIOReply>(1024), TThreadQueue<TIOReply>(1024)};
     TThreadWake m_ioWake[2];
 
     TRealTimeMessengerWorker* m_worker;

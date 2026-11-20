@@ -43,17 +43,17 @@
 //
 // Not Qt: it builds and is tested without Qt.
 template <class T>
-class TRealTimeQueue
+class TThreadQueue
 {
 public:
     // Any thread, once. capacity: the most items it holds at a time
-    explicit TRealTimeQueue(std::size_t capacity)
+    explicit TThreadQueue(std::size_t capacity)
         : m_queue(capacity)
     {
     }
 
-    TRealTimeQueue(const TRealTimeQueue&) = delete;
-    TRealTimeQueue& operator=(const TRealTimeQueue&) = delete;
+    TThreadQueue(const TThreadQueue&) = delete;
+    TThreadQueue& operator=(const TThreadQueue&) = delete;
 
     // The producer. False when the queue is full: the item stays the
     // caller's. Real-time safe by contract (no allocation, no wait; it wakes
