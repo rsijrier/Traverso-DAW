@@ -30,3 +30,11 @@ add_test(NAME object_id COMMAND traverso_object_id_test)
 add_executable(traverso_audio_cycle_test test_audio_cycle.cpp)
 target_link_libraries(traverso_audio_cycle_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME audio_cycle COMMAND traverso_audio_cycle_test)
+
+# Headless test of the queue between two threads (TRealTimeQueue.h): order,
+# nothing lost with a producer and a consumer thread, full and empty, the
+# real-time safety by item type. The queue and the test use no Qt; Qt Core
+# only for the platform header every target includes (TPlatform.h)
+add_executable(traverso_realtime_queue_test test_realtime_queue.cpp)
+target_link_libraries(traverso_realtime_queue_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME realtime_queue COMMAND traverso_realtime_queue_test)

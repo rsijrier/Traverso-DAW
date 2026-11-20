@@ -16,6 +16,7 @@ add_library(traversosupport STATIC
     TObjectId.h TObjectId.cpp
     TPlatform.h
     TRealTime.h
+    TRealTimeQueue.h
     TTimeRef.h TTimeRef.cpp
     TTypes.h
     defines.h
