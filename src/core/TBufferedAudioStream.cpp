@@ -188,6 +188,18 @@ int TBufferedAudioStream::step(const StepInfo& info)
         const uint64_t start = TClock::now_nanoseconds();
         if (info.sampleRateChanged) {
             set_output_rate_and_resampler(int(info.outputRate), info.resampler);
+            // A reader's rings are made here, in a seek step on the
+            // scheduler side, and nowhere else. Two seeks come here: its first
+            // (it has no rate yet; also when it comes back after a removal),
+            // and its first after the output rate or the buffer size changed;
+            // that one makes new rings only when the slot count or the slot
+            // size changed (prepare_ring_buffers()). An add_streams() of a
+            // stream the scheduler has gives it no seek, so no new rings. A
+            // writer never comes here: it has no song, so no seek; its rings
+            // are made in TIOScheduler::add_stream(). The place stays: once
+            // the io scheduler's memory pool exists (T152), this seek takes
+            // its rings from the pool instead of allocating them, and nothing
+            // else changes
             prepare_ring_buffers(info.bufferSize);
         }
         // The status once the rings exist: a new stream's first seek, or one
