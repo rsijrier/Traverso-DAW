@@ -2595,6 +2595,29 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - Proposal: first keep the app's output (into the script's temp
     directory, printed when the app fails), so the next failure shows the
     report; then fix what it shows.
+- **T186 The test `recording_session`: its empty take depends on timing**
+  (Remon, 2026-11-20: a test that fails now and then becomes a task;
+  rank: Remon to place).
+  - What it tests: a take started and stopped at once reaches
+    `finish_take()` with 0 frames, as after a JACK relocate right after the
+    start (`test_recording_session.cpp:435-443`, the check "empty:
+    fileFinished() carries 0 frames").
+  - Why it fails now and then: `start()` and `end_takes()` each publish
+    their own transaction (`TRecordingSession.cpp:40`, `:113`), so the
+    audio thread gets two messages. The test's audio side is the Dummy
+    driver, with cycles on its own thread. When a cycle starts between the
+    two messages, it applies the start, the recorder captures one buffer,
+    and the file holds those frames.
+  - Seen: once in 81 runs, the night of 2026-11-20 on `audio-recorder`
+    b7b1b6bd (TSan build against the Qt built with TSan, two tests at a
+    time). In the same run "every file holds every frame its recorder
+    captured" passed: the take was not empty, and its frames were written.
+  - Remon, 2026-11-20 (choice 2 A): first see whether the test can drive
+    the audio thread's cycles itself, and then test both paths without
+    timing: start, no cycle, stop gives 0 frames; start, one cycle, stop
+    gives one buffer. If that is not possible: start and stop in one outer
+    transaction, after checking that the session accepts that and ends with
+    an empty take as after a JACK relocate.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
