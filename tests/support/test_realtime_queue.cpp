@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // What it is for: the queue between two threads (TRealTimeQueue.h) keeps
-// the order, loses nothing, says when it is full or empty, and is real-time
-// safe for a trivially copyable item only. No Qt. Run it under TSan too.
+// the order, loses nothing, says when it is full or empty, is real-time
+// safe for a trivially copyable item only, and measures its highest fill and
+// its failed and waiting pushes. No Qt. Run it under TSan too.
 
 #include "TRealTimeQueue.h"
 
@@ -131,6 +132,28 @@ int main()
             last = item == 42;
         }
         check(last, "push_waiting(): its item comes last");
+    }
+
+    // The measurement: the highest fill after a push, the failed and the
+    // waiting pushes; the consumer's pops do not lower the mark
+    {
+        TRealTimeQueue<int> queue(2);
+        check(queue.high_water() == 0 && queue.failed_pushes() == 0 && queue.waited_pushes() == 0,
+              "measurement: a new queue has none");
+        check(queue.try_push(1) && queue.high_water() == 1, "measurement: one pushed, the mark is 1");
+        check(queue.try_push(2) && queue.high_water() == 2, "measurement: two pushed, the mark is 2");
+        check(!queue.try_push(3) && queue.failed_pushes() == 1, "measurement: a push on a full queue counts as failed");
+        int item = 0;
+        check(queue.try_pop(item) && queue.try_pop(item) && queue.high_water() == 2, "measurement: pops keep the mark");
+        check(queue.try_push(4) && queue.high_water() == 2 && queue.failed_pushes() == 1,
+              "measurement: a later lower fill keeps the mark");
+        queue.push_waiting(5);
+        check(queue.waited_pushes() == 0, "measurement: a push_waiting() with room does not count as waiting");
+        std::thread producer([&queue] { queue.push_waiting(6); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        check(queue.try_pop(item), "measurement: the consumer makes room");
+        producer.join();
+        check(queue.waited_pushes() == 1 && queue.failed_pushes() == 1, "measurement: the push that waited counts once");
     }
 
     if (failures > 0) {

@@ -53,6 +53,8 @@ struct TRealTimeChangeBatch
         applyDuration = end - start;
         // The cycle the audio thread's own records carry
         cycle = TLog::audio_cycle();
+        // The messenger's measurement of the cycle
+        tsmp().count_applied_batch(changes.size());
     }
 
     // Messenger worker thread: how long the audio thread spent on the batch,

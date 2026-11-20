@@ -22,12 +22,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #include <QObject>
 #include <QThread>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <type_traits>
-#include "cameron/readerwritercircularbuffer.h"
 #include "TRealTime.h"
 #include "TRealTimeClosure.h"
+#include "TRealTimeQueue.h"
 
 /**
  * @brief A message passed between the GUI thread, the audio thread and the
@@ -82,6 +83,9 @@ struct TRealTimeMessage {
     TRealTimeClosure rtTask;
     TAfterAppliedClosure afterApplied;
 };
+// Moving or overwriting a message frees nothing: its queues are real-time
+// safe by their type (TRealTimeQueue)
+static_assert(std::is_trivially_copyable_v<TRealTimeMessage>);
 
 class TRealTimeMessengerWorker : public QThread
 {
@@ -140,6 +144,26 @@ public:
         return m_droppedMessagesTotal.load() + m_droppedMessages.load();
     }
 
+    // The measurement: the most the audio thread applied
+    // in one cycle since the start. Written by the audio thread alone,
+    // relaxed; any thread reads them. A transaction is a batch of changes
+    // (TRealTimeTransaction); a message is any posted message, a transaction
+    // or not; the time is that of the whole apply, all messages of the cycle
+    struct CycleMaxima
+    {
+        int messages{0};
+        int transactions{0};
+        int changes{0};
+        uint64_t applyNanoseconds{0};
+    };
+    // Any thread
+    CycleMaxima cycle_maxima() const;
+    // Any thread. The queues, for their measurement (TRealTimeQueue): read
+    // only
+    const TRealTimeQueue<TRealTimeMessage>& queue_to_audio_thread() const { return m_postedFromGuiThreadQueue; }
+    const TRealTimeQueue<TRealTimeMessage>& queue_applied_to_worker() const { return m_processedByRTThreadQueue; }
+    const TRealTimeQueue<TRealTimeMessage>& queue_from_audio_thread() const { return m_postedFromRTThreadQueue; }
+
 private:
     TRealTimeMessenger();
     ~TRealTimeMessenger() override;
@@ -151,16 +175,31 @@ private:
 
     friend class TAudioDevice;
     friend class TRealTimeMessengerWorker;
+    friend struct TRealTimeChangeBatch;
 
     void apply_posted_messages() T_REALTIME_SAFE;
+    // Audio thread, inside apply_posted_messages(): a transaction's batch was
+    // applied, with this many changes
+    void count_applied_batch(std::size_t changes) T_REALTIME_SAFE;
+    // GUI thread, debug build: the measurement into the log
+    void log_measurement() const;
     void release_applied_events();
     // Worker thread: runs the afterApplied of every message that came back,
     // without waiting
     void run_after_applied();
 
-    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TRealTimeMessage>> m_postedFromGuiThreadQueue;
-    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TRealTimeMessage>> m_postedFromRTThreadQueue;
-    std::unique_ptr<moodycamel::BlockingReaderWriterCircularBuffer<TRealTimeMessage>> m_processedByRTThreadQueue;
+    // Fixed capacity, allocated once, here: nothing allocates at runtime
+    TRealTimeQueue<TRealTimeMessage> m_postedFromGuiThreadQueue{1024};
+    TRealTimeQueue<TRealTimeMessage> m_postedFromRTThreadQueue{4096};
+    TRealTimeQueue<TRealTimeMessage> m_processedByRTThreadQueue{5120};
+
+    // The audio thread's count in the cycle it applies (count_applied_batch())
+    int m_cycleTransactions{0};
+    int m_cycleChanges{0};
+    std::atomic<int> m_maxMessages{0};
+    std::atomic<int> m_maxTransactions{0};
+    std::atomic<int> m_maxChanges{0};
+    std::atomic<uint64_t> m_maxApplyNanoseconds{0};
 
     TRealTimeMessengerWorker* m_worker;
     // Dropped since the worker last reported them (the audio thread counts)

@@ -6,8 +6,10 @@
 #include "TRealTime.h"
 #include "cameron/readerwritercircularbuffer.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <type_traits>
 #include <utility>
 
@@ -29,6 +31,15 @@
 //   a T is (a trivially copyable T, the compiler checks it): try_pop()
 //   overwrites the caller's item, which must free nothing.
 // - push_waiting() and pop_waiting_for() wait: never in the audio thread.
+//
+// The measurement, its only logic of its own: the
+// highest fill seen after a push (high_water()), the pushes that found the
+// queue full and failed (failed_pushes()) or waited (waited_pushes()).
+// Relaxed atomics the producer alone writes; any thread reads them. Real-time
+// safe on the producer's side as the push is. The fill is moodycamel's
+// size_approx(): a consumer that waits in pop_waiting_for() has already
+// taken one item's count, so while one waits the mark reads one low (0 for
+// a queue whose consumer always waits on it).
 //
 // Not Qt: it builds and is tested without Qt.
 template <class T>
@@ -52,13 +63,24 @@ public:
     {
         bool pushed = false;
         T_REALTIME_SAFE_BY_CONTRACT(pushed = m_queue.try_enqueue(std::move(item));)
+        if (pushed) {
+            note_fill();
+        } else {
+            m_failedPushes.store(m_failedPushes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        }
         return pushed;
     }
 
     // The producer, never the audio thread. Waits while the queue is full
+    // (counted once per push that had to wait)
     void push_waiting(T&& item) T_BLOCKING
     {
-        m_queue.wait_enqueue(std::move(item));
+        // A failed try leaves the item as it was
+        if (!m_queue.try_enqueue(std::move(item))) {
+            m_waitedPushes.store(m_waitedPushes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+            m_queue.wait_enqueue(std::move(item));
+        }
+        note_fill();
     }
 
     // The consumer. False when the queue is empty: item is left as it was.
@@ -82,6 +104,26 @@ public:
     std::size_t size_approx() const { return m_queue.size_approx(); }
     std::size_t capacity() const { return m_queue.max_capacity(); }
 
+    // Any thread. The measurement (the class comment)
+    std::size_t high_water() const { return m_highWater.load(std::memory_order_relaxed); }
+    std::uint64_t failed_pushes() const { return m_failedPushes.load(std::memory_order_relaxed); }
+    std::uint64_t waited_pushes() const { return m_waitedPushes.load(std::memory_order_relaxed); }
+
 private:
+    // The producer, after a push: the fill now, if it is the highest yet. A
+    // load and a store, no read-modify-write: the producer is its only writer
+    void note_fill() T_REALTIME_SAFE
+    {
+        std::size_t fill = 0;
+        // Real-time safe by contract: an atomic read
+        T_REALTIME_SAFE_BY_CONTRACT(fill = m_queue.size_approx();)
+        if (fill > m_highWater.load(std::memory_order_relaxed)) {
+            m_highWater.store(fill, std::memory_order_relaxed);
+        }
+    }
+
     moodycamel::BlockingReaderWriterCircularBuffer<T> m_queue;
+    std::atomic<std::size_t> m_highWater{0};
+    std::atomic<std::uint64_t> m_failedPushes{0};
+    std::atomic<std::uint64_t> m_waitedPushes{0};
 };

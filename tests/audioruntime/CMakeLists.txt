@@ -47,6 +47,12 @@ add_executable(traverso_message_order_test test_message_order.cpp)
 target_link_libraries(traverso_message_order_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME message_order COMMAND traverso_message_order_test)
 
+# The messenger's measurement: 1000 transactions in a row, the queues'
+# high-water marks and the most applied in one cycle (printed for the report)
+add_executable(traverso_messenger_measure_test test_messenger_measure.cpp)
+target_link_libraries(traverso_messenger_measure_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME messenger_measure COMMAND traverso_messenger_measure_test)
+
 # Headless test of the after real-time box: the work runs once, after the
 # audio thread applied the transaction, also from a nested transaction; the
 # io form runs in the worker
