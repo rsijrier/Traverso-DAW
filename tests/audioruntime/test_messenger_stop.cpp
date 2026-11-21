@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of TRealTimeMessenger::stop(), the end of the
-// application's messenger (Main.cpp). Three cases, one per process
-// (stop() runs once): the argument says which.
-//   running: the audio thread runs cycles. stop() drains: work committed
-//            just before it still runs, then the worker ends.
+// application's messenger (Main.cpp). Its precondition: the audio thread
+// applied everything posted to it. One case per process (stop() runs
+// once): the argument says which.
+//   running: work committed, then wait_until_applied() as the owner does
+//            (~Traverso()): stop() finds nothing left, its after-applied work
+//            ran, and the worker ends at once.
 //   idle:    the audio thread runs, nothing is underway: stop() wakes the
-//            worker and it ends at once, not at its wait's deadline.
-//   dead:    the audio thread runs no cycles (the device shut down). The
-//            transaction posted then is never applied: the worker's last
-//            round waits at most 50 ms for it, its after-applied work never
-//            runs, and it is counted as not applied.
+//            worker and it ends at once.
+//   switch:  a post during a driver switch, while no audio thread runs, is
+//            applied by the next driver.
+//   dead:    the death test of the precondition (debug build): a child
+//            commits after the device's shutdown, so nothing applies it, and
+//            its stop() must abort.
 // With the Dummy driver, so cycles run as in the application.
 
 #include "TAudioDevice.h"
@@ -21,7 +24,10 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QProcess>
 #include <QThread>
+
+#include <sys/resource.h>
 
 #include <atomic>
 #include <cstdio>
@@ -44,32 +50,94 @@ struct Item
     void end() { calls.fetch_add(1); }
 };
 
-int main(int argc, char** argv)
+static TAudioDeviceSetup dummy_setup()
 {
-    QCoreApplication app(argc, argv);
-    const bool dead = argc > 1 && std::strcmp(argv[1], "dead") == 0;
-    const bool idle = argc > 1 && std::strcmp(argv[1], "idle") == 0;
-
-    // The messenger first, as the application's owner makes it (Traverso)
-    TRealTimeMessenger messenger;
-    TAudioDevice device;
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");
     setup.set_sample_rate(48000);
     setup.set_buffer_size(256);
-    device.set_parameters(setup);
+    return setup;
+}
+
+// The parent of the death test: the child must abort
+static int dead_parent()
+{
+#if defined(QT_NO_DEBUG)
+    std::printf("dead: not checked, the assert is off in a release build\n");
+#else
+    QProcess child;
+    child.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    // An expected abort: no core dump for it
+    child.setChildProcessModifier([]() {
+        const struct rlimit none{0, 0};
+        setrlimit(RLIMIT_CORE, &none);
+    });
+    child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("dead-child")});
+    const bool ended = child.waitForFinished(20000);
+    check(ended && child.exitStatus() == QProcess::CrashExit,
+          "dead: stop() aborts when a message was never applied (debug build)");
+#endif
+    if (failures) {
+        std::printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("all messenger stop tests passed\n");
+    return 0;
+}
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    const char* mode = argc > 1 ? argv[1] : "running";
+    if (std::strcmp(mode, "dead") == 0) {
+        return dead_parent();
+    }
+    const bool deadChild = std::strcmp(mode, "dead-child") == 0;
+    const bool idle = std::strcmp(mode, "idle") == 0;
+    const bool driverSwitch = std::strcmp(mode, "switch") == 0;
+
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
+    TAudioDevice device;
+    device.set_parameters(dummy_setup());
     // Some cycles, so the watchdog has seen the thread run
     QThread::msleep(100);
 
     Item item;
     QObject owner;
-    if (dead) {
-        // No audio thread any more: nothing applies the transaction below
+    if (deadChild) {
+        // No audio thread any more: nothing applies the transaction below,
+        // and stop()'s precondition aborts this process
         device.shutdown();
+        {
+            TRealTimeTransaction transaction;
+            transaction.after_applied(&owner, [&item]() { item.end(); });
+        }
+        tsmp().stop();
+        std::printf("dead-child: stop() returned, its precondition did not abort\n");
+        return 0;
     }
-    if (!idle) {
-        TRealTimeTransaction transaction;
-        transaction.after_applied(&owner, [&item]() { item.end(); });
+
+    std::atomic<bool> appliedAfterSwitch{false};
+    bool postedDuringSwitch = false;
+    if (driverSwitch) {
+        // driverParamsChanged comes after the old driver's audio thread ended
+        // and before the new one starts: a post then waits in the queue
+        QObject::connect(&device, &TAudioDevice::driverParamsChanged, &owner, [&]() {
+            tsmp().post_rt_task([&appliedAfterSwitch]() T_REALTIME_SAFE {
+                appliedAfterSwitch.store(true, std::memory_order_relaxed);
+            });
+            postedDuringSwitch = tsmp().messages_not_applied() > 0;
+        });
+        device.set_parameters(dummy_setup());
+        tsmp().wait_until_applied();
+    } else if (!idle) {
+        {
+            TRealTimeTransaction transaction;
+            transaction.after_applied(&owner, [&item]() { item.end(); });
+        }
+        // As the owner does before the device's shutdown (~Traverso())
+        tsmp().wait_until_applied();
     } else {
         // Nothing underway: what an earlier post brought has come back
         QThread::msleep(50);
@@ -84,17 +152,16 @@ int main(int argc, char** argv)
     app.processEvents();
     std::printf("stop() took %lld ms\n", static_cast<long long>(elapsed));
 
-    if (dead) {
-        // No cycle applies the transaction: the last round's wait (50 ms)
-        check(elapsed < 500, "dead: stop() returns after the last round's wait");
-        check(item.calls.load() == 0, "dead: the after-applied work of a transaction never applied does not run");
-        check(tsmp().messages_not_applied() == 1, "dead: the transaction is counted as not applied");
+    if (driverSwitch) {
+        check(postedDuringSwitch, "switch: the post waited, no audio thread applied it during the switch");
+        check(appliedAfterSwitch.load(), "switch: the next driver applied the post");
+        check(tsmp().messages_not_applied() == 0, "switch: nothing left");
     } else if (idle) {
-        check(elapsed < 40, "idle: stop() returns at once, before the 50 ms deadline");
+        check(elapsed < 40, "idle: stop() returns at once");
         check(tsmp().messages_not_applied() == 0, "idle: nothing left");
     } else {
-        check(elapsed < 1000, "running: stop() returns at the next cycles");
-        check(item.calls.load() == 1, "running: work committed before stop() ran (drained)");
+        check(elapsed < 40, "running: stop() returns at once, everything was applied");
+        check(item.calls.load() == 1, "running: the after-applied work ran");
         check(tsmp().messages_not_applied() == 0, "running: everything posted was applied");
     }
 

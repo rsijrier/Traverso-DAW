@@ -147,15 +147,12 @@ public:
     // GUI thread, once, at the end of the application, after the audio
     // device and the io scheduler went (~Traverso()). After it no after
     // real-time work is posted to an owner the application's end deleted.
-    // stop() wakes the worker at once (its own wake; nothing is posted on the
-    // audio thread's queue, which has one producer, T171). Its last round
-    // waits until the audio thread applied what was posted before stop(), at
-    // most 50 ms, runs what came back and brings the io answers that came,
-    // then the worker ends. Messages not applied by then never run their
-    // afterApplied: counted (messages_not_applied()) and logged. The audio
-    // thread has ended by then (the owner shuts the device down first,
-    // ~Traverso()); they stay in the queue, not freed: freeing a
-    // transaction's batch runs its after real-time work today
+    // Precondition, an assert: the audio thread applied everything posted to
+    // it (messages_not_applied() is 0). The owner waits for it with
+    // wait_until_applied() before the device's shutdown (~Traverso()). stop()
+    // wakes the worker at once (its own wake; nothing is posted on the audio
+    // thread's queue, which has one producer, T171). Its last round runs what
+    // came back and brings the io answers that came, then the worker ends
     void stop();
 
     // Any thread. Messages posted to the audio thread and not applied yet
@@ -322,12 +319,11 @@ private:
     // reports (dropped_messages_in_session())
     std::atomic<int64_t> m_droppedMessagesTotal{0};
     std::atomic<bool> m_running{true};
-    // Counted for stop(): posted to the audio thread (the GUI thread writes
-    // it), applied by it (the audio thread writes it, with release, after the
-    // returned messages), and what was posted when stop() came
+    // Posted to the audio thread (the GUI thread writes it) and applied by it
+    // (the audio thread writes it, with release, after the returned
+    // messages): wait_until_applied() and stop()'s precondition
     std::atomic<uint64_t> m_postedToAudioThread{0};
     std::atomic<uint64_t> m_appliedByAudioThread{0};
-    std::atomic<uint64_t> m_stopTarget{0};
 
 public slots:
     void trigger_batch_start() { emit batchTransactionStarted(); }

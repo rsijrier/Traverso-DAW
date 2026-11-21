@@ -314,8 +314,6 @@ signals:
     // The audio thread of driverType stopped completing its cycles, the
     // device switched to the Dummy driver so the user can save their work
     void audioThreadStalled(const QString& driverType);
-    // The audio thread of the Dummy driver stalled too
-    void audioThreadDead();
 
     void newDriverSetupMessage();
 

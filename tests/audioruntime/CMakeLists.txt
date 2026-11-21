@@ -67,6 +67,7 @@ target_link_libraries(traverso_messenger_stop_test PRIVATE traverso_compiler_set
 add_test(NAME messenger_stop_running COMMAND traverso_messenger_stop_test running)
 add_test(NAME messenger_stop_dead COMMAND traverso_messenger_stop_test dead)
 add_test(NAME messenger_stop_idle COMMAND traverso_messenger_stop_test idle)
+add_test(NAME messenger_stop_switch COMMAND traverso_messenger_stop_test switch)
 
 # wait_until_applied() without an audio device: a test thread applies as the
 # audio thread, without a cycle's own post; a message without afterApplied

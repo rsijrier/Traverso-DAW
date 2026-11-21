@@ -990,8 +990,9 @@ void TAudioDevice::check_audio_thread_progress()
         set_parameters(fallback_setup());
         emit audioThreadStalled(driverType);
     } else {
-        PERROR(QString("AudioDevice: the Dummy driver audio thread stopped processing too"));
-        emit audioThreadDead();
+        // Then memory corruption is the most likely cause: the application
+        // ends at once, it does not wait for a clean stop
+        qFatal("AudioDevice: the Dummy driver's audio thread stopped processing too, the application ends");
     }
 }
 

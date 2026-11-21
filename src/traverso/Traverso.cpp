@@ -87,7 +87,10 @@ Traverso::~Traverso()
     // shutdown in the order of the flow: the audio device (no audio thread
     // runs after it), the io scheduler, the messenger; the main window after
     // the device, whose audio thread reads the VU monitors the window's
-    // meters added
+    // meters added. Before the device's shutdown its audio thread applies
+    // everything posted to it: the messenger's stop() finds nothing left
+    // unapplied
+    m_messenger->wait_until_applied();
     audiodevice().shutdown();
     m_scheduler.reset();
     TLOG_I("app", "the messenger's worker stops");

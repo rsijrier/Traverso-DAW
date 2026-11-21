@@ -33,8 +33,8 @@ void TRealTimeMessengerWorker::run()
     while (tsmp().m_running) {
         tsmp().release_applied_events();
     }
-    // Stopped (stop()): what was posted before it is applied and comes back,
-    // the answers still go, then the thread ends
+    // Stopped (stop()): what came back from the audio thread and the answers
+    // still go, then the thread ends
     tsmp().run_last_round();
 }
 
@@ -77,11 +77,12 @@ void TRealTimeMessenger::stop()
 {
     Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::stop", "not on the GUI thread");
     Q_ASSERT_X(m_worker, "TRealTimeMessenger::stop", "stopped twice");
+    // The audio thread applied everything posted to it (the owner waited for
+    // it before the device's shutdown, ~Traverso()), and no audio thread
+    // comes any more: nothing is left that would never be applied
+    Q_ASSERT_X(messages_not_applied() == 0, "TRealTimeMessenger::stop", "messages to the audio thread not applied");
 
-    // What was posted to the audio thread up to now: the worker's last round
-    // waits until the audio thread applied it (run_last_round()). Then the
-    // stop, and the wake that makes the worker see it at once
-    m_stopTarget.store(m_postedToAudioThread.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    // The stop, and the wake that makes the worker see it at once
     m_running = false;
     m_workerWake.signal();
     m_worker->wait();
@@ -93,16 +94,6 @@ void TRealTimeMessenger::stop()
     // waited for the delivery, nobody posts to it (the owner's order,
     // ~Traverso())
     Q_ASSERT_X(m_ioInbox.is_empty(), "TRealTimeMessenger::stop", "requests left in the io inbox");
-
-    // Posted, but never applied within the last round's wait (no audio
-    // thread: the application's owner shuts the device down before this,
-    // ~Traverso(); or one that did not run a cycle in time): their
-    // afterApplied never runs. They stay in the queue, not freed
-    const uint64_t neverApplied = messages_not_applied();
-    if (neverApplied > 0) {
-        TLOG_W("mq", "at the stop, {} messages to the audio thread were not applied: their callbacks do not run, "
-                     "what they hold is not freed", neverApplied);
-    }
 
 #ifndef QT_NO_DEBUG
     log_measurement();
@@ -184,20 +175,8 @@ uint64_t TRealTimeMessenger::messages_not_applied() const
 
 void TRealTimeMessenger::run_last_round()
 {
-    // Everything posted before stop() is applied by the audio thread's next
-    // cycle, when one runs: at most 50 ms for it. The audio thread wakes this
-    // thread after it applied messages, and with its post every cycle; the
-    // release of the applied count orders the returned messages before it.
-    // Nothing underway: no wait
-    const uint64_t target = m_stopTarget.load(std::memory_order_relaxed);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
-    while (m_appliedByAudioThread.load(std::memory_order_acquire) < target) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline) {
-            break;
-        }
-        m_workerWake.wait_for(deadline - now);
-    }
+    // Everything posted was applied before stop() (its precondition), and the
+    // audio thread has ended: what it gave back is in the queue
     deliver_from_audio_thread();
     deliver_from_io();
 }
@@ -267,8 +246,8 @@ void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
 
     if (messages > 0) {
         // Applied, and their afterApplied in the queue to the delivery thread: the release
-        // makes the worker's last round see both (run_last_round()). The
-        // audio thread is its only writer
+        // makes a reader of the count see both. The audio thread is its only
+        // writer
         m_appliedByAudioThread.store(m_appliedByAudioThread.load(std::memory_order_relaxed) + uint64_t(messages),
                                      std::memory_order_release);
         // The delivery thread's wake, after the count: its round sees the
