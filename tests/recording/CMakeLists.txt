@@ -55,3 +55,20 @@ add_executable(traverso_take_name_test test_take_name.cpp ${CMAKE_SOURCE_DIR}/sr
 target_include_directories(traverso_take_name_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core ${CMAKE_SOURCE_DIR}/src/support)
 target_link_libraries(traverso_take_name_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME take_name COMMAND traverso_take_name_test)
+
+# Headless test of a writer whose cycle differs from its slots (128 or 512
+# frames into slots of 256): the recorder's and the writer's own sources,
+# built with QT_NO_DEBUG as a release build, so the assert in
+# TQueueBufferSlot::write_channel() is off and ASan sees the overflow of the
+# larger cycle. Expected to fail until the audioruntime refactor gives the
+# buffer size one owner; then WILL_FAIL goes
+add_executable(traverso_writer_cycle_size_test test_writer_cycle_size.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.h ${CMAKE_SOURCE_DIR}/src/core/TAudioRecorder.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamWriter.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.h ${CMAKE_SOURCE_DIR}/src/core/TExportSpecification.cpp)
+target_include_directories(traverso_writer_cycle_size_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+target_compile_definitions(traverso_writer_cycle_size_test PRIVATE QT_NO_DEBUG)
+target_link_libraries(traverso_writer_cycle_size_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
+add_test(NAME writer_cycle_size COMMAND traverso_writer_cycle_size_test)
+set_tests_properties(writer_cycle_size PROPERTIES WILL_FAIL TRUE)
