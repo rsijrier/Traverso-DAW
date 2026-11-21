@@ -8,6 +8,7 @@
 # rate and the buffer size.
 add_library(traversoioscheduler STATIC
     TIOScheduler.h TIOScheduler.cpp
+    TIOTransaction.h TIOTransaction.cpp
     TIOGroup.h
     TIOPlanner.h TIOPlanner.cpp
     TIOIdleTask.h

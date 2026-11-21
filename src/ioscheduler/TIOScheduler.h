@@ -168,19 +168,24 @@ public:
     void remove_streams(std::vector<TIOStream*> streams);
 
     // GUI thread (the one producer of the GUI's inbox queue).
-    // work runs once, on the GUI thread, when every stream of the set is
-    // ready or was removed before it was; ready holds the ones that are ready
-    // then. It is dropped when context went before it runs. The rules at the top of the class hold for it
-    // (sets, order, removals, cancelling, read errors, seeks).
-    // The streams are of one song (group). A caller with one stream passes
-    // {stream}: one request per set, whatever its size. A stream without
-    // channels is an assert, as with add_stream(). A read error goes to the
-    // log only (T10: no path to the user yet).
+    // One set, the request under TIOTransaction. work runs once, on the GUI
+    // thread, when every stream of the set is ready or was removed before it
+    // was; ready holds the ones that are ready then. It is dropped when
+    // context went before it runs. Without work and context the set has no
+    // answer. The rules at the top of the class hold for it (sets, order,
+    // removals, cancelling, read errors, seeks).
+    // The streams are the readers of one song (group), or writers (no
+    // group): a writer gets its rings here, as with add_stream(), and is
+    // ready once the request is taken; a writer the scheduler has already is
+    // an assert. A caller with one stream passes {stream}: one request per
+    // set, whatever its size. An empty list is an assert: the caller sends
+    // nothing. A stream without channels is an assert, as with add_stream().
+    // A read error goes to the log only (T10: no path to the user yet).
     // streams: borrowed: until remove_stream(); group: borrowed: until
     // remove_group(); context: watched, not borrowed: it may go at any time
     // (a QPointer made here, on the GUI thread, and read there)
-    void add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
-                     std::function<void(std::vector<TIOStream*> ready)> work);
+    void add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
+                     std::function<void(std::vector<TIOStream*> ready)> work = {});
 
     // GUI thread (the one producer of the GUI's inbox queue).
     // Background work for the idle time; the scheduler owns the task until
@@ -253,12 +258,14 @@ private:
     // add_streams() call (its answer: work, queued to context)
     struct FillSet
     {
-        TIOGroup* group{nullptr};           // borrowed: until remove_group()
+        TIOGroup* group{nullptr};           // borrowed: until remove_group(); none for writers
+        // A song's seek (its answer is seekFinished), not an add_streams() set
+        bool seek{false};
         // borrowed: until remove_stream() (a stream that goes leaves both)
         std::vector<TIOStream*> waiting;    // whose seek is to come
         std::vector<TIOStream*> ready;      // whose seek is done
-        // The answer of an add_streams() set, none for a seek; it watches
-        // its context itself
+        // The answer of an add_streams() set, none for a seek or a set sent
+        // without one; it watches its context itself
         std::function<void(std::vector<TIOStream*> ready)> work;
     };
     // A removal the owner waits for (on its stack)
@@ -332,6 +339,9 @@ private:
     void retire_stream(StreamWork* work);
     // One request of take_requests(), in its order
     void take_added(Request& request);
+    // GUI thread: a writer's rate, resampler and rings, before its recorder
+    // can write into them (add_stream(), add_streams())
+    void prepare_writer(StreamWork& work);
     void take_removal(Removal* removal, std::vector<Removal*>& done);
     void take_leaving(const std::vector<TIOStream*>& streams);
     // Its seek is done: ready for every set that waited for it

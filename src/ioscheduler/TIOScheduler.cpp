@@ -270,8 +270,11 @@ void TIOScheduler::take_added(Request& request)
         }
         // One the scheduler has already (add_streams() only): no new rings,
         // no new seek. It joins the set as it is: ready when its seek is
-        // done, waiting for that seek otherwise
+        // done, waiting for that seek otherwise. Not a writer: its rings
+        // were made again on the GUI thread while the audio thread may write
+        // into them
         Q_ASSERT_X(set, "TIOScheduler::add_stream", "the stream was added before");
+        Q_ASSERT_X(work.group, "TIOScheduler::add_streams", "a writer the scheduler has already");
         // An asynchronous removal that waits for the step that runs is
         // cancelled: the add came later (a remove, then its undo), so the
         // stream stays, and the removal counts as done. A blocking removal
@@ -350,14 +353,14 @@ void TIOScheduler::stream_ready(TIOStream* stream)
 bool TIOScheduler::waits_for_add(const TIOStream* stream) const
 {
     return std::any_of(m_sets.begin(), m_sets.end(), [stream](const std::unique_ptr<FillSet>& set) {
-        return set->work && std::ranges::find(set->waiting, stream) != set->waiting.end();
+        return !set->seek && std::ranges::find(set->waiting, stream) != set->waiting.end();
     });
 }
 
 bool TIOScheduler::seeking(const TIOGroup* group) const
 {
     return std::any_of(m_sets.begin(), m_sets.end(),
-                       [group](const std::unique_ptr<FillSet>& set) { return !set->work && set->group == group; });
+                       [group](const std::unique_ptr<FillSet>& set) { return set->seek && set->group == group; });
 }
 
 void TIOScheduler::finish_sets()
@@ -374,15 +377,17 @@ void TIOScheduler::finish_sets()
         }
     }
     for (std::unique_ptr<FillSet>& set : finished) {
-        if (set->work) {
+        if (set->seek) {
+            set->group->m_seeking.store(false, std::memory_order_relaxed);
+            emit seekFinished(set->group);
+        } else if (set->work) {
             // To the delivery thread, which brings it to the GUI thread: it
             // reads the GUI when it runs. ready: borrowed: until
             // remove_stream(). io waits when the outbox is full (measured)
             m_outbox.post(TIOReply{std::move(set->work), std::move(set->ready)});
-        } else {
-            set->group->m_seeking.store(false, std::memory_order_relaxed);
-            emit seekFinished(set->group);
         }
+        // An add set without an answer (TIOTransaction without after_io):
+        // done, nothing to send
     }
 }
 
@@ -554,6 +559,7 @@ bool TIOScheduler::start_steps()
         group->m_transportLocation.store(group->m_seekLocation.load(std::memory_order_relaxed), std::memory_order_relaxed);
         auto seek = std::make_unique<FillSet>();
         seek->group = group;
+        seek->seek = true;
         size_t streams = 0;
         for (const std::unique_ptr<StreamWork>& work : m_streams) {
             if (work->group == group) {
@@ -781,13 +787,7 @@ void TIOScheduler::add_stream(TIOStream* stream, TIOGroup* group)
         // none of it before the stream is in sync.
         work.seek = true;
     } else {
-        // A writer: no song, so no seek. The audio thread writes into its
-        // rings from the cycle its recorder is attached, so they are made
-        // here, before that can happen
-        work.rate = get_output_rate();
-        work.bufferSize = m_bufferSize.load(std::memory_order_relaxed);
-        stream->set_output_rate_and_resampler(int(work.rate), get_resampler());
-        stream->prepare_ring_buffers(work.bufferSize);
+        prepare_writer(work);
     }
 
     Request request;
@@ -795,32 +795,53 @@ void TIOScheduler::add_stream(TIOStream* stream, TIOGroup* group)
     post(std::move(request));
 }
 
+void TIOScheduler::prepare_writer(StreamWork& work)
+{
+    // A writer: no song, so no seek. The audio thread writes into its rings
+    // from the cycle its recorder is attached, so they are made here, on the
+    // GUI thread, before that can happen
+    work.rate = get_output_rate();
+    work.bufferSize = m_bufferSize.load(std::memory_order_relaxed);
+    work.stream->set_output_rate_and_resampler(int(work.rate), get_resampler());
+    work.stream->prepare_ring_buffers(work.bufferSize);
+}
+
 void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
                                std::function<void(std::vector<TIOStream*> ready)> work)
 {
     PENTER2;
 
-    Q_ASSERT(group && context && work);
+    Q_ASSERT_X(!streams.empty(), "TIOScheduler::add_streams", "an empty list: the caller sends nothing (TIOTransaction)");
+    Q_ASSERT_X(bool(context) == bool(work), "TIOScheduler::add_streams", "an answer needs its context, a context its answer");
     auto set = std::make_unique<FillSet>();
     set->group = group;
-    // The answer watches its context: made here and read on the GUI thread,
-    // where the delivery thread brings the answer; a context that went gets
-    // nothing
-    set->work = [guard = QPointer<QObject>(context), work = std::move(work)](std::vector<TIOStream*> ready) {
-        if (guard) {
-            work(std::move(ready));
-        }
-    };
+    if (work) {
+        // The answer watches its context: made here and read on the GUI
+        // thread, where the delivery thread brings the answer; a context that
+        // went gets nothing
+        set->work = [guard = QPointer<QObject>(context), work = std::move(work)](std::vector<TIOStream*> ready) {
+            if (guard) {
+                work(std::move(ready));
+            }
+        };
+    }
     Request request;
     for (TIOStream* stream : streams) {
         Q_ASSERT(stream);
         Q_ASSERT_X(stream->get_channel_count() > 0, "TIOScheduler::add_streams",
                    "a stream without channels: the caller leaves it out");
-        // Its rate and rings come with its first seek, as with add_stream()
         StreamWork added{stream, group};
-        added.seek = true;
+        if (group) {
+            // Its rate and rings come with its first seek, as with add_stream()
+            added.seek = true;
+            set->waiting.push_back(stream);
+        } else {
+            // A writer: its rings now, as with add_stream(); it is ready once
+            // it is in the scheduler, when the request is taken
+            prepare_writer(added);
+            set->ready.push_back(stream);
+        }
         request.added.push_back(added);
-        set->waiting.push_back(stream);
     }
     request.set = std::move(set);
     post(std::move(request));

@@ -24,6 +24,13 @@ add_executable(traverso_io_scheduler_risks_test test_io_scheduler_risks.cpp)
 target_link_libraries(traverso_io_scheduler_risks_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversosupport Qt6::Core)
 add_test(NAME io_scheduler_risks COMMAND traverso_io_scheduler_risks_test)
 
+# Headless test of TIOTransaction: one set at the end of its scope, one
+# reply, empty is nothing, a reply without its owner dropped, writers
+# without a group. No core.
+add_executable(traverso_io_transaction_test test_io_transaction.cpp)
+target_link_libraries(traverso_io_transaction_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversosupport Qt6::Core)
+add_test(NAME io_transaction COMMAND traverso_io_transaction_test)
+
 # A measurement, not part of ctest (dispatcher-conclusie.md, acceptance):
 # the peak builds of a directory of audio files as idle work. Build it in
 # Release.
