@@ -377,8 +377,11 @@ void TRealTimeMessenger::deliver_from_io()
     while (m_ioOutbox.try_pop(reply)) {
         // To the GUI thread, where the messenger lives: the work reads the GUI
         // there, and checks there whether its owner is still there. ready:
-        // borrowed: until remove_stream()
-        QMetaObject::invokeMethod(this, [reply = std::move(reply)]() mutable { reply.work(std::move(reply.ready)); },
-                                  Qt::QueuedConnection);
+        // borrowed: until remove_stream(); finished: borrowed: out of io, the
+        // owner deletes them in or after the work
+        QMetaObject::invokeMethod(
+            this,
+            [reply = std::move(reply)]() mutable { reply.work(std::move(reply.ready), std::move(reply.finished)); },
+            Qt::QueuedConnection);
     }
 }

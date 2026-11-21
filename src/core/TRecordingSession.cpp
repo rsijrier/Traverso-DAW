@@ -7,10 +7,10 @@
 #include "TBufferedAudioStreamWriter.h"
 #include "TIOGroup.h"
 #include "TIOScheduler.h"
+#include "TIOTransaction.h"
 #include "TLog.h"
 #include "TPeakBuildService.h"
 #include "TPeakStream.h"
-#include "TRtAfterRealTime.h"
 
 #include <QThread>
 
@@ -40,25 +40,30 @@ int TRecordingSession::start(const QList<TAudioTrack*>& armedTracks, const TTake
     TRealTimeTransaction transaction;
     std::vector<std::unique_ptr<TAudioTake>> started;
     QList<TAudioClip*> newClips;
-    for (TAudioTrack* track : armedTracks) {
-        TTakeTarget target;
-        target.track = track;
-        TAudioTake::Failure failure = m_services.prepareTake(track, target);
-        if (failure != TAudioTake::Failure::None) {
-            tell_failure(target, failure);
-            continue;
+    // The writers into io as one set, sent at the end of this block: their
+    // rings are made then, before the transaction above puts the recorders
+    // in their tracks (it applies when this function returns). A write
+    // failure comes back as an event, once per writer
+    {
+        TIOTransaction addWriters(*m_services.ioScheduler);
+        for (TAudioTrack* track : armedTracks) {
+            TTakeTarget target;
+            target.track = track;
+            TAudioTake::Failure failure = m_services.prepareTake(track, target);
+            if (failure != TAudioTake::Failure::None) {
+                tell_failure(target, failure);
+                continue;
+            }
+            std::unique_ptr<TAudioTake> take = TAudioTake::start(target, context, m_services.clipCreator, failure);
+            if (!take) {
+                tell_failure(target, failure);
+                continue;
+            }
+            addWriters.add_stream(take->writer());
+            newClips.append(take->clip());
+            started.push_back(std::move(take));
         }
-        std::unique_ptr<TAudioTake> take = TAudioTake::start(target, context, m_services.clipCreator, failure);
-        if (!take) {
-            tell_failure(target, failure);
-            continue;
-        }
-        m_services.ioScheduler->add_stream(take->writer());
-        // From the DiskIO thread
-        connect(take->writer(), &TBufferedAudioStreamWriter::fileFinished, this,
-                [this, t = take.get()](qint64 writtenFrames) { finish_take(t, writtenFrames); }, Qt::QueuedConnection);
-        newClips.append(take->clip());
-        started.push_back(std::move(take));
+        addWriters.on_write_failure(this, [this](TIOStream* writer) { end_failed_take(writer); });
     }
     if (started.empty()) {
         return 0;
@@ -110,28 +115,71 @@ void TRecordingSession::tell_failure(const TTakeTarget& target, TAudioTake::Fail
 // finish_take() follows for each
 void TRecordingSession::end_takes()
 {
-    TRealTimeTransaction transaction;
-    detach_running_takes(transaction);
-}
-
-void TRecordingSession::detach_running_takes(TRealTimeTransaction& transaction)
-{
-    std::vector<TBufferedAudioStreamWriter*> writers;
+    std::vector<TAudioTake*> ending;
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
-        // A seek Traverso cannot refuse (JACK as slave, the seek of a rate
-        // change) ended it already in seek_finished()
+        // A take whose write failed was ended already (end_failed_take())
         if (!take->is_ended()) {
-            m_services.stopTake(take->track(), transaction);
-            take->end();
-            writers.push_back(take->writer());
+            ending.push_back(take.get());
         }
     }
-    // After real-time, when no recorder writes into these writers any more,
-    // their inputs end (any thread: the writer's own state). The reply stays
-    // fileFinished -> finish_take() in the GUI thread
-    if (!writers.empty()) {
-        TRtAfterRealTime::add_io(transaction, std::move(writers), &TBufferedAudioStreamWriter::end_input);
+    if (!ending.empty()) {
+        TRealTimeTransaction transaction;
+        detach_takes(transaction, ending);
     }
+}
+
+// GUI thread. The whole stop of takes: rt -> after applied -> io -> after io
+void TRecordingSession::detach_takes(TRealTimeTransaction& transaction, const std::vector<TAudioTake*>& takes)
+{
+    Q_ASSERT(!takes.empty());
+    TIOTransaction endInputs(*m_services.ioScheduler);
+    for (TAudioTake* take : takes) {
+        Q_ASSERT(!take->is_ended());
+        m_services.stopTake(take->track(), transaction);    // rt: the recorder leaves its track
+        take->end();
+        endInputs.end_input(take->writer());                // io: collected, not sent yet
+    }
+    // io -> gui, one reply: each writer finished its file and left io
+    endInputs.after_io(this, [this](const TIOResult& result) {
+        for (const TIOStream* writer : result.finished) {
+            finish_take(writer);
+        }
+    });
+    // io once the audio thread let go of the recorders
+    transaction.after_applied(std::move(endInputs));
+}
+
+// The scheduler's event at the writer's first failed write (on_write_failure()
+// in start()); it comes before the end set's reply that names the writer,
+// so its take is still here
+void TRecordingSession::end_failed_take(const TIOStream* writer)
+{
+    auto it = std::find_if(m_running.begin(), m_running.end(),
+                           [writer](const std::unique_ptr<TAudioTake>& take) { return take->writer() == writer; });
+    if (it == m_running.end()) {
+        // Not one of its takes (any more). A debug build stops here, a
+        // release build goes on without it
+        TLOG_E("recording", "a write failed for a take that does not run");
+        Q_ASSERT_X(false, "TRecordingSession::end_failed_take", "a take that does not run");
+        return;
+    }
+    TAudioTake* failed = it->get();
+    TLOG_E("recording", "{}: writing its file failed", failed->name().toStdString());
+    if (failed->is_ended()) {
+        // Ended already (a stop at the same moment, or the failure in its
+        // last step): the user is told, it is not detached again
+        m_services.inform(tr("Take %1: writing its file failed. %2 holds only what was recorded before.")
+                              .arg(failed->name(), failed->writer()->get_filename()));
+        return;
+    }
+    // Detached first, then the user is told: what the message sets off
+    // (a stop) finds the take ended
+    {
+        TRealTimeTransaction transaction;
+        detach_takes(transaction, {failed});
+    }
+    m_services.inform(tr("Take %1 stopped: writing its file failed. %2 holds only what was recorded before.")
+                          .arg(failed->name(), failed->writer()->get_filename()));
 }
 
 bool TRecordingSession::has_take_on(const TAudioTrack* track) const
@@ -140,11 +188,12 @@ bool TRecordingSession::has_take_on(const TAudioTrack* track) const
                        [track](const std::unique_ptr<TAudioTake>& take) { return take->track() == track; });
 }
 
-// The writer wrote the take's file to its end (DiskIO, queued)
-void TRecordingSession::finish_take(TAudioTake* finished, qint64 writtenFrames)
+// The writer wrote the take's file to its end and is out of io (the end
+// set's reply)
+void TRecordingSession::finish_take(const TIOStream* writer)
 {
     auto it = std::find_if(m_running.begin(), m_running.end(),
-                           [finished](const std::unique_ptr<TAudioTake>& take) { return take.get() == finished; });
+                           [writer](const std::unique_ptr<TAudioTake>& take) { return take->writer() == writer; });
     if (it == m_running.end()) {
         // Not one of its takes (any more): nothing to finish. A debug build
         // stops here, a release build goes on without it
@@ -152,6 +201,9 @@ void TRecordingSession::finish_take(TAudioTake* finished, qint64 writtenFrames)
         Q_ASSERT_X(false, "TRecordingSession::finish_take", "a take that does not run");
         return;
     }
+    TAudioTake* finished = it->get();
+    // Its steps wrote it before the writer left io; the reply came after
+    const qint64 writtenFrames = finished->writer()->written_frames();
     TAudioRecorder* recorder = finished->recorder();
     Q_ASSERT(recorder->is_finishing());
 
@@ -176,13 +228,10 @@ void TRecordingSession::finish_take(TAudioTake* finished, qint64 writtenFrames)
         m_services.ioScheduler->add_stream(finished->source(), m_services.ioGroup);
     }
 
-    // The writer is done: out of the disk io, it goes with the recorder
-    m_services.ioScheduler->remove_stream(finished->writer());
-
     // Deleted when this function returns, in the GUI thread. The audio
     // thread let go of its recorder before the writer's input ended (the
     // batch that detached it), the clip lets go of it below, and the writer
-    // left the disk I/O above
+    // left the disk I/O before the reply
     const std::unique_ptr<TAudioTake> done = std::move(*it);
     m_running.erase(it);
     {

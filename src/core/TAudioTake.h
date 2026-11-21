@@ -91,11 +91,12 @@ struct TTakeClipCreator
 //      writer in the disk I/O.
 //   3. The session takes the recorder out of the call graph and the take
 //      ends (end()); once the audio thread applied that and no longer calls
-//      the recorder, the writer's input ends through the io scheduler
-//      (TRecordingSession, the batch that detached it).
-//   4. At the writer's fileFinished(): open_file(), then take_written() in
-//      a transaction, also when the file could not be opened (the clip lets
-//      go of its recorder either way).
+//      the recorder, the writer's input ends through the io scheduler (an
+//      end set, moved into after_applied() of the batch that detached it,
+//      TRecordingSession).
+//   4. At the end set's reply, the writer done and out of io: open_file(),
+//      then take_written() in a transaction, also when the file could not
+//      be opened (the clip lets go of its recorder either way).
 //   5. Deleted, with its recorder, right after: the audio thread let go of
 //      the recorder in step 3, the clip in step 4.
 //

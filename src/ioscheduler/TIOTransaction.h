@@ -22,6 +22,13 @@ struct TIOResult
     // scheduler. A stream removed before it was ready is not in it.
     // borrowed: until remove_stream()
     std::vector<TIOStream*> ready;
+    // The writers of an end set (end_input()) that are done: their input
+    // ended, their ring was written to the file and the file closed, and
+    // they are out of io. The owner reads what it needs of each (its frames,
+    // its failure) and may delete it now. A writer removed before it
+    // finished is not in it.
+    // borrowed: the owner's, out of io
+    std::vector<TIOStream*> finished;
 };
 
 // TIOTransaction
@@ -32,9 +39,11 @@ struct TIOResult
 // the transaction, then after_io() for the reply, if it wants one.
 //
 // One transaction is one set by construction: the readers of one song (its
-// group), or writers (no group). It sends what it collected at the end of
-// its scope, through TIOScheduler::add_streams(), or, moved into a real-time
-// transaction, once the audio thread applied that one:
+// group), writers to add (no group), or writers whose input ends (no group,
+// end_input(); never mixed with adds). It sends what it collected at the end
+// of its scope, through TIOScheduler::add_streams() or
+// TIOScheduler::end_inputs(), or, moved into a real-time transaction, once
+// the audio thread applied that one:
 //
 //     transaction.after_applied(std::move(ioTransaction));
 //
@@ -60,6 +69,24 @@ public:
 
     // Collected, not sent yet. stream: borrowed: until remove_stream()
     void add_stream(TIOStream* stream);
+    // Collected, not sent yet: once the set is taken, the writer's next
+    // step carries the end of input, writes what is left and closes the
+    // file, and the writer leaves io by itself; the reply names it in
+    // finished. Send it only once the
+    // audio thread no longer writes into it (moved into after_applied() of
+    // the transaction that detached its recorder). An end set needs
+    // after_io() (an assert): the owner deletes the writer only after it.
+    // writer: borrowed: until it is in finished, or remove_stream()
+    void end_input(TIOStream* writer);
+
+    // Optional, once, for an add of writers (no group): what the owner does
+    // at a writer's write failure, during the writer's life. closure runs
+    // once per writer, on the GUI thread, at its first failed write (the
+    // delivery thread brings it); dropped when owner went. It comes before
+    // any reply that names the writer in finished, also when the failure is
+    // in its last step, so the writer is still there when it runs.
+    // owner: watched, not borrowed
+    void on_write_failure(QObject* owner, std::function<void(TIOStream* writer)> closure);
 
     // Optional, once: the set's reply, run on the GUI thread when every
     // stream of the set is ready or was removed before it was (the delivery
@@ -78,6 +105,12 @@ private:
     TIOScheduler& m_scheduler;
     TIOGroup* m_group;
     std::vector<TIOStream*> m_streams;
+    std::vector<TIOStream*> m_ending;
     QObject* m_owner{nullptr};
     std::function<void(const TIOResult& result)> m_afterIO;
+    QObject* m_failureOwner{nullptr};
+    std::function<void(TIOStream* writer)> m_onWriteFailure;
+
+    // The add set's answer from after_io(), taken out of this transaction
+    std::function<void(std::vector<TIOStream*> ready)> add_answer();
 };

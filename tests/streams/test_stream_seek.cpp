@@ -115,7 +115,7 @@ static void test_stale_refill(Stream& stream)
     seek.seek = true;
     seek.seekLocation = seek.transportLocation = at_frame(10 * BufferSize);
     seek.generation = io.next_generation();
-    check(io.step(seek) >= 0, "a seek step");
+    check(io.step(seek).fill >= 0, "a seek step");
     check(stream.take_slots(10 * BufferSize) > 0, "the seek fills the ring with its own frames");
 
     // A seek to the very frame the reader is at: a full reset all the same
@@ -124,18 +124,18 @@ static void test_stale_refill(Stream& stream)
     const quint64 seeks = stream.io_stats().seek.calls;
     seek.seekLocation = seek.transportLocation = at_frame(20 * BufferSize);
     seek.generation = io.next_generation();
-    check(io.step(seek) >= 0, "a seek step to where the reader is");
+    check(io.step(seek).fill >= 0, "a seek step to where the reader is");
     check(stream.io_stats().seek.calls == seeks + 1, "it resets the decoder");
     check(stream.take_slots(20 * BufferSize) > 0, "and fills the ring");
 
     TIOStream::StepInfo refill;
     refill.generation = io.generation();
     io.next_generation();
-    check(io.step(refill) == -1, "a refill of an older generation says nothing");
+    check(io.step(refill).fill == -1, "a refill of an older generation says nothing");
     check(stream.take_slots(0) == 0, "and puts nothing in the ring");
 
     refill.generation = io.generation();
-    check(io.step(refill) >= 0 && stream.take_slots(0) > 0, "a refill of this generation reads");
+    check(io.step(refill).fill >= 0 && stream.take_slots(0) > 0, "a refill of this generation reads");
 }
 
 // Seeks one after the other on the scheduler, the audio thread's side taking

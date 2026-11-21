@@ -36,11 +36,11 @@ struct TRecordingSettings;
 // Its life, in order (section 5 of the design):
 //   1. At the stop the session detaches it from the track, in a
 //      transaction: set_finishing().
-//   2. Once the audio thread applied that, the writer's input ends
-//      (TBufferedAudioStreamWriter::end_input(), after real-time,
-//      TRecordingSession): the writer writes what it has, then emits
-//      fileFinished().
-//   3. At fileFinished() the session takes the writer out of the disk I/O.
+//   2. Once the audio thread applied that, the writer's input ends (an end
+//      set, TIOScheduler::end_inputs(), TRecordingSession): the writer
+//      writes what it has, closes the file and leaves the disk I/O by
+//      itself.
+//   3. The end set's reply names the writer: the session finishes the take.
 //   4. Once the take's clip reads the file, file_opened(): emits finished().
 //   5. The session deletes its take, and with it the recorder and its
 //      writer: the audio thread let go of it in step 2.
@@ -95,8 +95,9 @@ private:
     // Traverso is built for 32-bit ARM too
     static_assert(std::atomic<qint64>::is_always_lock_free, "written in the audio thread");
 
-    // In the disk I/O from the session's add until its remove at
-    // fileFinished() (or at the project's close); deleted with the recorder
+    // In the disk I/O from the session's add until it leaves by itself after
+    // its input ended (or until its removal at the project's close); deleted
+    // with the recorder
     const std::unique_ptr<TBufferedAudioStreamWriter> m_writer;
     // The track's input at the start of the take (see create())
     AudioBus* const             m_inputBus;

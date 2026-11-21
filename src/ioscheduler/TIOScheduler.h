@@ -72,8 +72,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * - A seek does not wait for streams that wait for their add set: they fill
  *   at the seek's position and count only for their own set.
  * - Ownership: the scheduler borrows a stream from its add until a
- *   remove_stream() of it returned. The owner deletes a stream only after a
- *   returned remove_stream() (at once when the stream went already);
+ *   remove_stream() of it returned, or (a writer) until it is in its end
+ *   set's finished (end_inputs()). The owner deletes a stream only after a
+ *   returned remove_stream() (at once when the stream went already), or a
+ *   writer once its end set's answer names it in finished;
  *   remove_streams() does not hand a stream back. A task is the scheduler's
  *   from add_idle_task() until it is retired and deleted. A group is its
  *   owner's, added before its streams and removed after them; one seek at a
@@ -184,8 +186,16 @@ public:
     // streams: borrowed: until remove_stream(); group: borrowed: until
     // remove_group(); context: watched, not borrowed: it may go at any time
     // (a QPointer made here, on the GUI thread, and read there)
+    // A writer set may name what to do at a writer's write failure:
+    // onWriteFailure runs once per writer, on the GUI thread, at its first
+    // failed write, dropped when failureOwner went (a QPointer made here).
+    // It is posted before any answer that names the writer in finished
+    // (also when the failure is in its last step), so the writer is still
+    // there when it runs. Only for writers (no group): an assert.
+    // failureOwner: watched, not borrowed
     void add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
-                     std::function<void(std::vector<TIOStream*> ready)> work = {});
+                     std::function<void(std::vector<TIOStream*> ready)> work = {}, QObject* failureOwner = nullptr,
+                     std::function<void(TIOStream* writer)> onWriteFailure = {});
     // GUI thread. The same set as add_streams(), with the same rules,
     // wrapped as a request for this scheduler's inbox and not posted:
     // add_streams() posts it at once; an io transaction hands it to a
@@ -194,7 +204,34 @@ public:
     // rings and the context's QPointer are made here, on the GUI thread. The
     // request is the caller's until it is posted
     TIOHandOver wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
-                     std::function<void(std::vector<TIOStream*> ready)> work = {});
+                     std::function<void(std::vector<TIOStream*> ready)> work = {}, QObject* failureOwner = nullptr,
+                     std::function<void(TIOStream* writer)> onWriteFailure = {});
+
+    // GUI thread (the one producer of the GUI's inbox queue).
+    // One end set, the request under TIOTransaction::end_input(): from the
+    // request on, each writer's step carries the end of input
+    // (TIOStream::StepInfo::endOfInput) and is due at once, without a tick:
+    // that step writes what is left in its ring, closes its file and
+    // reports finished. The scheduler then takes it out (retire()), as a
+    // removal does. work runs once, on the GUI thread, when every writer of
+    // the set finished or was removed before it did; finished holds the ones
+    // that finished. A writer always gets its reply: its owner deletes it
+    // only in or after work (work and context are asserted). Dropped when
+    // context went before it runs.
+    // Call it only once the audio thread no longer writes into them (after
+    // the transaction that detached their recorders was applied:
+    // TIOTransaction moved into TRealTimeTransaction::after_applied()). A
+    // writer the scheduler does not have (removed before) is not in
+    // finished; a writer whose input is ending already is an assert. An empty
+    // list is an assert.
+    // writers: borrowed: until they are in finished, or remove_stream();
+    // context: watched, not borrowed (a QPointer made here)
+    void end_inputs(std::vector<TIOStream*> writers, QObject* context,
+                    std::function<void(std::vector<TIOStream*> finished)> work);
+    // GUI thread. The same set as end_inputs(), wrapped as a request and not
+    // posted, as wrap() does for add_streams()
+    TIOHandOver wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
+                                std::function<void(std::vector<TIOStream*> finished)> work);
 
     // GUI thread (the one producer of the GUI's inbox queue).
     // Background work for the idle time; the scheduler owns the task until
@@ -271,11 +308,14 @@ private:
         // A song's seek (its answer is seekFinished), not an add_streams() set
         bool seek{false};
         // borrowed: until remove_stream() (a stream that goes leaves both)
-        std::vector<TIOStream*> waiting;    // whose seek is to come
+        std::vector<TIOStream*> waiting;    // whose seek is to come, or (an end set) whose finish
         std::vector<TIOStream*> ready;      // whose seek is done
-        // The answer of an add_streams() set, none for a seek or a set sent
-        // without one; it watches its context itself
-        std::function<void(std::vector<TIOStream*> ready)> work;
+        // An end set's writers that finished: out of io, borrowed until their
+        // owner deletes them in or after the answer
+        std::vector<TIOStream*> finished;
+        // The answer of an add_streams() or end_inputs() set, none for a seek
+        // or an add set sent without one; it watches its context itself
+        std::function<void(std::vector<TIOStream*> ready, std::vector<TIOStream*> finished)> work;
     };
     // A removal the owner waits for (on its stack)
     struct Removal
@@ -295,6 +335,14 @@ private:
         bool seek{false};               // its seek step is to come: its song seeks, or its first step
         bool inFlight{false};           // a step of it runs
         bool resamplerPending{false};   // a new resampler, for after the step that runs
+        // A writer whose input ends (end_inputs()): its steps carry the end of
+        // input and are due without a tick, until one reports finished
+        bool ending{false};
+        // A writer's: what its owner does at its first write failure, made
+        // on the GUI thread (it watches its owner), posted once
+        // (failureSent) through the outbox
+        std::function<void(TIOStream* writer)> onWriteFailure{};
+        bool failureSent{false};
         quint64 stepTick{~quint64(0)};  // the tick of its last refill step
         // Removed once the step that runs is done; removal: the blocking
         // remove_stream() that waits for it, none for remove_streams()
@@ -310,6 +358,9 @@ private:
         std::vector<StreamWork> added;
         std::unique_ptr<FillSet> set;
         std::vector<TIOStream*> leaving;    // borrowed: until remove_stream()
+        // Writers whose input ends, with their end set (end_inputs());
+        // borrowed: until they are in the set's finished, or remove_stream()
+        std::vector<TIOStream*> ending;
         Removal* removal{nullptr};      // borrowed: the waiter's stack, until done is set
         TIOGroup* group{nullptr};       // added; borrowed: until remove_group()
         std::unique_ptr<TIOIdleTask> task;
@@ -324,6 +375,8 @@ private:
         TIOStream::StepInfo info;
         int fill{-1};                   // what the GUI is told, -1 for nothing
         bool over{false};               // the task is over
+        bool finished{false};           // the writer finished (TIOStream::Progress)
+        bool writeFailed{false};        // the writer's writes failed (TIOStream::Progress)
         bool idle{false};
         trav_time_t nanoseconds{0};     // how long the step took
     };
@@ -355,8 +408,13 @@ private:
     void prepare_writer(StreamWork& work);
     void take_removal(Removal* removal, std::vector<Removal*>& done);
     void take_leaving(const std::vector<TIOStream*>& streams);
+    // The inputs of an end set's writers end; each is due without a tick
+    void take_ending(Request& request);
     // Its seek is done: ready for every set that waited for it
     void stream_ready(TIOStream* stream);
+    // The writer finished: in the finished list of the end set that waited
+    // for it (before retire_stream() takes it out)
+    void writer_finished(TIOStream* stream);
     // It waits for an add_streams() set
     bool waits_for_add(const TIOStream* stream) const;
     // The song's seek is a set that has not answered yet
@@ -397,8 +455,9 @@ private:
     std::atomic<bool> m_resamplerChanged{false};
     std::atomic<nframes_t> m_bufferSize{0};
 
-    std::atomic<int> m_lowestBufferFill{0};
-    std::atomic<int> m_lowestWriterFill{0};
+    // 100 until a step reports: nothing low seen yet
+    std::atomic<int> m_lowestBufferFill{100};
+    std::atomic<int> m_lowestWriterFill{100};
     // The time the steps took (get_step_load())
     std::atomic<trav_time_t> m_stepTime{0};
     trav_time_t m_lastStepLoadTime;

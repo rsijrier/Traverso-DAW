@@ -120,6 +120,8 @@ struct Input
     std::atomic<TAudioRecorder*> recorder{nullptr};
     std::atomic<int> cyclesLeft{0};
     qint64 nextFrame{0};
+    // Signalled after each cycle that recorded
+    TThreadWake cycleWake{};
 
     int process(TProcessContext& context) T_REALTIME_SAFE
     {
@@ -136,21 +138,11 @@ struct Input
         take->process(context);
         nextFrame += nframes;
         cyclesLeft.fetch_sub(1);
+        // The test's thread waits on it for the cycles (wait_until())
+        cycleWake.signal();
         return 0;
     }
 };
-
-template <typename Done>
-static bool wait_for(QCoreApplication& app, Done done)
-{
-    QElapsedTimer timer;
-    timer.start();
-    while (!done() && timer.elapsed() < 5000) {
-        app.processEvents();
-        QThread::msleep(2);
-    }
-    return done();
-}
 
 // One take at the device's cycle, its writer's slots at SlotFrames
 static void record(QCoreApplication& app, const QString& dir, nframes_t cycle, const char* name)
@@ -192,23 +184,21 @@ static void record(QCoreApplication& app, const QString& dir, nframes_t cycle, c
         return;
     }
     TBufferedAudioStreamWriter* writer = recorder->writer();
-    bool fileFinished = false;
-    qint64 writtenFrames = -1;
-    QObject::connect(writer, &TBufferedAudioStreamWriter::fileFinished, &app, [&fileFinished, &writtenFrames](qint64 frames) {
-        fileFinished = true;
-        writtenFrames = frames;
-    });
     scheduler.add_stream(writer);
 
     input.cyclesLeft.store(Cycles);
     input.recorder.store(recorder.get(), std::memory_order_release);
-    check(wait_for(app, [&] { return input.cyclesLeft.load() <= 0; }), "the cycles ran");
+    check(wait_until(scheduler, input.cycleWake, [&] { return input.cyclesLeft.load() <= 0; }), "the cycles ran");
     input.recorder.store(nullptr);
     recorder->set_finishing();
-    writer->end_input();
-    check(wait_for(app, [&] { return fileFinished; }), "the writer finishes the file");
+    // The writer's input ends as an end set; it leaves io by itself
+    bool fileFinished = false;
+    scheduler.end_inputs({writer}, &app, [&fileFinished, writer](std::vector<TIOStream*> done) {
+        fileFinished = done.size() == 1 && done.front() == writer;
+    });
+    check(wait_until(scheduler, scheduler.deliveryWake, [&] { return fileFinished; }), "the writer finishes the file and leaves io");
+    const qint64 writtenFrames = writer->written_frames();
     const QString fileName = recorder->file_name();
-    scheduler.remove_stream(writer);
     recorder->file_opened();
     device.remove_client(&client);
 

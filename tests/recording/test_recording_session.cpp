@@ -19,6 +19,12 @@
 //   would lose frames);
 // - an empty take stays, in its undo step, and the session is saved;
 // - a start where no track records: none started, no step;
+// - a write error while recording (the file size limit of this process,
+//   reached by A's take first: two channels to B's one), an event from io:
+//   A's take ends through the stop route, the user is told which file is
+//   incomplete, B's take records on and ends at the stop;
+// - a write failure that comes after the stop ended its take: only the
+//   message, no second detach;
 // - close() with a take that runs.
 // Not checked here: a written file opened by its source (the source is a
 // stand-in, so the reader is not put in the io scheduler).
@@ -57,9 +63,12 @@
 #include <QUndoCommand>
 #include <QUndoStack>
 
+#include <sys/resource.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -120,6 +129,8 @@ static void check(bool ok, const char* what)
 
 static constexpr uint Rate = 48000;
 static constexpr nframes_t BufferSize = 256;
+// The file size limit of the write error case: about 0.68 s of A's take
+static constexpr rlim_t WriteErrorFileLimit = 256 * 1024;
 
 // The stand-in tracks: opaque pointers, never dereferenced
 static std::array<int, 5> s_trackObjects;
@@ -146,8 +157,8 @@ private:
     int& m_redos;
 };
 
-// The recorders whose files finished (the writer's fileFinished, at its
-// emit): the audio side must not call them any more
+// The recorders whose files finished (their finished(), in the end set's
+// reply): the audio side must not call them any more
 struct Finishing
 {
     std::array<std::atomic<TAudioRecorder*>, 8> recorders{};
@@ -196,6 +207,8 @@ struct Audio
     TRealTimeValue<TAudioRecorder*> recorderB{nullptr};
     Finishing finishing{};
     std::atomic<int> cycles{0};
+    // Signalled after each cycle: the test's thread waits on it for cycles
+    TThreadWake cycleWake{};
 
     int process(TProcessContext& context) T_REALTIME_SAFE
     {
@@ -218,6 +231,7 @@ struct Audio
             }
         }
         cycles.fetch_add(1);
+        cycleWake.signal();
         return 0;
     }
 };
@@ -244,16 +258,15 @@ static void run_gui_events(QCoreApplication& app)
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
+// The test's thread is also the delivery thread of the scheduler's outbox
+// (TestIOScheduler::deliver()): the end sets' replies and the write
+// failures come here. It waits on a wake (wait_until()): the outbox's for an
+// answer, the audio side's for its cycles; after each wake the GUI events
+// and the deferred deletes run
 template <typename Done>
-static bool wait_for(QCoreApplication& app, Done done)
+static bool wait_for(QCoreApplication& app, TestIOScheduler& scheduler, TThreadWake& wake, Done done)
 {
-    QElapsedTimer timer;
-    timer.start();
-    while (!done() && timer.elapsed() < 10000) {
-        run_gui_events(app);
-        QThread::msleep(2);
-    }
-    return done();
+    return wait_until(scheduler, wake, done, [&app] { run_gui_events(app); });
 }
 
 static TAudioBusConfiguration bus_config(const char* name, int channels)
@@ -313,7 +326,7 @@ int main(int argc, char** argv)
     std::vector<QPointer<TAudioRecorder>> recorders;
     std::atomic<int> filesFinished{0};
     std::atomic<int> filesMissingFrames{0};
-    // The frames of the last file that finished (fileFinished's argument)
+    // The frames of the last file that finished (its writer's written_frames())
     std::atomic<qint64> lastWrittenFrames{-1};
     TRecordingServices services{
         .ioScheduler = &scheduler,
@@ -343,19 +356,20 @@ int main(int argc, char** argv)
                 ++seen.recordersDestroyed;
                 audio.finishing.remove(recorder);
             });
-            // At the emit, on the DiskIO side, before the session's queued
-            // slot deletes the take: the count comes with the signal
-            QObject::connect(recorder->writer(), &TBufferedAudioStreamWriter::fileFinished, recorder->writer(),
-                             [&audio, &filesFinished, &filesMissingFrames, &lastWrittenFrames, recorder](qint64 writtenFrames) {
+            // In the end set's reply (finish_take()), before the session
+            // deletes the take: the writer is out of io, its frames are
+            // written
+            QObject::connect(recorder, &TAudioRecorder::finished, &app,
+                             [&audio, &filesFinished, &filesMissingFrames, &lastWrittenFrames, recorder]() {
                                  audio.finishing.add(recorder);
                                  filesFinished.fetch_add(1);
+                                 const qint64 writtenFrames = recorder->writer()->written_frames();
                                  lastWrittenFrames.store(writtenFrames);
                                  const TTimeRef written(uint64_t(writtenFrames), Rate);
                                  if (written != recorder->captured_length()) {
                                      filesMissingFrames.fetch_add(1);
                                  }
-                             },
-                             Qt::DirectConnection);
+                             });
             (track == TrackA ? audio.recorderA : audio.recorderB).set(recorder, transaction);
         },
         .stopTake = [&](TAudioTrack* track, TRealTimeTransaction& transaction) {
@@ -410,7 +424,7 @@ int main(int argc, char** argv)
     check(takesSeen.size() == 1 && takesSeen.back().first, "start: takesChanged() once, with takes");
 
     int mark = audio.cycles.load();
-    check(wait_for(app, [&] { return audio.cycles.load() > mark + 10; }), "cycles record");
+    check(wait_for(app, scheduler, audio.cycleWake, [&] { return audio.cycles.load() > mark + 10; }), "cycles record");
 
     // The stop: every file finished, one undo step, saved, the takes deleted
     seen.order.clear();
@@ -419,22 +433,22 @@ int main(int argc, char** argv)
     session.end_takes();
     check(seen.order == QStringList({"stop A", "stop B"}), "stop: the running takes leave their tracks");
     check(lastA && lastB && lastA->is_finishing() && lastB->is_finishing(), "stop: the takes ended, their recorders finish");
-    check(wait_for(app, [&] { return !session.has_takes(); }), "stop: every file finished");
+    check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }), "stop: every file finished");
     check(undoStack.count() == 1 && seen.addSteps == 1 && seen.stepRedos == 1, "stop: still the one undo step of the start, applied once");
     check(takesSeen.size() == 3, "takesChanged(): for the start and the two files written");
     check(!takesSeen.empty() && !takesSeen.back().first && takesSeen.back().second == 1,
           "stop: the last takesChanged() has no takes");
     check(seen.saves == 1, "stop: saved once");
-    check(wait_for(app, [&] { return seen.recordersDestroyed == 2; }), "stop: the two takes deleted after the audio thread let go");
+    check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return seen.recordersDestroyed == 2; }), "stop: the two takes deleted after the audio thread let go");
 
     // An empty take: it stays, in its undo step, and the session is saved
     seen.saves = 0;
     check(session.start({TrackA}, context) == 1, "empty: one take");
     session.end_takes();
-    check(wait_for(app, [&] { return !session.has_takes(); }), "empty: the file finished");
+    check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }), "empty: the file finished");
     // As after a JACK relocate right after the start: the file has no
     // frames, finish_take() gets writtenFrames == 0
-    check(lastWrittenFrames.load() == 0, "empty: fileFinished() carries 0 frames");
+    check(lastWrittenFrames.load() == 0, "empty: the writer wrote 0 frames");
     check(undoStack.count() == 2 && seen.saves == 1, "empty: its undo step stays, saved");
 
     // No track records: none started, no step; the unarmed one is not
@@ -447,6 +461,55 @@ int main(int argc, char** argv)
               && seen.messages.at(1) == "Track no input does not record: its input Capture 9 is not on the audio device",
           "none: a message for the track without channels and for the one without its input");
 
+    // A write error while recording: a file size limit for this process
+    // (a write past it fails, SIGXFSZ ignored), reached by A's file first.
+    // At 48 kHz in float A writes 384000 bytes a second, B half of it: B's
+    // file is near half the limit when A's fails, and its take ends at the
+    // stop right after A's. The files of the takes before are closed
+    {
+        struct rlimit before{};
+        getrlimit(RLIMIT_FSIZE, &before);
+        std::signal(SIGXFSZ, SIG_IGN);
+        const struct rlimit limited{WriteErrorFileLimit, before.rlim_max};
+        check(setrlimit(RLIMIT_FSIZE, &limited) == 0, "write error: the file size limit is set");
+        const int missingBefore = filesMissingFrames.load();
+        seen.messages.clear();
+        check(session.start({TrackA, TrackB}, context) == 2, "write error: two takes");
+        seen.order.clear();
+        check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return seen.order.contains("stop A"); }),
+              "write error: A's take ends through the stop route");
+        check(seen.order == QStringList({"stop A"}) && session.has_take_on(TrackB), "write error: B's take records on");
+        check(seen.messages.size() == 1 && seen.messages.first().contains("A-take") && seen.messages.first().contains(".wav"),
+              "write error: the user is told which file is incomplete");
+        check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_take_on(TrackA); }), "write error: A's take finishes");
+        session.end_takes();
+        check(seen.order == QStringList({"stop A", "stop B"}), "write error: B's take ends at the stop");
+        check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }), "write error: B's file finished");
+        check(filesMissingFrames.load() == missingBefore + 1, "write error: only A's file misses frames");
+
+        // A failure of a take the stop ended already: the failure is posted
+        // while the take records, the stop comes before it is delivered.
+        // The take is detached once, by the stop; the failure only tells
+        // the user. Only the end sets' replies and the failures use the
+        // outbox here (the writers' add set has no reply), and the stale
+        // wakes are taken first, so the first wake is the failure
+        while (scheduler.deliveryWake.wait_and_take_all_for(std::chrono::milliseconds(0)) > 0) {
+        }
+        seen.messages.clear();
+        check(session.start({TrackA}, context) == 1, "failure after the stop: one take");
+        seen.order.clear();
+        check(scheduler.deliveryWake.wait_and_take_all_for(std::chrono::seconds(10)) > 0, "failure after the stop: the failure is posted");
+        session.end_takes();
+        check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }),
+              "failure after the stop: the take finishes");
+        check(seen.order == QStringList({"stop A"}), "failure after the stop: detached once, by the stop");
+        check(seen.messages.size() == 1 && seen.messages.first().contains("A-take") && seen.messages.first().contains(".wav")
+                  && !seen.messages.first().contains("stopped"),
+              "failure after the stop: the user is told which file is incomplete");
+        check(filesMissingFrames.load() == missingBefore + 2, "failure after the stop: its file misses frames");
+        setrlimit(RLIMIT_FSIZE, &before);
+    }
+
     // close() with a take that runs. As in the application the project is
     // off the audio device first: here the audio side lets go of the
     // recorder and runs a cycle without it
@@ -456,7 +519,7 @@ int main(int argc, char** argv)
         audio.recorderA.set(nullptr, transaction);
     }
     mark = audio.cycles.load();
-    check(wait_for(app, [&] { return audio.cycles.load() > mark + 1; }), "close: the audio side let go");
+    check(wait_for(app, scheduler, audio.cycleWake, [&] { return audio.cycles.load() > mark + 1; }), "close: the audio side let go");
     const size_t seenBeforeClose = takesSeen.size();
     session.close();
     check(!session.has_takes(), "close: no takes left");
@@ -464,7 +527,7 @@ int main(int argc, char** argv)
 
     check(audio.finishing.calls.load() == 0, "no recorder is called once its file finished");
     check(filesFinished.load() == int(recorders.size()) - 1, "every file finished, but the one close() ended");
-    check(filesMissingFrames.load() == 0, "every file holds every frame its recorder captured");
+    check(filesMissingFrames.load() == 2, "every file holds every frame its recorder captured, but the two whose writes failed");
 
     device.remove_client(&client);
     scheduler.remove_group(&ioGroup);

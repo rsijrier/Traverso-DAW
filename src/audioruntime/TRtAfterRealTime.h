@@ -31,8 +31,7 @@
 //     batch. If the owner is deleted after the call was posted, Qt drops it.
 //   - add_io(): once the real-time thread applied the batch, the message
 //     queue's worker calls (item->*function)() for each item, in order. Only
-//     for functions documented as "any thread", such as
-//     TBufferedAudioStreamWriter::end_input(). Why it exists: such work should
+//     for functions documented as "any thread". Why it exists: such work should
 //     not wait for the GUI event loop (tens of ms when the GUI is busy). It is
 //     a member function, not a free lambda, so no GUI code can end up in the
 //     worker.

@@ -31,6 +31,14 @@ add_executable(traverso_io_transaction_test test_io_transaction.cpp)
 target_link_libraries(traverso_io_transaction_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversosupport Qt6::Core)
 add_test(NAME io_transaction COMMAND traverso_io_transaction_test)
 
+# Headless test of a writer that leaves io by itself: an end set ends its
+# input, its last step comes without a tick, the reply names it once it is
+# out of io; deleting it in the reply while the scheduler runs on. No core.
+# Run it under ASan and TSan too.
+add_executable(traverso_writer_finish_test test_writer_finish.cpp)
+target_link_libraries(traverso_writer_finish_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversosupport Qt6::Core)
+add_test(NAME writer_finish COMMAND traverso_writer_finish_test)
+
 # Headless test of TRealTimeTransaction::after_applied(): an io transaction
 # moved into it reaches io only after the real-time transaction is applied,
 # joined transactions, empty is nothing. The messenger, the scheduler on its

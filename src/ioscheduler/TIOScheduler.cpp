@@ -245,6 +245,8 @@ void TIOScheduler::take_request(Request& request, std::vector<Removal*>& done)
         m_idleTasks.push_back(std::make_unique<TaskWork>(TaskWork{std::move(request.task)}));
     } else if (!request.leaving.empty()) {
         take_leaving(request.leaving);
+    } else if (!request.ending.empty()) {
+        take_ending(request);
     } else {
         take_added(request);
     }
@@ -355,6 +357,37 @@ void TIOScheduler::stream_ready(TIOStream* stream)
     }
 }
 
+void TIOScheduler::take_ending(Request& request)
+{
+    FillSet* set = request.set.get();
+    Q_ASSERT(set);
+    for (TIOStream* stream : request.ending) {
+        const auto it = std::find_if(m_streams.begin(), m_streams.end(),
+                                     [stream](const std::unique_ptr<StreamWork>& w) { return w->stream == stream; });
+        if (it == m_streams.end()) {
+            // Removed before (remove_stream()): not in finished
+            continue;
+        }
+        Q_ASSERT_X(!(*it)->group, "TIOScheduler::end_inputs", "not a writer");
+        Q_ASSERT_X(!(*it)->ending, "TIOScheduler::end_inputs", "its input is ending already");
+        // Its next step carries the end of input (step_info()) and is due
+        // at once, without a tick (start_steps()): after the disconnection
+        // no audio thread ticks. A step that runs now is the one before
+        (*it)->ending = true;
+        set->waiting.push_back(stream);
+    }
+    m_sets.push_back(std::move(request.set));
+}
+
+void TIOScheduler::writer_finished(TIOStream* stream)
+{
+    for (const std::unique_ptr<FillSet>& set : m_sets) {
+        if (std::erase(set->waiting, stream) > 0) {
+            set->finished.push_back(stream);
+        }
+    }
+}
+
 bool TIOScheduler::waits_for_add(const TIOStream* stream) const
 {
     return std::any_of(m_sets.begin(), m_sets.end(), [stream](const std::unique_ptr<FillSet>& set) {
@@ -388,8 +421,9 @@ void TIOScheduler::finish_sets()
         } else if (set->work) {
             // To the delivery thread, which brings it to the GUI thread: it
             // reads the GUI when it runs. ready: borrowed: until
-            // remove_stream(). io waits when the outbox is full (measured)
-            m_outbox.post(TIOReply{std::move(set->work), std::move(set->ready)});
+            // remove_stream(); finished: out of io, borrowed until their
+            // owner deletes them. io waits when the outbox is full (measured)
+            m_outbox.post(TIOReply{std::move(set->work), std::move(set->ready), std::move(set->finished)});
         }
         // An add set without an answer (TIOTransaction without after_io):
         // done, nothing to send
@@ -471,7 +505,26 @@ void TIOScheduler::take_reports()
             work->resamplerPending = false;
             work->stream->set_output_rate_and_resampler(int(work->rate), get_resampler());
         }
-        if (work->removing) {
+        // A writer's first write failure, to its owner: posted here, before
+        // finish_sets() below posts an answer that names the writer in
+        // finished (also when the failure is in its last step), so the
+        // writer is still there when the owner's closure runs (the outbox
+        // and the delivery keep the order)
+        if (report.writeFailed && !work->failureSent && work->onWriteFailure) {
+            work->failureSent = true;
+            m_outbox.post(TIOReply{[failed = work->onWriteFailure, writer = work->stream](std::vector<TIOStream*>,
+                                                                                          std::vector<TIOStream*>) {
+                                       failed(writer);
+                                   },
+                                   {},
+                                   {}});
+        }
+        // A writer that finished goes as a removal does; the end set that
+        // waited for it names it in its answer
+        if (report.finished) {
+            writer_finished(work->stream);
+        }
+        if (report.finished || work->removing) {
             if (work->removal) {
                 done.push_back(work->removal);
             }
@@ -509,6 +562,7 @@ TIOStream::StepInfo TIOScheduler::step_info(const StreamWork& work, uint outputR
         info.transportLocation = TTimeRef(work.group->m_transportLocation.load(std::memory_order_relaxed));
     }
     info.seek = work.seek;
+    info.endOfInput = work.ending;
     info.generation = work.stream->generation();
     info.seekLocation = info.transportLocation;
     // A new rate or buffer size goes with the stream's next seek: its rings
@@ -610,7 +664,9 @@ bool TIOScheduler::start_steps()
             TIOStream::State state = work->stream->disk_state(transport);
             state.playing = playing;
             state.writer = !work->group;
-            state.needsWork = state.needsWork && work->stepTick != tick;
+            // One refill a tick; a writer whose input ends is due at once, its
+            // step carries the end (step_info())
+            state.needsWork = work->ending || (state.needsWork && work->stepTick != tick);
             states.push_back(state);
         }
         streams.push_back(work.get());
@@ -667,11 +723,13 @@ void TIOScheduler::start_stream_step(StreamWork* work, bool idle, int plannedFil
         // The fill to show: after a seek what the seek filled, otherwise
         // what the stream had when the planner looked at it (its low point,
         // before this step refilled or flushed it); none out of sync
-        const int fill = stream->step(info);
+        const TIOStream::Progress progress = stream->step(info);
         Report done;
         done.stream = work;
         done.info = info;
-        done.fill = fill < 0 ? -1 : (info.seek ? fill : plannedFill);
+        done.fill = progress.fill < 0 ? -1 : (info.seek ? progress.fill : plannedFill);
+        done.finished = progress.finished;
+        done.writeFailed = progress.writeFailed;
         done.idle = idle;
         done.nanoseconds = TTimeRef::get_nanoseconds_since_epoch() - start;
         report(done);
@@ -812,27 +870,43 @@ void TIOScheduler::prepare_writer(StreamWork& work)
 }
 
 void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
-                               std::function<void(std::vector<TIOStream*> ready)> work)
+                               std::function<void(std::vector<TIOStream*> ready)> work, QObject* failureOwner,
+                               std::function<void(TIOStream* writer)> onWriteFailure)
 {
     PENTER2;
 
-    post(wrap(std::move(streams), group, context, std::move(work)).request);
+    post(wrap(std::move(streams), group, context, std::move(work), failureOwner, std::move(onWriteFailure)).request);
 }
 
 TIOHandOver TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
-                               std::function<void(std::vector<TIOStream*> ready)> work)
+                               std::function<void(std::vector<TIOStream*> ready)> work, QObject* failureOwner,
+                               std::function<void(TIOStream* writer)> onWriteFailure)
 {
     Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::wrap",
                "not on the GUI thread: the QPointer and the writers' rings are made here");
     Q_ASSERT_X(!streams.empty(), "TIOScheduler::wrap", "an empty list: the caller sends nothing (TIOTransaction)");
     Q_ASSERT_X(bool(context) == bool(work), "TIOScheduler::wrap", "an answer needs its context, a context its answer");
+    Q_ASSERT_X(bool(failureOwner) == bool(onWriteFailure), "TIOScheduler::wrap",
+               "a failure closure needs its owner, an owner its closure");
+    Q_ASSERT_X(!onWriteFailure || !group, "TIOScheduler::wrap", "a write failure is a writer's: no group");
+    std::function<void(TIOStream* writer)> failed;
+    if (onWriteFailure) {
+        // Watches its owner, as an answer does: made here, read on the GUI
+        // thread
+        failed = [guard = QPointer<QObject>(failureOwner), onWriteFailure = std::move(onWriteFailure)](TIOStream* writer) {
+            if (guard) {
+                onWriteFailure(writer);
+            }
+        };
+    }
     auto set = std::make_unique<FillSet>();
     set->group = group;
     if (work) {
         // The answer watches its context: made here and read on the GUI
         // thread, where the delivery thread brings the answer; a context that
         // went gets nothing
-        set->work = [guard = QPointer<QObject>(context), work = std::move(work)](std::vector<TIOStream*> ready) {
+        set->work = [guard = QPointer<QObject>(context), work = std::move(work)](std::vector<TIOStream*> ready,
+                                                                                std::vector<TIOStream*> /*finished*/) {
             if (guard) {
                 work(std::move(ready));
             }
@@ -852,10 +926,42 @@ TIOHandOver TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup* group,
             // A writer: its rings now, as with add_stream(); it is ready once
             // it is in the scheduler, when the request is taken
             prepare_writer(added);
+            added.onWriteFailure = failed;
             set->ready.push_back(stream);
         }
         request.added.push_back(added);
     }
+    request.set = std::move(set);
+    return TIOHandOver{&m_inbox, new TIORequest{std::move(request)}};
+}
+
+void TIOScheduler::end_inputs(std::vector<TIOStream*> writers, QObject* context,
+                              std::function<void(std::vector<TIOStream*> finished)> work)
+{
+    PENTER2;
+
+    post(wrap_end_inputs(std::move(writers), context, std::move(work)).request);
+}
+
+TIOHandOver TIOScheduler::wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
+                                          std::function<void(std::vector<TIOStream*> finished)> work)
+{
+    Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::wrap_end_inputs",
+               "not on the GUI thread: the QPointer is made here");
+    Q_ASSERT_X(!writers.empty(), "TIOScheduler::wrap_end_inputs", "an empty list: the caller sends nothing (TIOTransaction)");
+    Q_ASSERT_X(context && work, "TIOScheduler::wrap_end_inputs",
+               "a writer always gets its reply: its owner deletes it only after it");
+    auto set = std::make_unique<FillSet>();
+    // The answer watches its context, as an add set's does
+    set->work = [guard = QPointer<QObject>(context), work = std::move(work)](std::vector<TIOStream*> /*ready*/,
+                                                                            std::vector<TIOStream*> finished) {
+        if (guard) {
+            work(std::move(finished));
+        }
+    };
+    Q_ASSERT(std::ranges::none_of(writers, [](const TIOStream* writer) { return writer == nullptr; }));
+    Request request;
+    request.ending = std::move(writers);
     request.set = std::move(set);
     return TIOHandOver{&m_inbox, new TIORequest{std::move(request)}};
 }

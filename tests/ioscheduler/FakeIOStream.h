@@ -26,9 +26,9 @@ public:
         : m_needsWork(needsWork), m_fill(fill), m_stepMicroseconds(stepMicroseconds) {}
 
     TIOStream::State disk_state(const TTimeRef&) override { return {.needsWork = m_needsWork, .countsForFill = true, .fill = m_fill}; }
-    int step(const StepInfo& info) override
+    Progress step(const StepInfo& info) override
     {
-        return step_body(info);
+        return Progress{step_body(info), false};
     }
     int step_body(const StepInfo& info)
     {

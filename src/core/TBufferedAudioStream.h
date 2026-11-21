@@ -103,7 +103,7 @@ protected:
 
 public:
     // TIOStream: the scheduler's step, and the ring buffers it makes and frees
-    int step(const StepInfo& info) override;
+    Progress step(const StepInfo& info) override;
     void prepare_ring_buffers(nframes_t bufferSize) override;
     void retire() override;
 

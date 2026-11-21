@@ -190,8 +190,9 @@ functions, `TRtAfterRealTime.h`).
   transaction; at the commit it hands its work to its change and deletes
   itself. The change does nothing in the real-time thread and runs the work
   when the worker deletes it.
-- User: `TRecordingSession::detach_running_takes()` ends the writers'
-  input with `add_io(..., &TBufferedAudioStreamWriter::end_input)`.
+- No user: `TRecordingSession` ends its writers' inputs with an end set
+  (`TIOTransaction::end_input()` moved into `after_applied()`); the box
+  goes in step 7b of rebuild phase A.
 
 `TRealTimeChange` is closed: its constructor is private, and only `TRealTimeSnapshot`
 (`SwapChange`), `TRealTimeAtomic` (`StoreChange`) and the box's change

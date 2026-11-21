@@ -27,12 +27,16 @@ class TIOStream;
 struct TIORequest;
 
 // A set's answer, from io to the delivery thread (the messenger's worker),
-// which brings it to the GUI thread. work runs there once with ready; it
-// checks itself whether its owner is still there (TIOScheduler::add_streams())
+// which brings it to the GUI thread. work runs there once with ready and
+// finished; it checks itself whether its owner is still there
+// (TIOScheduler::add_streams(), TIOScheduler::end_inputs())
 struct TIOReply
 {
-    std::function<void(std::vector<TIOStream*> ready)> work;
+    std::function<void(std::vector<TIOStream*> ready, std::vector<TIOStream*> finished)> work;
+    // An add set's streams that are ready
     std::vector<TIOStream*> ready;
+    // An end set's writers that are done and out of io
+    std::vector<TIOStream*> finished;
 };
 
 // The io scheduler's inbox: one queue per sender (the GUI thread, the

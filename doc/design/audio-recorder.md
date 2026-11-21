@@ -59,8 +59,8 @@ master.
     (`is_finishing()`); the recorder is a `QObject` and emits
     `finished()` once its clip reads the file (decision 12). What is the recorder's is in the recorder (`peaks()`,
     `file_name()`, the captured length; `TCapturedLength`
-    goes; `is_empty()` went 2026-11-18: the written frames come with
-    `fileFinished(writtenFrames)`), the settings read themselves
+    goes; `is_empty()` went 2026-11-18: the written frames are the
+    writer's `written_frames()`, read at the end set's reply), the settings read themselves
     (`TRecordingSettings::from_config()`), and `TTrack::rt_input_bus()`
     goes.
 12. The recorder is a `QObject` with a signal `finished()` (Remon,
@@ -193,20 +193,24 @@ are one transaction, posted before the start that resumes the transport
 (`seek_finished()`).
 
 The audio thread may read a recorder its track or clip let go of in the
-cycle before that is applied. The recorder owns its writer; at
-`fileFinished`, which comes after `transportStopped`, when the audio
-thread no longer calls the recorder, the session takes the writer out of
-the disk io, and the writer goes with the recorder. The detach is one
-transaction (Remon, 2026-11-15): each track's call graph without its
-recorder, and the writers of the takes that ended, after real-time
-(`TRtAfterRealTime::add_io()`, since 2026-11-17; before: a change of its own,
-`TRecordingSession::InputsToEnd`, and `TIOScheduler::end_input()`). Once
-the audio thread applied the batch the messenger's worker calls each
-writer's `end_input()`: the writer's own state, an atomic that only its
-steps act on (T166). The writer writes what is
-left and emits `fileFinished`; `finish_take()` deletes the take in the GUI
-thread at once, since the audio thread let go of the recorder before the
-input ended, and the clip lets go of it there. When the audio thread's
+cycle before that is applied. The recorder owns its writer. The detach is
+one transaction (Remon, 2026-11-15): each track's call graph without its
+recorder, and the writers of the takes that ended as one end set
+(`TIOTransaction::end_input()`, moved into the transaction's
+`after_applied()`). Once the audio thread applied the batch, the delivery
+thread posts the end set to io; from then on the scheduler makes each
+writer's step due without a tick and gives it the end of input
+(`StepInfo::endOfInput`). That step clears the writer's recording state (an
+atomic that only its steps act on, T166), writes what is left, closes the
+file, and the writer leaves the disk io by itself; the set's reply, after
+`transportStopped`, names the writers that finished, and `finish_take()`
+deletes each take in the GUI thread at once, since the audio thread let go
+of the recorder before the input ended, and the clip lets go of it there.
+A write error is an event: the writer's step reports it, and the
+scheduler posts one message at the writer's first failure to the session
+(`TIOTransaction::on_write_failure()`), before any reply that names the
+writer. The session ends that take through the same route and tells the
+user which file is incomplete; the other takes record on. When the audio thread's
 queue is full the batch's return is dropped and counted: the writers'
 inputs never end and the takes stay until the project closes, nothing
 reads freed memory (Remon, 2026-11-15: an overflow means a hung computer

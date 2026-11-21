@@ -35,7 +35,7 @@ When phase A is done, the code reads like this. The example is the stop of the t
 void TRecordingSession::end_takes()
 {
     TRealTimeTransaction transaction;                        // gui -> rt
-    TIOTransaction endInputs(m_services.ioScheduler);
+    TIOTransaction endInputs(*m_services.ioScheduler);
     for (const std::unique_ptr<TAudioTake>& take : m_running) {
         if (take->is_ended()) {
             continue;
@@ -45,10 +45,9 @@ void TRecordingSession::end_takes()
         endInputs.end_input(take->writer());                 // io: collected, not sent yet
     }
     endInputs.after_io(this, [this](const TIOResult& result) {   // io -> gui, one reply
-        for (const TIOStreamResult& written : result.streams) {
-            finish_take(take_of(written.stream), written);   // a named function: no second nesting
+        for (const TIOStream* writer : result.finished) {    // done and out of io
+            finish_take(writer);                             // a named function: no second nesting; it reads the writer
         }
-        emit takesChanged();
     });
     transaction.after_applied(std::move(endInputs));         // io once rt let go; empty: nothing
 }

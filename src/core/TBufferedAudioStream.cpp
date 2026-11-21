@@ -177,7 +177,7 @@ static void log_seek(const QString& name, const TAudioIOStats& before, const TAu
            name.toStdString());
 }
 
-int TBufferedAudioStream::step(const StepInfo& info)
+TIOStream::Progress TBufferedAudioStream::step(const StepInfo& info)
 {
     // One decode buffer per thread that steps (a worker of the scheduler's
     // pool)
@@ -191,7 +191,7 @@ int TBufferedAudioStream::step(const StepInfo& info)
     // seek step comes next (TIOScheduler::take_reports()).
     m_stepGeneration = info.generation;
     if (!info.seek && stale()) {
-        return -1;
+        return Progress{-1, false};
     }
 
     if (info.seek) {
@@ -233,7 +233,7 @@ int TBufferedAudioStream::step(const StepInfo& info)
             TLOG_W("diskio", "{}: the seek did not get in sync ({}); the next step tries again",
                    get_name().toStdString(), status.get_readable_sync_status().toStdString());
         }
-        return status.out_of_sync() ? -1 : seekFill;
+        return Progress{status.out_of_sync() ? -1 : seekFill, false};
     }
 
     // Out of sync: seek to where the transport is (a reader whose window the
@@ -246,7 +246,7 @@ int TBufferedAudioStream::step(const StepInfo& info)
     } else {
         process_realtime_buffers(fileIOBuffer);
     }
-    return status.out_of_sync() ? -1 : status.get_fill_status();
+    return Progress{status.out_of_sync() ? -1 : status.get_fill_status(), false};
 }
 
 void TBufferedAudioStream::retire()
