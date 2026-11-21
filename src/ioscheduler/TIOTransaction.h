@@ -51,6 +51,27 @@ struct TIOResult
 // the moved-from transaction sends nothing. An empty one sends nothing, so
 // the scheduler never gets an empty list, and its after_io() never runs.
 //
+// What callers may rely on (a redesign keeps this):
+// - One transaction is one set to one scheduler, answered at most once
+//   (after_io()); an empty one sends nothing and its after_io() never runs.
+// - The reply brings the request back: ready and finished name the streams,
+//   so the caller keeps no table of what it asked.
+// - The transaction's life: made and filled on the GUI thread. At the end of
+//   its scope it sends its set there. Moved into after_applied(), it becomes
+//   one request there (TIOScheduler::wrap(), a TIOHandOver: the request and
+//   its scheduler's inbox) and the moved-from one is empty; the request
+//   passes the audio thread as a pointer, inside the real-time transaction's
+//   batch; once the audio thread applied that batch, the delivery thread
+//   posts it into the inbox, and the scheduler frees it once it took it.
+// - The set's life and its reply: the scheduler owns the set while it runs
+//   and frees it once it answered. The answer (TIOReply, with the after_io()
+//   closure) goes through the outbox to the delivery thread, which posts it
+//   to the GUI thread as a queued call to the messenger. There the closure
+//   runs, after a check that its owner is still there, and is destroyed; if
+//   the owner went, it does not run and is destroyed there too.
+// - A writer's failure closure (on_write_failure()) comes before any reply
+//   that names the writer in finished.
+//
 // GUI thread only: made, filled and ended there.
 class TIOTransaction
 {

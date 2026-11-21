@@ -27,7 +27,7 @@
 //   (TRealTimeMessage::afterApplied): it says a task is done,
 //   frees what the audio thread let go of, or tells the GUI something. It
 //   passes through the audio thread, which may drop it, and runs in the
-//   messenger's worker thread: making, copying and dropping it are
+//   messenger's delivery thread: making, copying and dropping it are
 //   real-time safe, calling it may block (emit a signal, free memory).
 //
 // The type guarantees what its kind says about making, copying and calling,

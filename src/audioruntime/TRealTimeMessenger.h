@@ -109,6 +109,38 @@ static_assert(std::is_trivially_copyable_v<TRealTimeMessage>);
 // The postman between threads. Hoppy is the route a transaction takes with it.
 // It carries messages (TRealTimeMessage) between the GUI thread, the audio
 // thread and its delivery thread.
+//
+// What callers may rely on (a redesign keeps this):
+// - It carries the routes between the GUI thread, the audio thread and the
+//   io scheduler: the GUI's posts to the audio thread (post_rt_task(), a
+//   transaction's commit), the audio thread's posts to the GUI
+//   (post_from_audio_thread(), emit_from_audio_thread()), and the io
+//   scheduler's inbox and outbox (io_inbox(), io_outbox()). Its delivery to
+//   the GUI thread is a queued call; the other queued Qt calls between
+//   threads are not its routes: the scheduler's seekFinished (until the
+//   transport refactor) and those phase A did not move (peak builds, the
+//   JACK and ALSA driver callbacks, the device thread's end, the file merger
+//   and converter, the memory lock warning).
+// - One queue per producer and consumer: GUI to audio, audio to delivery
+//   thread, GUI to io, delivery thread to io, io to delivery thread. (JACK's
+//   xrun callback is a second producer on the audio thread's queue, T171.)
+// - Order: what one thread posts arrives in the order it posted it; an
+//   afterApplied runs after the audio thread applied its message; a post the
+//   audio thread made before it applied a batch is delivered before that
+//   batch's reply.
+// - A reply (the afterApplied of a GUI message) is never dropped. A post of
+//   the audio thread can be dropped on a full queue; it is counted and
+//   logged (messengerOverflowDetected()).
+// - The audio thread's side never waits and never allocates. It runs in the
+//   device's cycle, first, through the one cycle callback
+//   (take_cycle_callback()).
+// - The delivery thread frees and delivers; it runs no domain code.
+// - wait_until_applied() and wait_until_delivered() return on events, with
+//   no timeout: an audio thread always runs (the Dummy driver, or the next
+//   driver during a switch).
+// - At stop() nothing posted to the audio thread is left unapplied (an
+//   assert). The owner's order: the device, the io scheduler, the
+//   messenger (~Traverso()).
 class TRealTimeMessenger : public QObject
 {
     Q_OBJECT
@@ -276,7 +308,7 @@ private:
     // answer and stop() signal it; the delivery thread waits on it with a deadline
     // of 50 ms, a safety net only. One waiter, any number of signallers
     // (TThreadWake)
-    TThreadWake m_workerWake;
+    TThreadWake m_deliveryWake;
 
     // Fixed capacity, allocated once, here: nothing allocates at runtime
     TThreadQueue<TRealTimeMessage> m_postedFromGuiThreadQueue{1024};
@@ -315,7 +347,7 @@ private:
     // The io scheduler's inbox and outbox; the outbox wakes the delivery thread.
     // Capacity 1024 per queue, allocated once
     TIOInbox m_ioInbox{1024};
-    TIOOutbox m_ioOutbox{m_workerWake, 1024};
+    TIOOutbox m_ioOutbox{m_deliveryWake, 1024};
 
     // The delivery thread (run()); empty after stop()
     std::unique_ptr<QThread> m_thread;

@@ -5,7 +5,7 @@
 // run it under TSan too.
 //   - Through the messenger's queues, as the application uses them: io is
 //     woken by a request without any audio tick; a set's answer reaches the
-//     GUI thread through the messenger's worker; 1000 sets in a row, every
+//     GUI thread through the messenger's delivery thread; 1000 sets in a row, every
 //     answer once; an answer to a context that went is dropped.
 //   - With queues of 4: 1000 requests in a row, taken in the order posted,
 //     none lost, the GUI waiting while the inbox is full (measured).
@@ -116,7 +116,7 @@ int main(int argc, char** argv)
             check(wait_for([&] { return done.load(std::memory_order_acquire) == 1; }), "messenger: a request wakes io without a tick");
         }
 
-        // A set's answer: once, on the GUI thread, through the worker
+        // A set's answer: once, on the GUI thread, through the delivery thread
         {
             FakeStream stream(false, 100);
             QObject owner;
@@ -143,7 +143,7 @@ int main(int argc, char** argv)
                     ++answers[size_t(i)];
                 });
             }
-            // All within 2 s, with no audio tick: a worker round takes every
+            // All within 2 s, with no audio tick: a delivery thread round takes every
             // answer that came (the round's contract,
             // TRealTimeMessenger::release_applied_events()); a round that
             // took one would leave the rest to its 50 ms deadline, 50 s for
@@ -196,9 +196,9 @@ int main(int argc, char** argv)
         const TIOInbox& inbox = messenger.io_inbox();
         print_queue("GUI to io", inbox.capacity(), inbox.high_water(TIOInbox::Sender::GuiThread),
                     inbox.failed_pushes(TIOInbox::Sender::GuiThread), inbox.waited_pushes(TIOInbox::Sender::GuiThread));
-        print_queue("worker to io", inbox.capacity(), inbox.high_water(TIOInbox::Sender::DeliveryThread),
+        print_queue("delivery thread to io", inbox.capacity(), inbox.high_water(TIOInbox::Sender::DeliveryThread),
                     inbox.failed_pushes(TIOInbox::Sender::DeliveryThread), inbox.waited_pushes(TIOInbox::Sender::DeliveryThread));
-        print_queue("io to worker", messenger.io_outbox());
+        print_queue("io to delivery thread", messenger.io_outbox());
     }
 
     // Queues of 4: 1000 requests in a row, in order, none lost; the GUI waits

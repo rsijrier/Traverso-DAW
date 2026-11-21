@@ -14,7 +14,7 @@ the same day.
 - `TAudioTrack::m_processCallbacks`, a
   `TRealTimeValue<std::vector<TProcessCallBack>>`, holds what the audio thread
   calls. `process()` walks it without a condition: `processResult |=
-  callback(context)`. The messenger's worker frees an old vector
+  callback(context)`. The messenger's delivery thread frees an old vector
   (`TRealTimeSnapshot`), never the audio thread.
 - One function builds it:
   `TAudioTrack::build_process_callbacks(transaction)`: the attached

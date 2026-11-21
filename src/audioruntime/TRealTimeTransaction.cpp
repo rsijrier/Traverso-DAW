@@ -68,7 +68,7 @@ struct TRealTimeChangeBatch
         }
     }
 
-    // Messenger worker thread: how long the audio thread spent on the batch,
+    // Delivery thread: how long the audio thread spent on the batch,
     // in which cycle, in the session log, a metric for every build. Written
     // later than the batch was applied, so the cycle tells when it was.
     void report() const

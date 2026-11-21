@@ -26,7 +26,7 @@ class TIOStream;
 // sender allocates it, the scheduler takes it and deletes it.
 struct TIORequest;
 
-// A set's answer, from io to the delivery thread (the messenger's worker),
+// A set's answer, from io to the delivery thread,
 // which brings it to the GUI thread. work runs there once with ready and
 // finished; it checks itself whether its owner is still there
 // (TIOScheduler::add_streams(), TIOScheduler::end_inputs())

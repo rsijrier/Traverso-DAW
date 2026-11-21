@@ -68,7 +68,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 //   request (add_group(), remove_group(), add_stream(), remove_stream(),
 //   add_streams(), remove_streams(), add_idle_task()), the meters. It is the
 //   one producer of the GUI's inbox queue.
-// - delivery thread (the messenger's worker): the one producer of the
+// - delivery thread: the one producer of the
 //   second inbox queue, and the consumer of the answers' queue.
 // - any thread: the setters (atomics).
 // - scheduler thread: dispatch(); it alone has the streams, the tasks, the

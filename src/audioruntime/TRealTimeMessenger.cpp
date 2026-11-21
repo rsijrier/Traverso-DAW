@@ -84,7 +84,7 @@ void TRealTimeMessenger::stop()
 
     // The stop, and the wake that makes the delivery thread see it at once
     m_running = false;
-    m_workerWake.signal();
+    m_deliveryWake.signal();
     m_thread->wait();
     m_thread.reset();
 
@@ -142,7 +142,7 @@ TRealTimeMessenger::~TRealTimeMessenger()
 
     // The delivery thread sees it at once, as with stop(): its own wake, nothing is
     // posted on the audio thread's queue
-    m_workerWake.signal();
+    m_deliveryWake.signal();
     m_thread->wait();
     m_thread.reset();
     s_instance = nullptr;
@@ -191,7 +191,7 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
     // Never a wait: a full queue drops the message and counts it. try_push()
     // is real-time safe for a message (TThreadQueue): it moves the inline
     // closures; its own semaphore has no waiter (the delivery thread waits on
-    // m_workerWake), so it is an atomic add
+    // m_deliveryWake), so it is an atomic add
     // Its own posts may use the reserve; only a full queue drops one
     if (m_fromAudioThreadQueue.try_push(std::move(message))) {
         m_pushedByAudioThread.store(m_pushedByAudioThread.load(std::memory_order_relaxed) + 1, std::memory_order_release);
@@ -199,7 +199,7 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
         m_droppedMessages.fetch_add(1, std::memory_order_relaxed);
     }
     // The delivery thread's wake: real-time safe by its type (TThreadWake)
-    m_workerWake.signal();
+    m_deliveryWake.signal();
 }
 
 // Audio thread, at the start of each cycle: the messages the GUI posted, as
@@ -252,7 +252,7 @@ void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
         // rise and wakes wait_until_applied(), also when nothing came to
         // deliver and the cycle made no post. Real-time safe by its type
         // (TThreadWake)
-        m_workerWake.signal();
+        m_deliveryWake.signal();
         const uint64_t nanoseconds = TClock::now_nanoseconds() - start;
         // The audio thread is their only writer: a load and a store
         const auto raise = [](auto& maximum, auto value) T_REALTIME_SAFE {
@@ -320,7 +320,7 @@ void TRealTimeMessenger::wait_until_delivered()
     // woken once: with no audio thread posting (a driver that stopped) it
     // would sleep to its 50 ms deadline first
     const uint64_t target = m_pushedByAudioThread.load(std::memory_order_acquire);
-    m_workerWake.signal();
+    m_deliveryWake.signal();
     while (m_deliveredFromAudioThread.load(std::memory_order_acquire) < target) {
         m_deliveredWake.wait_and_take_all();
     }
@@ -369,12 +369,12 @@ void TRealTimeMessenger::release_applied_events()
     deliver_from_io();
 
     // Sleeps until a post of the audio thread (every cycle: TAudioDevice::
-    // run_cycle()) or an io answer wakes it, or 50 ms at most: the deadline
-    // is a safety net, and how stop() ends it when no audio thread runs. The
+    // run_cycle()), an io answer or stop() wakes it, or 50 ms at most: the
+    // deadline is a safety net, for a wake that did not come. The
     // wakes that came meanwhile are taken with this one: the next round takes
     // what they brought (the contract above). The audio thread's queue has
     // one producer (JACK's notification thread is a second one today, T171)
-    m_workerWake.wait_and_take_all_for(std::chrono::milliseconds(50));
+    m_deliveryWake.wait_and_take_all_for(std::chrono::milliseconds(50));
 
     // The drops the audio thread counted, taken at once, so a drop between a
     // read and a reset is not lost

@@ -48,8 +48,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *
  * What callers may rely on (a redesign keeps this):
  * - Sets. add_streams() takes streams of one song as one set and answers
- *   once: its work runs on the GUI thread, brought there by the delivery
- *   thread (the messenger's worker), when every stream of the set is ready or went;
+ *   once: its work runs on the GUI thread, brought there by the
+ *   messenger's delivery thread, when every stream of the set is ready or went;
  *   ready holds the streams ready then. A set whose context went meanwhile
  *   is answered with nothing.
  *   A song's seek is a set too; its answer is seekFinished(group). Ready: the
@@ -80,6 +80,21 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *   from add_idle_task() until it is retired and deleted. A group is its
  *   owner's, added before its streams and removed after them; one seek at a
  *   time per group, the next after seekFinished(group).
+ * - Writers leave io by themselves. An end set (end_inputs()) makes each of
+ *   its writers due at once, as if the audio thread ticked: its last step
+ *   writes what is left, closes the file and reports done, and the scheduler
+ *   takes it out and answers the set with it in finished. A write error ends
+ *   no writer by itself: its failure closure (on_write_failure()) runs on
+ *   the GUI thread before any answer that names the writer, and the owner
+ *   ends that take through its normal stop route.
+ * - The one answer that does not go through the messenger: seekFinished(group),
+ *   a queued Qt signal from the scheduler thread, until the transport
+ *   refactor gives the transport one owner in the audio thread.
+ * - Exceptions to the asynchronous removal, until their tasks: the blocking
+ *   remove_stream() in ~TAudioClip and ~TSheet (T131, clips are not freed
+ *   yet), and TRecordingSession::close(), which takes running writers out
+ *   with a blocking remove_stream() at a project close (T177: a close while
+ *   takes finish loses their last, unwritten part).
  * - Threads: each public function names its thread on its first comment
  *   line. The owner's thread is the GUI thread. The audio thread calls only
  *   tick() and its group's transport and seek (TIOGroup), and never blocks.

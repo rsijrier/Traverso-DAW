@@ -306,7 +306,7 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
         }
     }
 
-    // Wakes the messenger's worker thread, which runs the callbacks of
+    // Wakes the messenger's delivery thread, which runs the callbacks of
     // the changes applied this cycle. The GUI follows the transport with
     // TFrameClock, not with an event per cycle
     tsmp().post_from_audio_thread(TRealTimeMessage{});

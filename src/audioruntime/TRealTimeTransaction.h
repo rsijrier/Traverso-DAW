@@ -28,7 +28,7 @@ class TRealTimeTransaction;
  *     (TRealTimePublishable::create_change());
  *   - applied in the audio thread, at the start of a cycle
  *     (apply_in_audio_thread());
- *   - deleted in the messenger's worker thread, after the audio thread
+ *   - deleted in the messenger's delivery thread, after the audio thread
  *     applied the whole batch (the batch's afterApplied,
  *     TRealTimeMessage). So a change may own memory that has to
  *     be freed once the audio thread no longer uses it.
@@ -147,6 +147,24 @@ private:
  * thread runs from the start of the application until its end (Traverso
  * starts the dummy driver, TAudioDevice falls back to it), and while the
  * audio device switches drivers the next driver's thread applies it.
+ *
+ * What callers may rely on (a redesign keeps this):
+ *   - One transaction is one message: the audio thread applies all its
+ *     changes in one cycle, together; nothing rolls back.
+ *   - A transaction opened while another is open joins it; only the
+ *     outermost one is posted, with the changes and the after_applied()
+ *     hops of every transaction that joined it.
+ *   - after_applied(): one destination per call, an io transaction or an
+ *     owner; several calls on one transaction are fine. Every hop goes
+ *     after the audio thread applied the transaction, in the order of the
+ *     calls; a transaction with hops and no changes still waits one cycle.
+ *   - An owner's hop runs once, on the GUI thread, and not at all when the
+ *     owner went. An io hop reaches its scheduler's inbox only after the
+ *     transaction was applied.
+ *   - A change's destructor only frees; no continuation runs from it.
+ *   - Nothing is left unapplied at the end: the owner waits until the audio
+ *     thread applied everything before the device's shutdown (~Traverso()),
+ *     and the messenger's stop() asserts it.
  */
 class TRealTimeTransaction
 {

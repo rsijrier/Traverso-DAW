@@ -96,7 +96,7 @@ Traverso::~Traverso()
     m_messenger->wait_until_applied();
     audiodevice().shutdown();
     m_scheduler.reset();
-    TLOG_I("app", "the messenger's worker stops");
+    TLOG_I("app", "the messenger's delivery thread stops");
     m_messenger->stop();
     // Before the log stops (main())
     TLOG_I("mq", "dropped real time events in this session: {}", m_messenger->dropped_messages_in_session());

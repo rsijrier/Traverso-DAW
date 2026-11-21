@@ -7,9 +7,9 @@
 // once): the argument says which.
 //   running: work committed, then wait_until_applied() as the owner does
 //            (~Traverso()): stop() finds nothing left, its after-applied work
-//            ran, and the worker ends at once.
+//            ran, and the delivery thread ends at once.
 //   idle:    the audio thread runs, nothing is underway: stop() wakes the
-//            worker and it ends at once.
+//            delivery thread and it ends at once.
 //   switch:  a post during a driver switch, while no audio thread runs, is
 //            applied by the next driver.
 //   dead:    the death test of the precondition (debug build): a child

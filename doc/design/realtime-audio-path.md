@@ -154,7 +154,7 @@ let go of something. For example: taking a removed clip's stream out of the
 io scheduler, ending a writer's input, freeing what the audio thread used.
 
 The mechanism exists; use it. Do not build a second one. Pattern name:
-Hoppy (the round trip GUI, audio thread, worker, and back to the GUI or on
+Hoppy (the round trip GUI, audio thread, delivery thread, and back to the GUI or on
 to an io-scheduler). Versions that went because of this:
 `TRealTimeTransaction::after_applied()` (T138, built 2026-11-14, removed
 2026-11-15), a `when_applied()` (proposed 2026-11-16), a member box per
@@ -171,9 +171,9 @@ A message goes one of two ways:
 Until 2026-11-17 `afterApplied` was named `guiCallback` (and
 `post_from_audio_thread()` `post_to_gui_thread()`), which misled readers and
 agents: it does not run in the GUI thread. Which thread runs it, an
-implementation fact: the queue's worker thread.
+implementation fact: the messenger's delivery thread.
 
-Why "after" holds: the queues are first in, first out. The worker gets a
+Why "after" holds: the queues are first in, first out. The delivery thread gets a
 message only after the audio thread ran it, in the order of posting.
 
 Inside a `TRealTimeTransaction`: `after_applied()`, one hop per call, to io
@@ -191,7 +191,7 @@ tests only.
 After the transaction closed: a plain message whose `afterApplied` does the
 work (request, signal, continue, as `TSheet`'s `transportStopped`).
 
-What the worker may do: free plain memory, emit a signal or make a queued
+What the delivery thread may do: free plain memory, emit a signal or make a queued
 call to a GUI object, and call a function documented as "any thread". It never calls GUI or model functions itself, and never deletes a
 QObject of the GUI thread.
 
@@ -205,12 +205,12 @@ object on its own gets an assert.
 The rules:
 - Never post a message of your own while a `TRealTimeTransaction` is open: only
   the outermost commit posts, later, so the message would overtake the batch.
-- `afterApplied` can be dropped, in theory: when the worker's queue is
+- `afterApplied` can be dropped, in theory: when the delivery thread's queue is
   full, the audio thread drops it rather than wait, and counts it
   (`messengerOverflowDetected()`). Then the batch's changes are not deleted and
-  their work does not run. In practice not: the worker would have to stall
+  their work does not run. In practice not: the delivery thread would have to stall
   for seconds. Waiting instead would make the audio thread wait for the
-  worker.
+  delivery thread.
 
 Tested in `tests/audioruntime/test_message_order.cpp` and
 `tests/audioruntime/test_after_real_time.cpp`.
