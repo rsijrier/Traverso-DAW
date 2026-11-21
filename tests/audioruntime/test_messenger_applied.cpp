@@ -5,9 +5,10 @@
 // device: a test thread applies the GUI's messages as the audio thread does,
 // but without a device's cycle and the cycle's own post, so nothing is
 // delivered. A message without afterApplied gives no reply either: only the
-// rise of the applied count wakes the waiter (the delivery round signals it
-// then). Without that, wait_until_applied() sleeps for ever: a watchdog of
-// 10 seconds ends the test as failed.
+// rise of the applied count wakes the waiter (the audio side wakes the
+// delivery thread after it applied, and that round signals the waiter).
+// Without that, wait_until_applied() sleeps for ever: a watchdog of 10
+// seconds ends the test as failed.
 
 #include "TRealTimeMessenger.h"
 

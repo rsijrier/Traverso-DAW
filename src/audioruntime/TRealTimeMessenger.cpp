@@ -180,9 +180,10 @@ uint64_t TRealTimeMessenger::messages_not_applied() const
 void TRealTimeMessenger::run_last_round()
 {
     // Everything posted before stop() is applied by the audio thread's next
-    // cycle, when one runs: at most 50 ms for it. Its post every cycle wakes
-    // this thread; the release of the applied count orders the returned
-    // messages before it. Nothing underway: no wait
+    // cycle, when one runs: at most 50 ms for it. The audio thread wakes this
+    // thread after it applied messages, and with its post every cycle; the
+    // release of the applied count orders the returned messages before it.
+    // Nothing underway: no wait
     const uint64_t target = m_stopTarget.load(std::memory_order_relaxed);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
     while (m_appliedByAudioThread.load(std::memory_order_acquire) < target) {
@@ -265,6 +266,11 @@ void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
         // audio thread is its only writer
         m_appliedByAudioThread.store(m_appliedByAudioThread.load(std::memory_order_relaxed) + uint64_t(messages),
                                      std::memory_order_release);
+        // The delivery thread's wake, after the count: its round sees the
+        // rise and wakes wait_until_applied(), also when nothing came to
+        // deliver and the cycle made no post. Real-time safe by its type
+        // (TThreadWake)
+        m_workerWake.signal();
         const uint64_t nanoseconds = TClock::now_nanoseconds() - start;
         // The audio thread is their only writer: a load and a store
         const auto raise = [](auto& maximum, auto value) T_REALTIME_SAFE {
@@ -344,9 +350,10 @@ void TRealTimeMessenger::wait_until_applied()
     if (!m_worker) {
         return;
     }
-    // Only the GUI thread posts. The delivery thread's round signals the wake
-    // when the audio thread's applied count rose since its last round, also
-    // for a message without afterApplied (no reply, nothing delivered)
+    // Only the GUI thread posts. The audio thread wakes the delivery thread
+    // after it raised the applied count (apply_posted_messages()); that round
+    // signals this wake because the count rose, also for a message without
+    // afterApplied (no reply, nothing delivered)
     const uint64_t target = m_postedToAudioThread.load(std::memory_order_relaxed);
     while (m_appliedByAudioThread.load(std::memory_order_acquire) < target) {
         m_deliveredWake.wait_and_take_all();

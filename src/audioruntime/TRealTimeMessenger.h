@@ -199,9 +199,11 @@ public:
     void wait_until_delivered();
     // GUI thread. Blocks until the audio thread applied every message the
     // GUI posted up to now: after a removal it no longer reaches what it
-    // took out. Woken by the delivery thread's round once the applied count
-    // rose (the wake of wait_until_delivered()), also for a message without
-    // afterApplied. No timeout: the
+    // took out. The audio thread wakes the delivery thread once it applied
+    // messages; that round signals the wake of wait_until_delivered() because
+    // the applied count rose, also for a message without afterApplied. Neither
+    // the cycle's own post nor the delivery thread's 50 ms deadline is needed.
+    // No timeout: the
     // audio thread always runs (the Dummy driver, or the next driver during
     // a switch). After stop() it returns at once, as wait_until_delivered()
     void wait_until_applied();
