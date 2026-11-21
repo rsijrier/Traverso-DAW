@@ -53,7 +53,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TIOScheduler.h"
 #include "TBufferedAudioStreamReader.h"
 #include "TResamplerSettings.h"
-#include "TBufferedAudioStreamWriter.h"
 #include "TAudioClipManager.h"
 #include "TRealTimeMessenger.h"
 #include "TSelectionService.h"
@@ -1188,15 +1187,6 @@ void TSheet::remove_audio_source_from_diskio(TBufferedAudioStreamReader *source)
     // Once the scheduler let go of it
     m_ioScheduler->remove_stream(source);
     delete source;
-}
-
-void TSheet::add_audio_source_to_diskio(TBufferedAudioStreamWriter *source) const {
-    m_ioScheduler->add_stream(source);
-}
-
-void TSheet::remove_audio_source_from_diskio(TBufferedAudioStreamWriter *source) const {
-    // Returns once the scheduler let go of it; its recorder deletes it
-    m_ioScheduler->remove_stream(source);
 }
 
 int TSheet::get_read_lowest_buffer_fill()

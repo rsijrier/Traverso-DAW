@@ -37,7 +37,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 class TProject;
 class TAudioTrack;
 class TBufferedAudioStreamReader;
-class TBufferedAudioStreamWriter;
 class TAudioClip;
 class TRecordingSession;
 struct TRecordingServices;
@@ -99,8 +98,6 @@ public:
     void post_process_peaks(std::shared_ptr<TPeakStream> recorded);
     void add_audio_source_to_diskio(TBufferedAudioStreamReader *source) const;
     void remove_audio_source_from_diskio(TBufferedAudioStreamReader *source) const;
-    void add_audio_source_to_diskio(TBufferedAudioStreamWriter *source) const;
-    void remove_audio_source_from_diskio(TBufferedAudioStreamWriter *source) const;
 
     // GUI thread, one caller (the meters, SystemResources). Each read
     // starts the next measurement: read each once per refresh

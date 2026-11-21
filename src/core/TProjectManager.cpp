@@ -434,24 +434,6 @@ void TProjectManager::exit_without_questions()
     exit();
 }
 
-void TProjectManager::scheduled_for_deletion( TSheet * sheet )
-{
-	PENTER;
-	m_deletionSheetList.append(sheet);
-}
-
-void TProjectManager::delete_sheet( TSheet * sheet )
-{
-	PENTER;
-	m_deletionSheetList.removeAll(sheet);
-	delete sheet;
-	
-	if (m_deletionSheetList.isEmpty() && m_exitInProgress) {
-		QApplication::exit();
-	}
-		
-}
-
 int TProjectManager::rename_project_dir(const QString & olddir, const QString & newdir)
 {
 	QDir dir(olddir);

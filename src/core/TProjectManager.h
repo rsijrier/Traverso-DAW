@@ -30,7 +30,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 
 class TProject;
-class TSheet;
 class TCommand;
 class TResourcesManager;
 class QFileSystemWatcher;
@@ -53,8 +52,6 @@ public:
     int create_projectfilebackup_dir(const QString& rootDir);
     int remove_project(const QString& title);
 
-    void scheduled_for_deletion(TSheet* sheet);
-    void delete_sheet(TSheet* sheet);
     void set_current_project_dir(const QString& path);
     void add_valid_project_path(const QString& path);
     void remove_wrong_project_path(const QString& path);
@@ -96,7 +93,6 @@ private:
 
     TProject*        m_currentProject;
     TTransport*     m_transport;
-    QList<TSheet*>	m_deletionSheetList;
     bool		m_exitInProgress;
     bool		m_closeWithoutQuestions{false};
     QStringList	m_projectDirs;
