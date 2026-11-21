@@ -8,7 +8,6 @@
 #include "TAudioDevice.h"
 #include "TRealTimeMessenger.h"
 #include "TLog.h"
-#include "TThreadWake.h"
 
 #include <QCoreApplication>
 #include <QMetaObject>
@@ -66,18 +65,14 @@ struct TRealTimeChangeBatch
 
     // Delivery thread, after the audio thread applied the batch: each hop to
     // its one destination. An io hop's request goes into its scheduler's
-    // inbox (the delivery thread's queue there, its one producer). A waiter's
-    // count is raised, then its wake signalled. An owner's closure goes to
-    // the messenger, on the GUI thread, as the io answers do
+    // inbox (the delivery thread's queue there, its one producer). An owner's
+    // closure goes to the messenger, on the GUI thread, as the io answers do
     // (deliver_from_io()): it checks its owner's QPointer there
     static void deliver(std::vector<TRealTimeTransaction::AfterApplied>& afterApplied)
     {
         for (TRealTimeTransaction::AfterApplied& next : afterApplied) {
             if (next.handOver.request) {
                 next.handOver.inbox->post_from_delivery_thread(next.handOver.request);
-            } else if (next.done) {
-                next.done->fetch_add(1, std::memory_order_release);
-                next.wake->signal();
             } else {
                 QMetaObject::invokeMethod(&tsmp(), std::move(next.closure), Qt::QueuedConnection);
             }
@@ -199,11 +194,6 @@ void TRealTimeTransaction::after_applied(QObject* owner, std::function<void()> c
                 closure();
             }
         }});
-}
-
-void TRealTimeTransaction::after_applied(std::atomic<std::uint64_t>& done, TThreadWake& wake)
-{
-    outermost()->m_afterApplied.push_back(AfterApplied{.handOver = {}, .closure = {}, .done = &done, .wake = &wake});
 }
 
 void TRealTimeTransaction::commit()

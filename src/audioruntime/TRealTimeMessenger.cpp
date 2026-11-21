@@ -309,7 +309,11 @@ void TRealTimeMessenger::deliver_from_audio_thread()
                                          std::memory_order_release);
         delivered = true;
     }
-    if (delivered) {
+    // The waiters of wait_until_delivered() and wait_until_applied(): after
+    // a delivery, or when the audio thread applied more since the last round
+    const uint64_t applied = m_appliedByAudioThread.load(std::memory_order_acquire);
+    if (delivered || applied != m_appliedSeenByDelivery) {
+        m_appliedSeenByDelivery = applied;
         m_deliveredWake.signal();
     }
 }
@@ -330,6 +334,21 @@ void TRealTimeMessenger::wait_until_delivered()
     const uint64_t target = m_pushedByAudioThread.load(std::memory_order_acquire);
     m_workerWake.signal();
     while (m_deliveredFromAudioThread.load(std::memory_order_acquire) < target) {
+        m_deliveredWake.wait_and_take_all();
+    }
+}
+
+void TRealTimeMessenger::wait_until_applied()
+{
+    Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::wait_until_applied", "not on the GUI thread");
+    if (!m_worker) {
+        return;
+    }
+    // Only the GUI thread posts. The delivery thread's round signals the wake
+    // when the audio thread's applied count rose since its last round, also
+    // for a message without afterApplied (no reply, nothing delivered)
+    const uint64_t target = m_postedToAudioThread.load(std::memory_order_relaxed);
+    while (m_appliedByAudioThread.load(std::memory_order_acquire) < target) {
         m_deliveredWake.wait_and_take_all();
     }
 }

@@ -197,6 +197,14 @@ public:
     // thread. After stop() it returns at once: the last round delivered
     // everything, and no thread reads an object any more
     void wait_until_delivered();
+    // GUI thread. Blocks until the audio thread applied every message the
+    // GUI posted up to now: after a removal it no longer reaches what it
+    // took out. Woken by the delivery thread's round once the applied count
+    // rose (the wake of wait_until_delivered()), also for a message without
+    // afterApplied. No timeout: the
+    // audio thread always runs (the Dummy driver, or the next driver during
+    // a switch). After stop() it returns at once, as wait_until_delivered()
+    void wait_until_applied();
 
     // Audio thread, or a driver's thread. Signal, a signal without arguments
     // of Sender (or of a base), is emitted on sender's thread (the GUI's),
@@ -237,6 +245,9 @@ private:
     friend class TAudioDevice;
     friend class TRealTimeMessengerWorker;
     friend struct TRealTimeChangeBatch;
+    // Tests only: a test thread applies as the audio thread, without a
+    // device's cycle and its own post (test_messenger_applied.cpp)
+    friend struct TRealTimeMessengerTestAccess;
 
     void apply_posted_messages() T_REALTIME_SAFE;
     // Audio thread, inside apply_posted_messages(): a transaction's batch was
@@ -279,10 +290,15 @@ private:
     // (wait_until_delivered())
     std::atomic<uint64_t> m_pushedByAudioThread{0};
     std::atomic<uint64_t> m_deliveredFromAudioThread{0};
-    // The GUI thread's wake in wait_until_delivered(), its one waiter: the
-    // delivery thread signals it after each round in which
-    // m_deliveredFromAudioThread rose
+    // The GUI thread's wake in wait_until_delivered() and
+    // wait_until_applied(), one waiter at a time (both on the GUI thread):
+    // the delivery thread signals it after each round in which
+    // m_deliveredFromAudioThread or m_appliedByAudioThread rose
     TThreadWake m_deliveredWake;
+    // The applied count the delivery thread saw at its last round: a rise
+    // wakes wait_until_applied() also when nothing was delivered (a message
+    // without afterApplied gives no reply). Delivery thread only
+    uint64_t m_appliedSeenByDelivery{0};
 
     // The audio thread's count in the cycle it applies (count_applied_batch())
     int m_cycleTransactions{0};

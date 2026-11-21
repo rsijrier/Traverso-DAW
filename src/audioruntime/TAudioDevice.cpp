@@ -915,21 +915,15 @@ void TAudioDevice::remove_client( TAudioDeviceClient * client )
     Q_ASSERT_X(!TRealTimeTransaction::is_open(), "TAudioDevice::remove_client",
                "a client cannot be removed inside a TRealTimeTransaction");
 
-    const std::uint64_t target = ++m_clientRemovalsPosted;
     {
         TRealTimeTransaction transaction;
         m_clients.remove(client, transaction);
-        transaction.after_applied(m_clientRemovalsDone, m_clientRemoved);
     }
 
     // The owner deletes the client after this (a closed project deletes
-    // itself), so the audio thread must be done with it: its own removal's
-    // hop raises the count once the audio thread applied it. An event, no
-    // timeout. Removals are applied and delivered in the order they were
-    // posted, so the count reaches each target in turn
-    while (m_clientRemovalsDone.load(std::memory_order_acquire) < target) {
-        m_clientRemoved.wait_and_take_all();
-    }
+    // itself), so the audio thread must be done with it: the messenger's
+    // count of what it applied reaches the removal, an event, no timeout
+    tsmp().wait_until_applied();
     // And the delivery thread: what the audio thread made for the client's
     // objects before it let go of them (a sheet's posts) is delivered first,
     // in the order it was made, so it never reads an object that is gone

@@ -9,15 +9,12 @@
 
 #include "TIOMessages.h"
 #include "TRealTime.h"
-#include <atomic>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
 
 class QObject;
-class TThreadWake;
 
 class TRealTimeTransaction;
 
@@ -192,12 +189,6 @@ public:
     // pointer to the owner, and an owner deleted after the commit is never
     // reached: its closure does not run
     void after_applied(QObject* owner, std::function<void()> closure);
-    // To a waiter: the delivery thread raises done by one (release), then
-    // signals wake. No domain code, no Qt call. done and wake: borrowed until
-    // the waiter saw done raised; members of an object that outlives its
-    // waits (TAudioDevice for remove_client()), so a signal() still running
-    // after the waiter woke touches live memory
-    void after_applied(std::atomic<std::uint64_t>& done, TThreadWake& wake);
 
 private:
     friend class TRealTimePublishable;
@@ -211,14 +202,12 @@ private:
 
     TRealTimeTransaction* outermost();
 
-    // One hop of after_applied(): to io (handOver), to an owner (closure,
-    // wrapped with the owner's QPointer), or to a waiter (done and wake)
+    // One hop of after_applied(): to io (handOver), or to an owner (closure,
+    // wrapped with the owner's QPointer)
     struct AfterApplied
     {
         TIOHandOver handOver;
         std::function<void()> closure;
-        std::atomic<std::uint64_t>* done{nullptr};
-        TThreadWake* wake{nullptr};
     };
 
     TRealTimeTransaction*            m_outer{nullptr};
