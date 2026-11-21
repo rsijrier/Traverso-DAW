@@ -16,6 +16,8 @@
 //     closure does not run, and nothing touches the owner (ASan in the night
 //     run).
 //   - Only an rvalue converts: after_applied(ioTransaction) does not compile.
+//   - An owner's hops run once each, in the order of the calls and of the
+//     commits (moved from the after real-time box's test, step 7b).
 //   - TRealTimeMessenger::wait_until_applied() returns once the audio
 //     thread applied what was posted, as TAudioDevice::remove_client() uses it.
 
@@ -29,12 +31,15 @@
 #include "TRealTimeTransaction.h"
 
 #include <QCoreApplication>
+#include <QEventLoop>
+#include <QTimer>
 #include <QElapsedTimer>
 #include <QThread>
 
 #include <atomic>
 #include <cstdio>
 #include <memory>
+#include <vector>
 #include <type_traits>
 
 static int failures = 0;
@@ -209,6 +214,30 @@ int main(int argc, char** argv)
         gone.reset();
         check(wait_for(app, [&] { return laterRan; }), "owner gone: the hops were delivered");
         check(!goneRan, "owner gone: its closure did not run");
+    }
+
+    // An owner's hops: once each, in the order of the calls, also over two
+    // transactions. The last one ends the event loop; the deadline only says
+    // that the event did not come
+    {
+        std::vector<int> order;
+        QEventLoop loop;
+        QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+        {
+            TRealTimeTransaction transaction;
+            transaction.after_applied(&owner, [&order] { order.push_back(1); });
+            transaction.after_applied(&owner, [&order] { order.push_back(2); });
+            transaction.after_applied(&owner, [&order] { order.push_back(3); });
+        }
+        {
+            TRealTimeTransaction second;
+            second.after_applied(&owner, [&order, &loop] {
+                order.push_back(4);
+                loop.quit();
+            });
+        }
+        loop.exec();
+        check(order == std::vector<int>({1, 2, 3, 4}), "call order: each hop once, in the order of the calls and of the commits");
     }
 
     // Waiting until the audio thread applied a transaction

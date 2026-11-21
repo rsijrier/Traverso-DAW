@@ -60,13 +60,6 @@ add_executable(traverso_messenger_measure_test test_messenger_measure.cpp)
 target_link_libraries(traverso_messenger_measure_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME messenger_measure COMMAND traverso_messenger_measure_test)
 
-# Headless test of the after real-time box: the work runs once, after the
-# audio thread applied the transaction, also from a nested transaction; the
-# io form runs in the worker
-add_executable(traverso_after_real_time_test test_after_real_time.cpp)
-target_link_libraries(traverso_after_real_time_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
-add_test(NAME after_real_time COMMAND traverso_after_real_time_test)
-
 # The messenger's stop() at the application's end: with a running audio
 # thread it drains, without one (the watchdog says so) it stops at once
 add_executable(traverso_messenger_stop_test test_messenger_stop.cpp)

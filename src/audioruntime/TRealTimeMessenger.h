@@ -43,9 +43,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *     (post_from_audio_thread()).
  * afterApplied is the last hop of a message. It is how Traverso says "once
  * the audio thread applied it" or "once the audio thread let go of it".
- * Inside a transaction, say it with TRtAfterRealTime::add() or
- * TRtAfterRealTime::add_io() (TRtAfterRealTime.h); do not build a second
- * mechanism for it (doc/design/realtime-audio-path.md, 2.3).
+ * Inside a transaction, say it with TRealTimeTransaction::after_applied();
+ * do not build a second mechanism for it (doc/design/realtime-audio-path.md,
+ * 2.3).
  *
  * Which thread runs what (an implementation fact, not a promise of the
  * names):
@@ -62,7 +62,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *     the audio thread and out of the GUI thread;
  *   - emit a signal, or make a queued call (QMetaObject::invokeMethod with
  *     Qt::QueuedConnection) to an object in the GUI thread;
- *   - call a function documented as "any thread" (TRtAfterRealTime::add_io()).
+ *   - call a function documented as "any thread".
  *
  * What it must not do:
  *   - call GUI or model functions directly: they belong to the GUI thread;
@@ -127,7 +127,7 @@ public:
      *     queue's worker thread: a TAfterAppliedClosure. It passes through
      *     the audio thread, which may drop it (in theory: a full queue).
      * What afterApplied may and may not do: TRealTimeMessage.
-     * Not while a transaction is open: use TRtAfterRealTime there.
+     * Not while a transaction is open: use its after_applied() there.
      */
     template<typename RTTask, typename AfterAppliedWork = std::nullptr_t>
     void post_rt_task(RTTask&& rtTask, AfterAppliedWork&& afterApplied = nullptr)

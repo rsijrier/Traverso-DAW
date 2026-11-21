@@ -36,11 +36,10 @@ class TRealTimeTransaction;
  * Closed: TRealTimeChange's constructor is private. Only these may make a change:
  *   - TRealTimeSnapshot's SwapChange and TRealTimeAtomic's StoreChange: they do work in the
  *     audio thread.
- *   - The after real-time box's change (TRtAfterRealTimeStep,
- *     TRtAfterRealTime.h): work that waits until the real-time thread is
- *     done. "Once the audio thread let go of it" is said with
- *     TRtAfterRealTime::add() or add_io(), never with a change class of its
- *     own (the Hoppy pattern).
+ * A change's destructor only frees what the audio thread let go of; it runs
+ * no continuation. "Once the audio thread applied it" is said with the
+ * transaction's after_applied(), never with a change class of its own (the
+ * Hoppy pattern).
  * A new change class does not compile. Adding one is Remon's decision: second,
  * third and fourth versions of this mechanism kept being written
  * (a callback list on the transaction, T138, and others) although the comments
@@ -76,7 +75,6 @@ private:
 
     template <class T> friend class TRealTimeSnapshot;
     template <class T> friend class TRealTimeAtomic;
-    friend class TRtAfterRealTimeStep;
     friend class TRealTimeChangeTestAccess;
 };
 
@@ -130,10 +128,9 @@ private:
  * (~TRealTimePublishable()): what it changed is not published.
  *
  * What must follow once the real-time thread applied a transaction (ending a
- * writer's input, freeing what it let go of):
- *   - from inside the transaction: TRtAfterRealTime::add() or
- *     TRtAfterRealTime::add_io() (TRtAfterRealTime.h), the Hoppy pattern.
- *     No change class of your own;
+ * writer's input, telling an owner):
+ *   - from inside the transaction: after_applied(), to io or to an owner,
+ *     the Hoppy pattern. No change class of your own;
  *   - from outside, after the transaction closed: a plain message whose
  *     afterApplied does it; the queue is first in, first out, so it comes
  *     after the batch (TRealTimeMessenger).

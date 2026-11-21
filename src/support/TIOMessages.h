@@ -99,6 +99,9 @@ public:
     std::size_t high_water(Sender sender) const { return queue(sender).high_water(); }
     std::uint64_t failed_pushes(Sender sender) const { return queue(sender).failed_pushes(); }
     std::uint64_t waited_pushes(Sender sender) const { return queue(sender).waited_pushes(); }
+    // Does nothing wait in either queue? Exact only when no sender posts and
+    // the scheduler does not take (the messenger's stop())
+    bool is_empty() const { return m_fromGuiThread.size_approx() == 0 && m_fromDeliveryThread.size_approx() == 0; }
 
 private:
     const TThreadQueue<TIORequest*>& queue(Sender sender) const

@@ -176,27 +176,14 @@ implementation fact: the queue's worker thread.
 Why "after" holds: the queues are first in, first out. The worker gets a
 message only after the audio thread ran it, in the order of posting.
 
-Inside a `TRealTimeTransaction`: the box, `TRtAfterRealTime` (two static
-functions, `TRtAfterRealTime.h`).
-- `TRtAfterRealTime::add(transaction, owner, work)`: work runs in the
-  owner's thread (the GUI), as a queued call to the owner, once the
-  real-time thread applied the batch.
-- `TRtAfterRealTime::add_io(transaction, items, &Item::function)`: the
-  worker calls the function of each item, once the real-time thread applied
-  the batch. Only for functions documented as "any thread". No stop in the
-  GUI: such work does not wait for the GUI event loop. A member function,
-  not a free lambda, so no GUI code ends up in the worker.
-- Each call makes a small publishable on the heap that joins the
-  transaction; at the commit it hands its work to its change and deletes
-  itself. The change does nothing in the real-time thread and runs the work
-  when the worker deletes it.
-- No user: `TRecordingSession` ends its writers' inputs with an end set
-  (`TIOTransaction::end_input()` moved into `after_applied()`); the box
-  goes in step 7b of rebuild phase A.
+Inside a `TRealTimeTransaction`: `after_applied()`, one hop per call, to io
+(an io transaction, moved in) or to an owner (a closure, run on the GUI
+thread unless the owner is gone). The batch's changes only free what the
+audio thread let go of; none runs a continuation. The box that did this
+before, `TRtAfterRealTime`, went in step 7b of rebuild phase A.
 
 `TRealTimeChange` is closed: its constructor is private, and only `TRealTimeSnapshot`
-(`SwapChange`), `TRealTimeAtomic` (`StoreChange`) and the box's change
-(`TRtAfterRealTimeStep`) may make one. A new change class does not compile;
+(`SwapChange`) and `TRealTimeAtomic` (`StoreChange`) may make one. A new change class does not compile;
 adding one is Remon's decision. The tests reach it through
 `TRealTimeChangeTestAccess`, declared in `TRealTimeTransaction.h` and defined in the
 tests only.

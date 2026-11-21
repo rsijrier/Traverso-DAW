@@ -17,7 +17,6 @@
 #include "TAudioDevice.h"
 #include "TAudioDeviceSetup.h"
 #include "TRealTimeMessenger.h"
-#include "TRtAfterRealTime.h"
 #include "TRealTimeTransaction.h"
 
 #include <QCoreApplication>
@@ -27,7 +26,6 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
-#include <vector>
 
 static int failures = 0;
 
@@ -39,7 +37,7 @@ static void check(bool ok, const char* what)
     }
 }
 
-// An item of the io form: counts that its function ran
+// Counts that its owner's closure ran (after_applied(owner, closure))
 struct Item
 {
     std::atomic<int> calls{0};
@@ -64,13 +62,14 @@ int main(int argc, char** argv)
     QThread::msleep(100);
 
     Item item;
+    QObject owner;
     if (dead) {
         // No audio thread any more: nothing applies the transaction below
         device.shutdown();
     }
     if (!idle) {
         TRealTimeTransaction transaction;
-        TRtAfterRealTime::add_io(transaction, std::vector<Item*>{&item}, &Item::end);
+        transaction.after_applied(&owner, [&item]() { item.end(); });
     } else {
         // Nothing underway: what an earlier post brought has come back
         QThread::msleep(50);
@@ -80,6 +79,9 @@ int main(int argc, char** argv)
     timer.start();
     tsmp().stop();
     const qint64 elapsed = timer.elapsed();
+    // The owner's closure reaches the GUI thread as a queued call to the
+    // messenger: it runs here
+    app.processEvents();
     std::printf("stop() took %lld ms\n", static_cast<long long>(elapsed));
 
     if (dead) {

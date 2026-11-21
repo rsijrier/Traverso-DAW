@@ -20,7 +20,9 @@
 static TRealTimeTransaction* s_current = nullptr;
 
 // All changes of one transaction. Applied in the audio thread, deleted in the
-// messenger's worker thread, which frees what the changes own.
+// delivery thread once the audio thread applied them: the changes free what
+// the audio thread let go of, and none runs a continuation (that is what
+// after_applied() is for)
 struct TRealTimeChangeBatch
 {
     std::vector<std::unique_ptr<TRealTimeChange>> changes;
@@ -29,19 +31,6 @@ struct TRealTimeChangeBatch
     std::vector<TRealTimeTransaction::AfterApplied> afterApplied;
     std::chrono::nanoseconds              applyDuration{0};
     cycle_t                               cycle{0};
-
-    // Messenger worker thread, after real-time. Front to back, in the
-    // order the publishables joined the transaction: a change's destructor
-    // runs its after real-time work (TRtAfterRealTimeStep), and that work
-    // runs in the order it was added. Not left to std::vector: the standard
-    // leaves the order in which it destroys its elements open (libc++
-    // destroys back to front)
-    ~TRealTimeChangeBatch()
-    {
-        for (std::unique_ptr<TRealTimeChange>& change : changes) {
-            change.reset();
-        }
-    }
 
     void apply_in_audio_thread() T_REALTIME_SAFE
     {
@@ -207,10 +196,9 @@ void TRealTimeTransaction::commit()
     batch->afterApplied = std::move(m_afterApplied);
     batch->changes.reserve(m_toPublish.size());
 
-    // Once per publishable, and its pointer is not touched after: a
-    // publishable may delete itself in create_change()
-    // (TRtAfterRealTimeWork). Its withdraw() leaves this list alone, because
-    // ~TRealTimeTransaction() reset the open transaction before it commits
+    // Once per publishable. A publishable destroyed meanwhile left the list
+    // (withdraw()); ~TRealTimeTransaction() reset the open transaction before
+    // it commits, so a withdraw() now leaves this list alone
     for (TRealTimePublishable* publishable : std::as_const(m_toPublish)) {
         batch->changes.push_back(publishable->create_change());
     }
@@ -225,9 +213,9 @@ void TRealTimeTransaction::commit()
     tsmp().post_rt_task(
         [batch]() T_REALTIME_SAFE { batch->apply_in_audio_thread(); },
         [batch]() {
-            // Worker thread, after the audio thread applied the changes. The
-            // batch's changes go first, with the after real-time work they
-            // hold (TRtAfterRealTime), then the hops of after_applied()
+            // Delivery thread, after the audio thread applied the changes. The
+            // batch's changes are freed first, then the hops of
+            // after_applied() are carried
             if (!batch->changes.empty()) {
                 batch->report();
             }

@@ -88,11 +88,16 @@ void TRealTimeMessenger::stop()
     delete m_worker;
     m_worker = nullptr;
 
+    // Nothing waits in the io inbox: the scheduler went before this and took
+    // what was left (~TIOScheduler()); after the device's shutdown, which
+    // waited for the delivery, nobody posts to it (the owner's order,
+    // ~Traverso())
+    Q_ASSERT_X(m_ioInbox.is_empty(), "TRealTimeMessenger::stop", "requests left in the io inbox");
+
     // Posted, but never applied within the last round's wait (no audio
     // thread: the application's owner shuts the device down before this,
     // ~Traverso(); or one that did not run a cycle in time): their
-    // afterApplied never runs. They stay in the queue, not freed: freeing a
-    // transaction's batch runs its after real-time work today
+    // afterApplied never runs. They stay in the queue, not freed
     const uint64_t neverApplied = messages_not_applied();
     if (neverApplied > 0) {
         TLOG_W("mq", "at the stop, {} messages to the audio thread were not applied: their callbacks do not run, "
