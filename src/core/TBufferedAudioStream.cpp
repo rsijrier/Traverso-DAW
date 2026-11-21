@@ -88,6 +88,18 @@ void TBufferedAudioStream::prepare_ring_buffers(nframes_t bufferSize)
         }
     }
 
+    // The contract of the free. A stream's old rings are freed only here, and
+    // for a reader only in its song's seek step (step(), info.sampleRateChanged:
+    // the scheduler sets it only in a seek, TIOScheduler::step_info()); a
+    // writer never gets here with rings, it has no seek. Nobody reads them
+    // then because the song's one reader, the audio thread, reads no clip
+    // while the song seeks: TSheet::process() returns before its clips while
+    // is_seeking(), from the seek's request (TSheet::rt_inititate_seek(), on
+    // the audio thread) until seek_finished() after seekFinished. The status
+    // set below is no handshake: a reader that only looks at it can be inside
+    // a read when the rings go. A second reader of a ring outside
+    // TSheet::process() must keep the same rule, or it reads freed memory
+    // (tests/streams/test_stream_rings.cpp, with its control mode)
     m_bufferstatus.set_sync_status(TBufferedAudioStreamStatus::QUEUE_ABOUT_TO_BE_DELETED);
 
     delete_queue_buffers();
