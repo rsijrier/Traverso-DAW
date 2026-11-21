@@ -129,12 +129,12 @@ public:
      * What afterApplied may and may not do: TRealTimeMessage.
      * Not while a transaction is open: use TRtAfterRealTime there.
      */
-    template<typename RTTask, typename AfterApplied = std::nullptr_t>
-    void post_rt_task(RTTask&& rtTask, AfterApplied&& afterApplied = nullptr)
+    template<typename RTTask, typename AfterAppliedWork = std::nullptr_t>
+    void post_rt_task(RTTask&& rtTask, AfterAppliedWork&& afterApplied = nullptr)
     {
         TRealTimeMessage message{};
         message.rtTask = TRealTimeClosure(std::forward<RTTask>(rtTask));
-        message.afterApplied = TAfterAppliedClosure(std::forward<AfterApplied>(afterApplied));
+        message.afterApplied = TAfterAppliedClosure(std::forward<AfterAppliedWork>(afterApplied));
         post_from_gui_thread(std::move(message));
     }
 
