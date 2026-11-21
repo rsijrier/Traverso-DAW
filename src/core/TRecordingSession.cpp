@@ -23,7 +23,7 @@ TRecordingSession::TRecordingSession(TRecordingServices services, QObject* paren
 {
     Q_ASSERT(m_services.ioScheduler && m_services.ioGroup && m_services.peakBuilds);
     Q_ASSERT(m_services.prepareTake && m_services.startTake && m_services.stopTake);
-    Q_ASSERT(m_services.addTakes && m_services.save && m_services.inform);
+    Q_ASSERT(m_services.addTakes && m_services.inform);
 }
 
 TRecordingSession::~TRecordingSession() = default;
@@ -248,10 +248,11 @@ void TRecordingSession::finish_take(const TIOStream* writer)
         TLOG_I("recording", "take {} got no frames", finished->name().toStdString());
     }
 
+    // The project is saved when no sheet has takes left (TProjectManager::
+    // current_project_takes_changed(), on the signal below): after the take
+    // became playable
     if (m_running.empty()) {
         m_services.ioGroup->set_recording(false);
-        // Every clip has its source and length now
-        m_services.save();
     }
 
     recorder->file_opened();

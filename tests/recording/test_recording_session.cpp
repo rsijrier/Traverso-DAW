@@ -245,7 +245,6 @@ struct Seen
     int addSteps{0};
     int addedClips{0};
     int stepRedos{0};
-    int saves{0};
     int nextClip{0};
     int recordersDestroyed{0};
 };
@@ -382,7 +381,6 @@ int main(int argc, char** argv)
             seen.addedClips += int(clips.size());
             undoStack.push(new CountingStep(seen.stepRedos));
         },
-        .save = [&]() { ++seen.saves; },
         .inform = [&](const QString& message) { seen.messages << message; },
         .clipCreator = TTakeClipCreator{
             .makeSource = [&](const QString&, const QString&, uint) {
@@ -426,7 +424,10 @@ int main(int argc, char** argv)
     int mark = audio.cycles.load();
     check(wait_for(app, scheduler, audio.cycleWake, [&] { return audio.cycles.load() > mark + 10; }), "cycles record");
 
-    // The stop: every file finished, one undo step, saved, the takes deleted
+    // The stop: every file finished, one undo step, the takes deleted; the
+    // last takesChanged() has no takes (the project's autosave follows it,
+    // TProjectManager::current_project_takes_changed(); the session does not
+    // save)
     seen.order.clear();
     QPointer<TAudioRecorder> lastA = audio.recorderA.gui_value();
     QPointer<TAudioRecorder> lastB = audio.recorderB.gui_value();
@@ -438,18 +439,16 @@ int main(int argc, char** argv)
     check(takesSeen.size() == 3, "takesChanged(): for the start and the two files written");
     check(!takesSeen.empty() && !takesSeen.back().first && takesSeen.back().second == 1,
           "stop: the last takesChanged() has no takes");
-    check(seen.saves == 1, "stop: saved once");
     check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return seen.recordersDestroyed == 2; }), "stop: the two takes deleted after the audio thread let go");
 
-    // An empty take: it stays, in its undo step, and the session is saved
-    seen.saves = 0;
+    // An empty take: it stays, in its undo step
     check(session.start({TrackA}, context) == 1, "empty: one take");
     session.end_takes();
     check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }), "empty: the file finished");
     // As after a JACK relocate right after the start: the file has no
     // frames, finish_take() gets writtenFrames == 0
     check(lastWrittenFrames.load() == 0, "empty: the writer wrote 0 frames");
-    check(undoStack.count() == 2 && seen.saves == 1, "empty: its undo step stays, saved");
+    check(undoStack.count() == 2, "empty: its undo step stays");
 
     // No track records: none started, no step; the unarmed one is not
     // told, the one without its input is

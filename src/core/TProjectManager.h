@@ -125,6 +125,9 @@ signals:
 private slots:
     void apply_peak_cache_settings();
     void project_dir_rename_detected(const QString& dirname);
+    // The one handler of "no takes left": a take of the current project
+    // started or became playable (TProject::recordingTakesChanged)
+    void current_project_takes_changed();
 };
 
 

@@ -53,8 +53,6 @@ struct TRecordingServices
     // push applies it, so the takes show as they record), or applied when
     // there is no stack
     std::function<void(const QList<TAudioClip*>& clips)> addTakes;
-    // The autosave at the session's end
-    std::function<void()> save;
     // A message to the user
     std::function<void(const QString& message)> inform;
 

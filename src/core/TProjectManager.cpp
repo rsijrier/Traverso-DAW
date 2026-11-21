@@ -176,6 +176,7 @@ void TProjectManager::set_current_project(TProject* project)
 
                 // The project closes: its peak builds are not needed anymore
                 m_currentProject->get_peak_builds()->cancel_all();
+                disconnect(m_currentProject, &TProject::recordingTakesChanged, this, &TProjectManager::current_project_takes_changed);
 
                 // this serves as a 'project closed' signal, emiting
                 // a zero pointer as project makes the GUI to delete it's
@@ -189,6 +190,7 @@ void TProjectManager::set_current_project(TProject* project)
 
         if (m_currentProject) {
                 config().set_property("Project", "current", m_currentProject->get_title());
+                connect(m_currentProject, &TProject::recordingTakesChanged, this, &TProjectManager::current_project_takes_changed);
                 emit projectLoaded(m_currentProject);
         } else if (!m_exitInProgress) {
                 // free the audiodevice, but only if we don't want to quit.
@@ -426,6 +428,17 @@ TCommand* TProjectManager::exit()
 
 
 	return (TCommand*) 0;
+}
+
+// GUI thread, after a take of the current project started or became
+// playable (its session's takesChanged(), through its sheet and project).
+// When no sheet has a take left that records or finishes its file, every
+// take's clip has its source and length: the autosave, once for all sheets
+void TProjectManager::current_project_takes_changed()
+{
+    if (!m_currentProject->has_recording_takes()) {
+        m_currentProject->save(true);
+    }
 }
 
 void TProjectManager::exit_without_questions()
