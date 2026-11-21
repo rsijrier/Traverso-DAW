@@ -14,7 +14,14 @@ Read first: `CLAUDE.md`, `doc/decisions.md`, `doc/design/principles.md` (with th
 - **Branch:** `audio-recorder`, after the rename, built on its own branch rebuild/phase-a (from 88cec204, in its own worktree). It goes into audio-recorder once phase A is reviewed and accepted, before phase B starts.
 - **What phase A is:** new routes and API, every existing caller moved over, and the guarantee at project close. The atomic add itself (track sides, `apply_clip_mutation`, takes into the schedule, move) is phase B, not here.
 - **The reference:** the PoC, `poc/atomic-add` at `071b6138` (renamed; tags `poc-atomic-add-tested` and `poc-atomic-add-measured`). Read it for how the scheduler's sets and replies work. Do not copy it: phase A replaces its API. Its tests are few: of the eight cases in its test table only one passed as a real test, so phase A builds them.
-- **Commits:** one per step, each built with Clang, with ctest green. A commit needs Remon's "akkoord diff" on that step's diff; an OK on a plan is not one.
+- **Commits:** one per step. A commit needs Remon's "akkoord diff" on that step's diff; an OK on a plan is not one.
+- **The check before a commit depends on what the commit changes** (Remon, 2026-11-21):
+  - docs or comments only: no build;
+  - mechanical (a rename, includes, a file move, compiler-guided call-site changes): compile everything, test targets included, no ctest run;
+  - behaviour or threads: compile, and ctest with Clang;
+  - every night: GCC, the sanitizers and the race tests on the head.
+
+  A mechanical diff that contains any change of logic is a behaviour change: the report says so, and it gets the check for behaviour.
 - **One heavy job at a time** on the 16 GB laptop: no build, ctest or sanitizer run while another session builds or the night run runs.
 - **No push.**
 - **When it is done:** every step below is committed, the tests in the last section pass under TSan (with only the existing `race:queued_activate` suppression), and `TRtAfterRealTime` is gone. A finding after that goes to the findings list, not into phase A.
