@@ -2579,6 +2579,21 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     `~/Development/Traverso/builds/saved-night-2026-11-21/rebuild-phase-a-asan.night-2026-11-21.ctest.log`.
   - No list of known failures in the night run: a new leak in this test
     must still show.
+- **T198 A post after the audio device's last shutdown is not caught at the
+  poster** (low; Remon, 2026-11-21, from rebuild phase A step 7b). Since 7b
+  nothing is left unapplied at the messenger's stop: `~Traverso()` waits
+  until the audio thread applied everything, and `stop()` asserts
+  `messages_not_applied() == 0`. A post after `audiodevice().shutdown()`
+  trips that assert at the stop, not where it was posted.
+  - The obstacle: `shutdown()` is also the first step of every driver
+    switch (`set_parameters()`) and of `~TAudioDevice()`, and a post during
+    a switch is legitimate (the next driver applies it).
+  - Proposal: `shutdown()` keeps only the last stop and marks it; the
+    current body becomes a private stop that `set_parameters()` and
+    `~TAudioDevice()` call. The messenger holds the mark, and
+    `post_rt_task()` asserts on it, so every poster is caught (`commit()`,
+    `TSheet.cpp:902`, the JACK driver). Test: a post after the last
+    `shutdown()` asserts.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
