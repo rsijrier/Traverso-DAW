@@ -85,6 +85,15 @@ public:
         DRIVER_SETUP_WARNING
     };
 
+    // GUI thread, once, before the first set_parameters(), never while an
+    // audio thread runs: the messenger's callback
+    // (TRealTimeMessenger::take_cycle_callback()). run_cycle() calls it once
+    // per cycle, in the audio thread, first: after the cycle's flush-to-zero
+    // and number, before anything of the cycle is processed. It applies what
+    // the GUI posted
+    void set_messenger_callback(TMessengerCallBack messengerCallBack);
+    // GUI thread. The messenger's callback is set (set_messenger_callback()):
+    // an assert
     void set_parameters(TAudioDeviceSetup ads);
     void set_free_wheeling(bool freeWheeling);
     // Any thread; a cycle uses the value it copied at its start
@@ -187,6 +196,8 @@ private:
 
     TProcessContext    m_processCallBackData;
     TTransportControl   m_transportControl;
+    // Set once, before the first audio thread starts (set_messenger_callback())
+    TMessengerCallBack m_messengerCallBack;
 
     TAudioDeviceSetup   m_setup;
     TAudioDeviceSetup   m_fallBackSetup;

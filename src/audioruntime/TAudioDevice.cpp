@@ -289,10 +289,11 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
         TLOG_RT_W("audio", "late driver wakeup: {} frames to process instead of {}", nframes, m_bufferSize);
     }
 
-    // Apply what the GUI posted before processing, so the cycle sees the
-    // current clients and state. A driver that just started then never
-    // processes a client whose removal was posted before it started
-    tsmp().apply_posted_messages();
+    // The messenger's turn, first: what the GUI posted is applied before
+    // processing, so the cycle sees the current clients and state. A
+    // driver that just started then never processes a client whose removal
+    // was posted before it started
+    m_messengerCallBack();
 
     // The sheets publish their transport position with this time
     m_processCallBackData.set_cycle_start_nanoseconds(TClock::now_nanoseconds());
@@ -348,6 +349,16 @@ void TAudioDevice::delay( float  )
 }
 
 
+void TAudioDevice::set_messenger_callback(TMessengerCallBack messengerCallBack)
+{
+    Q_ASSERT_X(messengerCallBack, "TAudioDevice::set_messenger_callback", "an empty callback");
+    Q_ASSERT_X(!m_messengerCallBack, "TAudioDevice::set_messenger_callback", "set twice");
+    // Before the first set_parameters(): the start of every audio thread
+    // orders this write before its reads
+    Q_ASSERT_X(!m_driver && !m_audioThread, "TAudioDevice::set_messenger_callback", "an audio thread may run");
+    m_messengerCallBack = messengerCallBack;
+}
+
 /**
  * This function is used to initialize the TAudioDevice's audioThread with the supplied
  * rate, bufferSize, channel/bus config, and driver type. In case the TAudioDevice allready was configured,
@@ -360,6 +371,7 @@ void TAudioDevice::delay( float  )
 void TAudioDevice::set_parameters(TAudioDeviceSetup ads)
 {
     PENTER;
+    Q_ASSERT_X(m_messengerCallBack, "TAudioDevice::set_parameters", "no messenger callback (set_messenger_callback())");
 
     shutdown();
 

@@ -293,6 +293,7 @@ int main(int argc, char** argv)
     TPeakCache::set_directory(dir.filePath(QStringLiteral("peaks")));
 
     TAudioDevice device;
+    device.set_messenger_callback(messenger.take_cycle_callback());
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");
     setup.set_sample_rate(Rate);

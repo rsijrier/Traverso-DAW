@@ -24,18 +24,19 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TLog.h"
 
 #include <chrono>
+#include <utility>
 
 
-// The worker: rounds until stop(), then the last round
-void TRealTimeMessengerWorker::run()
+// The delivery thread: rounds until stop(), then the last round
+void TRealTimeMessenger::run()
 {
     TLog::name_thread("mq");
-    while (tsmp().m_running) {
-        tsmp().release_applied_events();
+    while (m_running) {
+        release_applied_events();
     }
     // Stopped (stop()): what came back from the audio thread and the answers
     // still go, then the thread ends
-    tsmp().run_last_round();
+    run_last_round();
 }
 
 TRealTimeMessenger* TRealTimeMessenger::s_instance = nullptr;
@@ -50,12 +51,12 @@ TRealTimeMessenger& tsmp() T_REALTIME_SAFE
 }
 
 // The queues are members, with their capacity (the header); here the
-// report of the drops and the worker thread
+// report of the drops and the delivery thread
 TRealTimeMessenger::TRealTimeMessenger()
 {
     Q_ASSERT_X(!s_instance, "TRealTimeMessenger", "a second messenger");
     s_instance = this;
-    // The drops the worker reports (messengerOverflowDetected, from its
+    // The drops the delivery thread reports (messengerOverflowDetected, from its
     // thread) go into the log on the GUI thread
     connect(this, &TRealTimeMessenger::messengerOverflowDetected, this, [](int count) {
         // Two queues count: a message the audio thread posts (lost), and the
@@ -65,29 +66,27 @@ TRealTimeMessenger::TRealTimeMessenger()
                      "(a message from the audio thread is lost, or what a message would free stays allocated)", count);
     }, Qt::QueuedConnection);
 
-    // The worker thread, which runs the rounds; it moves itself to its
-    // own thread
-    m_worker = new TRealTimeMessengerWorker;
-    m_worker->start();
-    m_worker->moveToThread(m_worker);
+    // The delivery thread, which runs the rounds (run()); made as the io
+    // scheduler makes its own: no event loop, no slots, so no moveToThread()
+    m_thread.reset(QThread::create([this] { run(); }));
+    m_thread->start();
 }
 
-// The end of the worker at the application's end (the header says how)
+// The end of the delivery thread at the application's end (the header says how)
 void TRealTimeMessenger::stop()
 {
     Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::stop", "not on the GUI thread");
-    Q_ASSERT_X(m_worker, "TRealTimeMessenger::stop", "stopped twice");
+    Q_ASSERT_X(m_thread, "TRealTimeMessenger::stop", "stopped twice");
     // The audio thread applied everything posted to it (the owner waited for
     // it before the device's shutdown, ~Traverso()), and no audio thread
     // comes any more: nothing is left that would never be applied
     Q_ASSERT_X(messages_not_applied() == 0, "TRealTimeMessenger::stop", "messages to the audio thread not applied");
 
-    // The stop, and the wake that makes the worker see it at once
+    // The stop, and the wake that makes the delivery thread see it at once
     m_running = false;
     m_workerWake.signal();
-    m_worker->wait();
-    delete m_worker;
-    m_worker = nullptr;
+    m_thread->wait();
+    m_thread.reset();
 
     // Nothing waits in the io inbox: the scheduler went before this and took
     // what was left (~TIOScheduler()); after the device's shutdown, which
@@ -117,15 +116,15 @@ void TRealTimeMessenger::log_measurement() const
                q.high_water(), q.failed_pushes(), q.waited_pushes());
     };
     queue("GUI to audio", m_postedFromGuiThreadQueue);
-    queue("audio to worker", m_fromAudioThreadQueue);
+    queue("audio to delivery thread", m_fromAudioThreadQueue);
     const auto inbox = [this](const char* name, TIOInbox::Sender sender) {
         TLOG_I("mq", "queue {}: capacity {}, high water {}, failed pushes {}, waited pushes {}", name,
                m_ioInbox.capacity(), m_ioInbox.high_water(sender), m_ioInbox.failed_pushes(sender),
                m_ioInbox.waited_pushes(sender));
     };
     inbox("GUI to io", TIOInbox::Sender::GuiThread);
-    inbox("worker to io", TIOInbox::Sender::DeliveryThread);
-    queue("io to worker", m_ioOutbox);
+    inbox("delivery thread to io", TIOInbox::Sender::DeliveryThread);
+    queue("io to delivery thread", m_ioOutbox);
     const CycleMaxima maxima = cycle_maxima();
     TLOG_I("mq", "most in one cycle: {} messages, {} transactions, {} changes, {:.1f} us applying", maxima.messages,
            maxima.transactions, maxima.changes, double(maxima.applyNanoseconds) / 1000.0);
@@ -135,18 +134,17 @@ TRealTimeMessenger::~TRealTimeMessenger()
 {
     // Stopped at the application's end already (stop()); a test or a tool
     // that never called it stops here
-    if (!m_worker) {
+    if (!m_thread) {
         s_instance = nullptr;
         return;
     }
     m_running = false;
 
-    // The worker sees it at once, as with stop(): its own wake, nothing is
+    // The delivery thread sees it at once, as with stop(): its own wake, nothing is
     // posted on the audio thread's queue
     m_workerWake.signal();
-    m_worker->quit();
-    m_worker->wait();
-    delete m_worker;
+    m_thread->wait();
+    m_thread.reset();
     s_instance = nullptr;
 }
 
@@ -181,7 +179,7 @@ void TRealTimeMessenger::run_last_round()
     deliver_from_io();
 }
 
-// Audio thread: into the queue to the worker; never waits, a full queue
+// Audio thread: into the queue to the delivery thread; never waits, a full queue
 // drops the message and counts it
 void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_REALTIME_SAFE
 {
@@ -192,7 +190,7 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
 
     // Never a wait: a full queue drops the message and counts it. try_push()
     // is real-time safe for a message (TThreadQueue): it moves the inline
-    // closures; its own semaphore has no waiter (the worker waits on
+    // closures; its own semaphore has no waiter (the delivery thread waits on
     // m_workerWake), so it is an atomic add
     // Its own posts may use the reserve; only a full queue drops one
     if (m_fromAudioThreadQueue.try_push(std::move(message))) {
@@ -200,7 +198,7 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
     } else {
         m_droppedMessages.fetch_add(1, std::memory_order_relaxed);
     }
-    // The worker's wake: real-time safe by its type (TThreadWake)
+    // The delivery thread's wake: real-time safe by its type (TThreadWake)
     m_workerWake.signal();
 }
 
@@ -314,7 +312,7 @@ void TRealTimeMessenger::wait_until_delivered()
     // After stop() there is nothing to wait for: its last round delivered
     // everything, and no thread reads an object any more. A messenger that
     // does not exist is the broken precondition: tsmp() asserts it
-    if (!m_worker) {
+    if (!m_thread) {
         return;
     }
     // Everything pushed up to now; what comes later may still be on its way.
@@ -331,7 +329,7 @@ void TRealTimeMessenger::wait_until_delivered()
 void TRealTimeMessenger::wait_until_applied()
 {
     Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::wait_until_applied", "not on the GUI thread");
-    if (!m_worker) {
+    if (!m_thread) {
         return;
     }
     // Only the GUI thread posts. The audio thread wakes the delivery thread
@@ -344,7 +342,14 @@ void TRealTimeMessenger::wait_until_applied()
     }
 }
 
-// One round of the worker. The contract that makes the drain of the wake
+TMessengerCallBack TRealTimeMessenger::take_cycle_callback()
+{
+    Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::take_cycle_callback", "not on the GUI thread");
+    Q_ASSERT_X(m_cycleCallBack, "TRealTimeMessenger::take_cycle_callback", "the cycle callback was taken already");
+    return std::exchange(m_cycleCallBack, TMessengerCallBack{});
+}
+
+// One round of the delivery thread. The contract that makes the drain of the wake
 // below correct: every round takes every queue it serves until it is empty
 // (the applied messages, the audio thread's posts, the io scheduler's
 // answers). Every producer signals the wake after its push, so a signal that
@@ -356,9 +361,8 @@ void TRealTimeMessenger::wait_until_applied()
 // audio tick, all within the deadline of a few rounds)
 void TRealTimeMessenger::release_applied_events()
 {
-    // The worker thread itself, not m_worker->thread(): the first round can
-    // run before moveToThread() in the constructor
-    Q_ASSERT_X(QThread::currentThread() == m_worker,
+    // The delivery thread itself
+    Q_ASSERT_X(QThread::currentThread() == m_thread.get(),
                "TRealTimeMessenger::release_applied_events", "Runs in wrong thread");
 
     deliver_from_audio_thread();

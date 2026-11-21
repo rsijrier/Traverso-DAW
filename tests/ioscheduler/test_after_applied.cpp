@@ -118,6 +118,7 @@ int main(int argc, char** argv)
     scheduler.set_buffer_size(256);
     scheduler.start();
     TAudioDevice device;
+    device.set_messenger_callback(messenger.take_cycle_callback());
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");
     setup.set_sample_rate(48000);

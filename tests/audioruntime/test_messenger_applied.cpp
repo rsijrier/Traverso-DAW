@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of TRealTimeMessenger::wait_until_applied() without an audio
-// device: a test thread applies the GUI's messages as the audio thread does,
-// but without a device's cycle and the cycle's own post, so nothing is
+// device: a test thread plays the device and calls the messenger's cycle
+// callback, but without a device's cycle and the cycle's own post, so nothing is
 // delivered. A message without afterApplied gives no reply either: only the
 // rise of the applied count wakes the waiter (the audio side wakes the
 // delivery thread after it applied, and that round signals the waiter).
@@ -22,18 +22,14 @@
 #include <mutex>
 #include <thread>
 
-// The tests' way to the messenger's audio-thread side
-struct TRealTimeMessengerTestAccess
-{
-    static void apply(TRealTimeMessenger& messenger) { messenger.apply_posted_messages(); }
-};
-
 static std::atomic<int> s_ran{0};
 
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     TRealTimeMessenger messenger;
+    // The callback a device would get (TAudioDevice::set_messenger_callback())
+    const TMessengerCallBack messengerCallBack = messenger.take_cycle_callback();
 
     // The watchdog: the deadline only says that the event did not come
     std::mutex mutex;
@@ -53,9 +49,9 @@ int main(int argc, char** argv)
     // first, the wait would return at once and test nothing). A delay in the
     // test only, to order the two threads; it looks for no state
     messenger.post_rt_task([]() T_REALTIME_SAFE { s_ran.fetch_add(1); });
-    std::thread audio([&messenger]() {
+    std::thread audio([messengerCallBack]() {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        TRealTimeMessengerTestAccess::apply(messenger);
+        messengerCallBack();
     });
     messenger.wait_until_applied();
     audio.join();

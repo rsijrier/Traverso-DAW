@@ -25,8 +25,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <type_traits>
 #include "TRealTime.h"
+#include "TRealTimeCallBack.h"
 #include "TRealTimeClosure.h"
 #include "TThreadQueue.h"
 #include "TIOMessages.h"
@@ -34,7 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 /**
  * @brief A message passed between the GUI thread, the audio thread and the
- *        messenger's worker thread (TRealTimeMessengerWorker).
+ *        messenger's delivery thread.
  *
  * What it is for: the two directions between the GUI and the audio thread.
  *   - The GUI asks: rtTask runs in the audio thread, then afterApplied says
@@ -50,10 +52,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * Which thread runs what (an implementation fact, not a promise of the
  * names):
  *   - rtTask: the audio thread.
- *   - afterApplied: the messenger's worker thread, not the GUI thread.
+ *   - afterApplied: the messenger's delivery thread, not the GUI thread.
  *     It reaches the GUI thread through a signal or a queued call.
  *
- * Why "after" holds: the queues are first in, first out. The worker gets an
+ * Why "after" holds: the queues are first in, first out. The delivery thread gets an
  * message only after the audio thread ran it, and in the order they were
  * posted.
  *
@@ -83,7 +85,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *
  * Inside a TRealTimeTransaction: the transaction's batch is one such message, and
  * its afterApplied deletes the batch's changes, so a TRealTimeChange's destructor
- * runs in the worker after the audio thread applied the batch
+ * runs in the delivery thread after the audio thread applied the batch
  * (TRealTimeTransaction.h). Never post a message of your own while a transaction is
  * open: the outermost commit posts its batch later, so the message would
  * overtake it.
@@ -104,15 +106,9 @@ struct TRealTimeMessage {
 // safe by their type (TThreadQueue)
 static_assert(std::is_trivially_copyable_v<TRealTimeMessage>);
 
-class TRealTimeMessengerWorker : public QThread
-{
-protected:
-    void run() override;
-};
-
 // The postman between threads. Hoppy is the route a transaction takes with it.
 // It carries messages (TRealTimeMessage) between the GUI thread, the audio
-// thread and its worker thread (TRealTimeMessengerWorker).
+// thread and its delivery thread.
 class TRealTimeMessenger : public QObject
 {
     Q_OBJECT
@@ -124,7 +120,7 @@ public:
      *   - rtTask runs in the audio thread: a TRealTimeClosure, whose type
      *     checks at compile time that it is real-time safe.
      *   - afterApplied, the last hop, runs afterwards in the message
-     *     queue's worker thread: a TAfterAppliedClosure. It passes through
+     *     messenger's delivery thread: a TAfterAppliedClosure. It passes through
      *     the audio thread, which may drop it (in theory: a full queue).
      * What afterApplied may and may not do: TRealTimeMessage.
      * Not while a transaction is open: use its after_applied() there.
@@ -140,7 +136,7 @@ public:
 
     void post_from_gui_thread(TRealTimeMessage &&message);
     // Audio thread. Tells the GUI something: message.afterApplied runs in the
-    // messenger's worker thread, which reaches the GUI thread through a
+    // messenger's delivery thread, which reaches the GUI thread through a
     // signal (TRealTimeMessage)
     void post_from_audio_thread(TRealTimeMessage &&message) T_REALTIME_SAFE;
 
@@ -150,15 +146,15 @@ public:
     // Precondition, an assert: the audio thread applied everything posted to
     // it (messages_not_applied() is 0). The owner waits for it with
     // wait_until_applied() before the device's shutdown (~Traverso()). stop()
-    // wakes the worker at once (its own wake; nothing is posted on the audio
+    // wakes the delivery thread at once (its own wake; nothing is posted on the audio
     // thread's queue, which has one producer, T171). Its last round runs what
-    // came back and brings the io answers that came, then the worker ends
+    // came back and brings the io answers that came, then the delivery thread ends
     void stop();
 
     // Any thread. Messages posted to the audio thread and not applied yet
     uint64_t messages_not_applied() const;
 
-    // The messages dropped in this session: what the worker reported plus what
+    // The messages dropped in this session: what the delivery thread reported plus what
     // it has not yet. For the exit line, which main() writes before the log
     // stops (the queue itself is destroyed after main())
     int64_t dropped_messages_in_session() const
@@ -205,6 +201,16 @@ public:
     // a switch). After stop() it returns at once, as wait_until_delivered()
     void wait_until_applied();
 
+    // GUI thread, once: the callback the messenger wants called every audio
+    // cycle, which applies what was posted to the audio thread
+    // (apply_posted_messages()). It has one user, the audio device
+    // (TAudioDevice::set_messenger_callback()), so one thread applies: taking
+    // it leaves none behind, and a second take is an assert. The
+    // application's owner takes it right after making the messenger and the
+    // device (Traverso()); a test that plays the device takes it and calls it
+    // itself
+    TMessengerCallBack take_cycle_callback();
+
     // Audio thread, or a driver's thread. Signal, a signal without arguments
     // of Sender (or of a base), is emitted on sender's thread (the GUI's),
     // delivered in the order the audio thread made its messages: sender is
@@ -224,7 +230,7 @@ public:
     // GUI thread, when the scheduler is made (Traverso). The application's
     // io scheduler's inbox and outbox (TIOMessages.h): the messenger owns
     // them, the scheduler keeps references (TIOScheduler's constructor). The
-    // outbox wakes this messenger's worker, which brings the answers to the
+    // outbox wakes this messenger's delivery thread, which brings the answers to the
     // GUI thread. They live as long as the messenger
     TIOInbox& io_inbox() { return m_ioInbox; }
     TIOOutbox& io_outbox() { return m_ioOutbox; }
@@ -241,34 +247,33 @@ private:
     // The one messenger while it lives (tsmp())
     static TRealTimeMessenger* s_instance;
 
-    friend class TAudioDevice;
-    friend class TRealTimeMessengerWorker;
     friend struct TRealTimeChangeBatch;
-    // Tests only: a test thread applies as the audio thread, without a
-    // device's cycle and its own post (test_messenger_applied.cpp)
-    friend struct TRealTimeMessengerTestAccess;
 
+    // The delivery thread's body: rounds until stop(), then the last round
+    void run();
+    // Audio thread, first in its cycle's processing, through the cycle
+    // callback (take_cycle_callback())
     void apply_posted_messages() T_REALTIME_SAFE;
     // Audio thread, inside apply_posted_messages(): a transaction's batch was
     // applied, with this many changes
     void count_applied_batch(std::size_t changes) T_REALTIME_SAFE;
     // GUI thread, debug build: the measurement into the log
     void log_measurement() const;
-    // Worker thread: one round, until stop() (the contract at its
+    // Delivery thread: one round, until stop() (the contract at its
     // definition)
     void release_applied_events();
-    // Worker thread: what came from the audio thread, without waiting: the
+    // Delivery thread: what came from the audio thread, without waiting: the
     // afterApplied of every message it applied, then of those it posted
     void deliver_from_audio_thread();
-    // Worker thread: the io scheduler's answers that came, each posted to
+    // Delivery thread: the io scheduler's answers that came, each posted to
     // the GUI thread (the one queued Qt call of the io routes), without
     // waiting
     void deliver_from_io();
-    // Worker thread, after stop(): the last round (stop())
+    // Delivery thread, after stop(): the last round (stop())
     void run_last_round();
 
-    // The worker's one wake: the audio thread's post, the io scheduler's
-    // answer and stop() signal it; the worker waits on it with a deadline
+    // The delivery thread's one wake: the audio thread's post, the io scheduler's
+    // answer and stop() signal it; the delivery thread waits on it with a deadline
     // of 50 ms, a safety net only. One waiter, any number of signallers
     // (TThreadWake)
     TThreadWake m_workerWake;
@@ -307,15 +312,19 @@ private:
     std::atomic<int> m_maxChanges{0};
     std::atomic<uint64_t> m_maxApplyNanoseconds{0};
 
-    // The io scheduler's inbox and outbox; the outbox wakes the worker.
+    // The io scheduler's inbox and outbox; the outbox wakes the delivery thread.
     // Capacity 1024 per queue, allocated once
     TIOInbox m_ioInbox{1024};
     TIOOutbox m_ioOutbox{m_workerWake, 1024};
 
-    TRealTimeMessengerWorker* m_worker;
-    // Dropped since the worker last reported them (the audio thread counts)
+    // The delivery thread (run()); empty after stop()
+    std::unique_ptr<QThread> m_thread;
+    // The cycle callback until take_cycle_callback() takes it; empty after
+    TMessengerCallBack m_cycleCallBack{
+        TMessengerCallBack::from_method<TRealTimeMessenger, &TRealTimeMessenger::apply_posted_messages>(this)};
+    // Dropped since the delivery thread last reported them (the audio thread counts)
     std::atomic<int>  m_droppedMessages{0};
-    // Dropped in this session, reported or not: the worker adds what it
+    // Dropped in this session, reported or not: the delivery thread adds what it
     // reports (dropped_messages_in_session())
     std::atomic<int64_t> m_droppedMessagesTotal{0};
     std::atomic<bool> m_running{true};
@@ -332,7 +341,7 @@ public slots:
 signals:
     void batchTransactionStarted();
     void batchTransactionFinished();
-    // From the worker thread: count messages were dropped since the last one
+    // From the delivery thread: count messages were dropped since the last one
     void messengerOverflowDetected(int count);
 };
 

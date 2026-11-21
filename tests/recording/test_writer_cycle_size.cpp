@@ -144,11 +144,12 @@ struct Input
     }
 };
 
-// One take at the device's cycle, its writer's slots at SlotFrames
-static void record(QCoreApplication& app, const QString& dir, nframes_t cycle, const char* name)
+// One take at the device's cycle, its writer's slots at SlotFrames. One
+// device for every case, switched to the case's cycle: the messenger's
+// cycle callback is taken once
+static void record(QCoreApplication& app, TAudioDevice& device, const QString& dir, nframes_t cycle, const char* name)
 {
     std::printf("-- %s: cycles of %u frames, slots of %u\n", name, unsigned(cycle), unsigned(SlotFrames));
-    TAudioDevice device;
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");
     setup.set_sample_rate(Rate);
@@ -227,6 +228,8 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     // The messenger first, as the application's owner makes it (Traverso)
     TRealTimeMessenger messenger;
+    TAudioDevice device;
+    device.set_messenger_callback(messenger.take_cycle_callback());
     QTemporaryDir dir;
     if (!dir.isValid()) {
         std::printf("no temporary directory\n");
@@ -235,9 +238,9 @@ int main(int argc, char** argv)
     TPeakCache::set_directory(dir.filePath(QStringLiteral("peaks")));
     const QString takeDir = dir.path() + QLatin1Char('/');
 
-    record(app, takeDir, SlotFrames / 2, "smaller");
+    record(app, device, takeDir, SlotFrames / 2, "smaller");
 #if defined(TRAVERSO_TEST_ASAN)
-    record(app, takeDir, SlotFrames * 2, "larger");
+    record(app, device, takeDir, SlotFrames * 2, "larger");
 #else
     std::printf("-- larger: not run, it needs an ASan build to see the overflow\n");
 #endif

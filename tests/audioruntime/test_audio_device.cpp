@@ -100,6 +100,7 @@ int main(int argc, char** argv)
     // The messenger first, as the application's owner makes it (Traverso)
     TRealTimeMessenger messenger;
     TAudioDevice device;
+    device.set_messenger_callback(messenger.take_cycle_callback());
 
     // Start
     device.set_parameters(dummy_setup(256));

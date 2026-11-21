@@ -61,6 +61,9 @@ Traverso::Traverso(int &argc, char **argv )
     m_scheduler = std::make_unique<TIOScheduler>(m_messenger->io_inbox(), m_messenger->io_outbox(),
                                                  std::max(QThread::idealThreadCount() / 2, 1) + 1 + 2);
     m_audioDevice = std::make_unique<TAudioDevice>();
+    // The messenger's cycle callback, taken once: the device's audio thread
+    // applies what the GUI posted first in every cycle
+    m_audioDevice->set_messenger_callback(m_messenger->take_cycle_callback());
     config().check_and_load_configuration();
     srand ( time(nullptr) );
 
