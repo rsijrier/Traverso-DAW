@@ -2550,6 +2550,28 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - Proposal: first keep the app's output (into the script's temp
     directory, printed when the app fails), so the next failure shows the
     report; then fix what it shows.
+- **T196 The test `shortcut_parity` fails under ASan: the application leaks
+  at exit** (low; Remon, 2026-11-21). The application that check.sh runs
+  (`--dump-shortcut-table`) leaks 992 bytes in 5 allocations: the
+  TraversoCommands plugin object, made in `TConfig::load_configuration()`
+  (`TraversoCommands.cpp:74`), and its `QHash<TActionId, int>`, never
+  deleted. LeakSanitizer's exit code stops check.sh, which sends the app's
+  output to /dev/null (T185), so ctest shows nothing.
+  - Seen: under ASan on 2026-11-15 and 2026-11-16 (rs-asan, night-rs-asan,
+    night-slim-asan) and the night of 2026-11-21 on `rebuild/phase-a`
+    8ca4b6ab. The leak report, from one run by hand:
+    `~/Development/Traverso/builds/rebuild-phase-a-asan.shortcut-parity.manual-2026-11-21.log`.
+  - No list of known failures in the night run: a new leak in this test
+    must still show.
+- **T197 The test `derived_ids` fails under ASan: it does not free the
+  QObjects it makes** (low; Remon, 2026-11-21). 7432 bytes in 90
+  allocations, the objects made with `TObjectFactory::make_derived()`
+  (`test_derived_ids.cpp:157`) and their connection data.
+  - Seen: under ASan on 2026-11-15 and 2026-11-16 and the night of
+    2026-11-21 on `rebuild/phase-a` 8ca4b6ab. Log:
+    `~/Development/Traverso/builds/saved-night-2026-11-21/rebuild-phase-a-asan.night-2026-11-21.ctest.log`.
+  - No list of known failures in the night run: a new leak in this test
+    must still show.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
