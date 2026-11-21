@@ -24,6 +24,7 @@
 #include "TTypes.h"
 #include <jack/jack.h>
 #include <QObject>
+#include <QPointer>
 #include <QVector>
 
 #include <atomic>
@@ -73,6 +74,7 @@ public:
     nframes_t get_capture_latency_frames() const override;
 
 private:
+
     // The output (input) port whose playback (capture) latency stands for
     // all of them: the first one registered. Written in the GUI thread, read
     // in JACK's latency callback thread
@@ -98,6 +100,14 @@ private:
     jack_client_t*          m_jackClient;
     QList<PortChannelPair*> m_inputs;
     QList<PortChannelPair*> m_outputs;
+    // Made on the GUI thread with the driver: a removed port's pcpairRemoved
+    // reaches the GUI thread through the messenger, which reads this there
+    // (deliver_pcpair_removed())
+    QPointer<TJackDriver> m_self{this};
+    // The delivery thread, after the audio thread let go of pcpair: a queued
+    // call to the messenger with a copy of m_self; the driver is deleted
+    // only after the delivery (TRealTimeMessenger::wait_until_delivered())
+    void deliver_pcpair_removed(PortChannelPair* pcpair);
     TTransportControl       m_transportControl;
 
     // The transport position at which Traverso is ready to roll, -1 when it

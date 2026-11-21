@@ -47,6 +47,13 @@ add_executable(traverso_message_order_test test_message_order.cpp)
 target_link_libraries(traverso_message_order_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME message_order COMMAND traverso_message_order_test)
 
+# Headless test of the order of the delivery: what the audio thread made is
+# delivered in the order it made it, a sheet's post before the reply of a
+# later batch, also when the delivery thread is behind. The Dummy driver.
+add_executable(traverso_delivery_order_test test_delivery_order.cpp)
+target_link_libraries(traverso_delivery_order_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME delivery_order COMMAND traverso_delivery_order_test)
+
 # The messenger's measurement: 1000 transactions in a row, the queues'
 # high-water marks and the most applied in one cycle (printed for the report)
 add_executable(traverso_messenger_measure_test test_messenger_measure.cpp)

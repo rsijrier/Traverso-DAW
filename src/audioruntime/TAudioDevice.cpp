@@ -676,6 +676,10 @@ int TAudioDevice::shutdown( )
             m_audioChannels.removeAll(chan);
         }
 
+        // The driver's thread has stopped: what it posted (a driver posts to
+        // itself, TPipeWireDriver, TJackDriver) is delivered before the driver
+        // goes, so the delivery thread never reads a deleted driver
+        tsmp().wait_until_delivered();
         delete m_driver;
         m_driver = nullptr;
     }
@@ -922,6 +926,10 @@ void TAudioDevice::remove_client( TAudioDeviceClient * client )
         PERROR(QString("AudioDevice: the audio thread did not apply the removal of client %1").arg(client->m_name));
         return;
     }
+    // And the delivery thread: what the audio thread made for the client's
+    // objects before it let go of them (a sheet's posts) is delivered first,
+    // in the order it was made, so it never reads an object that is gone
+    tsmp().wait_until_delivered();
 
     client->set_connected(false);
     emit audioDeviceClientRemoved(client);
@@ -967,10 +975,7 @@ void TAudioDevice::xrun( )
 {
     const uint count = m_xrunCount.fetch_add(1, std::memory_order_relaxed) + 1;
     TLOG_RT_W("audio", "xrun {}", count);
-    tsmp().post_from_audio_thread(TRealTimeMessage{
-        .rtTask = nullptr,
-        .afterApplied = [this]() { emit bufferUnderRun(); }
-    });
+    tsmp().emit_from_audio_thread<&TAudioDevice::bufferUnderRun>(this);
 
     // A storm: the GUI's watchdog timer sees the flag within half a second
     // and switches to the Dummy driver (check_audio_thread_progress());

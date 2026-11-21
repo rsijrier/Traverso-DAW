@@ -69,10 +69,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *   - call GUI or model functions directly: they belong to the GUI thread;
  *   - delete a QObject of the GUI thread: use deleteLater() or a queued call.
  *
- * It can be dropped, in theory: when the worker's queue is full, the audio
- * thread drops afterApplied (it must not wait) and counts it
- * (messengerOverflowDetected()). In practice not: the worker would have to stall
- * for seconds.
+ * A reply (the afterApplied of a message the GUI posted) is never dropped:
+ * the audio thread takes a GUI message only when the queue to the delivery
+ * thread has room for its reply beyond the reserve for its own posts, and
+ * leaves it for a later cycle otherwise. The audio thread's own post can be
+ * dropped, in theory: when that queue is full, it drops the post (it must
+ * not wait) and counts it (messengerOverflowDetected()). In practice not: the
+ * delivery thread would have to stall for seconds.
+ *
+ * The delivery keeps the order in which the audio thread made the replies
+ * and its own posts (one queue): a post the audio thread made before it
+ * applied the batch that takes its object out is delivered before that
+ * batch's reply.
  *
  * Inside a TRealTimeTransaction: the transaction's batch is one such message, and
  * its afterApplied deletes the batch's changes, so a TRealTimeChange's destructor
@@ -84,6 +92,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 struct TRealTimeMessage {
     TRealTimeClosure rtTask;
     TAfterAppliedClosure afterApplied;
+    // The context of a message from the audio thread to an object (an emit,
+    // emit_from_audio_thread()): the delivery thread does not run
+    // afterApplied itself but posts it as a queued call to context, on
+    // context's thread, so a call posted before context's delete is dropped
+    // by Qt. Only for the audio thread's own posts, where no QPointer can be
+    // made; borrowed: the object is deleted only after the delivery thread
+    // delivered everything up to its removal (wait_until_delivered())
+    QObject* context{nullptr};
 };
 // Moving or overwriting a message frees nothing: its queues are real-time
 // safe by their type (TThreadQueue)
@@ -171,8 +187,33 @@ public:
     // Any thread. The queues, for their measurement (TThreadQueue): read
     // only
     const TThreadQueue<TRealTimeMessage>& queue_to_audio_thread() const { return m_postedFromGuiThreadQueue; }
-    const TThreadQueue<TRealTimeMessage>& queue_applied_to_worker() const { return m_processedByRTThreadQueue; }
-    const TThreadQueue<TRealTimeMessage>& queue_from_audio_thread() const { return m_postedFromRTThreadQueue; }
+    const TThreadQueue<TRealTimeMessage>& queue_from_audio_thread() const { return m_fromAudioThreadQueue; }
+
+    // GUI thread. Blocks until the delivery thread has delivered everything
+    // the audio thread pushed up to now: the replies of what it applied and
+    // its own posts, in the order it made them (one queue). Before an object
+    // the audio thread posted for is deleted (a project after
+    // TAudioDevice::remove_client(), a driver after its audio thread
+    // stopped). No timeout: the delivery thread never waits for the GUI
+    // thread. After stop() it returns at once: the last round delivered
+    // everything, and no thread reads an object any more
+    void wait_until_delivered();
+
+    // Audio thread, or a driver's thread. Signal, a signal without arguments
+    // of Object (or of a base), is emitted on object's thread (the GUI's),
+    // delivered in the order the audio thread made its messages: object is
+    // the message's context. The closure holds the one pointer. object:
+    // borrowed, deleted only after wait_until_delivered()
+    template <auto Signal, class Object>
+    void emit_from_audio_thread(Object* object) T_REALTIME_SAFE
+    {
+        static_assert(std::is_base_of_v<QObject, Object>, "the object is the context of the call: a QObject");
+        post_from_audio_thread(TRealTimeMessage{
+            .rtTask = nullptr,
+            .afterApplied = [object]() { emit (object->*Signal)(); },
+            .context = object,
+        });
+    }
 
     // GUI thread, when the scheduler is made (Traverso). The application's
     // io scheduler's inbox and outbox (TIOMessages.h): the messenger owns
@@ -225,8 +266,24 @@ private:
 
     // Fixed capacity, allocated once, here: nothing allocates at runtime
     TThreadQueue<TRealTimeMessage> m_postedFromGuiThreadQueue{1024};
-    TThreadQueue<TRealTimeMessage> m_postedFromRTThreadQueue{4096};
-    TThreadQueue<TRealTimeMessage> m_processedByRTThreadQueue{5120};
+    // The audio thread's one queue to the delivery thread: the replies of the
+    // messages it applied and its own posts, in the order it made them. A
+    // reply never drops: the audio thread takes a GUI message only while the
+    // free room is larger than the reserve for its own posts ("look, then
+    // take"); its own posts may use the reserve, and only a full queue drops
+    // one (counted). 5120 for the replies and the reserve of 4096 for its own
+    // posts
+    TThreadQueue<TRealTimeMessage> m_fromAudioThreadQueue{9216};
+    static constexpr std::size_t OwnPostsReserve = 4096;
+    // The audio thread's pushes into m_fromAudioThreadQueue and the delivery
+    // thread's deliveries of them, each thread the only writer of its own
+    // (wait_until_delivered())
+    std::atomic<uint64_t> m_pushedByAudioThread{0};
+    std::atomic<uint64_t> m_deliveredFromAudioThread{0};
+    // The GUI thread's wake in wait_until_delivered(), its one waiter: the
+    // delivery thread signals it after each round in which
+    // m_deliveredFromAudioThread rose
+    TThreadWake m_deliveredWake;
 
     // The audio thread's count in the cycle it applies (count_applied_batch())
     int m_cycleTransactions{0};

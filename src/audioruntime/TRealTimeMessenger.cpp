@@ -121,8 +121,7 @@ void TRealTimeMessenger::log_measurement() const
                q.high_water(), q.failed_pushes(), q.waited_pushes());
     };
     queue("GUI to audio", m_postedFromGuiThreadQueue);
-    queue("audio to worker, applied", m_processedByRTThreadQueue);
-    queue("audio to worker, posted", m_postedFromRTThreadQueue);
+    queue("audio to worker", m_fromAudioThreadQueue);
     const auto inbox = [this](const char* name, TIOInbox::Sender sender) {
         TLOG_I("mq", "queue {}: capacity {}, high water {}, failed pushes {}, waited pushes {}", name,
                m_ioInbox.capacity(), m_ioInbox.high_water(sender), m_ioInbox.failed_pushes(sender),
@@ -210,20 +209,23 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
     // is real-time safe for a message (TThreadQueue): it moves the inline
     // closures; its own semaphore has no waiter (the worker waits on
     // m_workerWake), so it is an atomic add
-    if (!m_postedFromRTThreadQueue.try_push(std::move(message))) {
+    // Its own posts may use the reserve; only a full queue drops one
+    if (m_fromAudioThreadQueue.try_push(std::move(message))) {
+        m_pushedByAudioThread.store(m_pushedByAudioThread.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    } else {
         m_droppedMessages.fetch_add(1, std::memory_order_relaxed);
     }
     // The worker's wake: real-time safe by its type (TThreadWake)
     m_workerWake.signal();
 }
 
-// Audio thread, at the start of each cycle: every message the GUI posted,
-// applied, each with an afterApplied into the return queue; measured
+// Audio thread, at the start of each cycle: the messages the GUI posted, as
+// many as their replies have room for, applied, each with an afterApplied
+// into the queue to the delivery thread; measured
 void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
 {
     // The queues' calls are real-time safe for a message (TThreadQueue):
-    // moving or overwriting one frees nothing, also when a full return queue
-    // drops its afterApplied here. The rtTask is real-time safe by its type
+    // moving or overwriting one frees nothing. The rtTask is real-time safe by its type
     // (TRealTimeClosure). A message's constructor is trivial
     T_REALTIME_SAFE_BY_CONTRACT(TRealTimeMessage message;)
 
@@ -234,23 +236,31 @@ void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
     m_cycleTransactions = 0;
     m_cycleChanges = 0;
 
-    while (m_postedFromGuiThreadQueue.try_pop(message)) {
+    // Look, then take: a GUI message only while the queue to the delivery
+    // thread has more free room than the reserve for the audio thread's own
+    // posts, so its reply always fits; otherwise it waits for the next
+    // cycle, and none is skipped. The free room seen here is a lower bound:
+    // only the delivery thread takes from the queue meanwhile
+    const auto roomForReply = [this]() T_REALTIME_SAFE {
+        std::size_t used = 0;
+        T_REALTIME_SAFE_BY_CONTRACT(used = m_fromAudioThreadQueue.size_approx();)
+        return m_fromAudioThreadQueue.capacity() - used > OwnPostsReserve;
+    };
+    while (roomForReply() && m_postedFromGuiThreadQueue.try_pop(message)) {
         ++messages;
         if (message.rtTask) {
             message.rtTask();
         }
 
         if (message.afterApplied) {
-            // Never a wait: a full return queue drops the callback and counts
-            // it
-            if (!m_processedByRTThreadQueue.try_push(std::move(message))) {
-                m_droppedMessages.fetch_add(1, std::memory_order_relaxed);
-            }
+            [[maybe_unused]] const bool pushed = m_fromAudioThreadQueue.try_push(std::move(message));
+            Q_ASSERT_X(pushed, "TRealTimeMessenger::apply_posted_messages", "no room for a reply: it was looked for");
+            m_pushedByAudioThread.store(m_pushedByAudioThread.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         }
     }
 
     if (messages > 0) {
-        // Applied, and their afterApplied in the return queue: the release
+        // Applied, and their afterApplied in the queue to the delivery thread: the release
         // makes the worker's last round see both (run_last_round()). The
         // audio thread is its only writer
         m_appliedByAudioThread.store(m_appliedByAudioThread.load(std::memory_order_relaxed) + uint64_t(messages),
@@ -279,16 +289,48 @@ void TRealTimeMessenger::deliver_from_audio_thread()
 {
     TRealTimeMessage message;
 
-    // The messages the audio thread processed, then those it posted
-    while (m_processedByRTThreadQueue.try_pop(message)) {
+    // In the order the audio thread made them, replies and its own posts
+    // alike (one queue). A post to an object is a queued call to it, on its
+    // thread: the emit runs there, and a call still pending when the object
+    // is deleted is dropped by Qt. The count is raised after each, so a
+    // wait_until_delivered() that sees it sees the delivery done; its waiter
+    // is woken once, after the round
+    bool delivered = false;
+    while (m_fromAudioThreadQueue.try_pop(message)) {
         if (message.afterApplied) {
-            message.afterApplied();
+            if (message.context) {
+                QMetaObject::invokeMethod(message.context, [afterApplied = message.afterApplied]() mutable { afterApplied(); },
+                                          Qt::QueuedConnection);
+            } else {
+                message.afterApplied();
+            }
         }
+        m_deliveredFromAudioThread.store(m_deliveredFromAudioThread.load(std::memory_order_relaxed) + 1,
+                                         std::memory_order_release);
+        delivered = true;
     }
-    while (m_postedFromRTThreadQueue.try_pop(message)) {
-        if (message.afterApplied) {
-            message.afterApplied();
-        }
+    if (delivered) {
+        m_deliveredWake.signal();
+    }
+}
+
+void TRealTimeMessenger::wait_until_delivered()
+{
+    Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::wait_until_delivered", "not on the GUI thread");
+    // After stop() there is nothing to wait for: its last round delivered
+    // everything, and no thread reads an object any more. A messenger that
+    // does not exist is the broken precondition: tsmp() asserts it
+    if (!m_worker) {
+        return;
+    }
+    // Everything pushed up to now; what comes later may still be on its way.
+    // The delivery thread never waits for the GUI thread, so this ends. It is
+    // woken once: with no audio thread posting (a driver that stopped) it
+    // would sleep to its 50 ms deadline first
+    const uint64_t target = m_pushedByAudioThread.load(std::memory_order_acquire);
+    m_workerWake.signal();
+    while (m_deliveredFromAudioThread.load(std::memory_order_acquire) < target) {
+        m_deliveredWake.wait_and_take_all();
     }
 }
 

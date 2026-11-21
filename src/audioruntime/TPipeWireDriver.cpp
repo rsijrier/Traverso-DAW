@@ -351,10 +351,7 @@ int TPipeWireDriver::process_callback()
         m_playbackFrameLatency.store(nframes_t(newPlaybackLatency), std::memory_order_relaxed);
         m_captureFrameLatency.store(nframes_t(newCaptureLatency), std::memory_order_relaxed);
 
-        tsmp().post_from_audio_thread(TRealTimeMessage{
-            .rtTask = nullptr,
-            .afterApplied = [this]() { emit latencyChanged(); }
-        });
+        tsmp().emit_from_audio_thread<&TPipeWireDriver::latencyChanged>(this);
     }
 
     m_device->run_cycle(m_framesPerCycle, 0.0);

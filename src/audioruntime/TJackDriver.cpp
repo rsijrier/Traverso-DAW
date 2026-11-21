@@ -190,9 +190,7 @@ void TJackDriver::remove_channel(AudioChannel* channel)
                 [this, pcpair]() T_REALTIME_SAFE {
                     this->private_remove_port_channel_pair(pcpair);
                 },
-                [this, pcpair]() {
-                    emit pcpairRemoved(pcpair);
-                }
+                [this, pcpair]() { deliver_pcpair_removed(pcpair); }
                 );
             return;
         }
@@ -202,11 +200,23 @@ void TJackDriver::remove_channel(AudioChannel* channel)
         if (pcpair->channel == channel) {
             tsmp().post_rt_task(
                 [this, pcpair]() T_REALTIME_SAFE {this->private_remove_port_channel_pair(pcpair);},
-                [this, pcpair]() { emit pcpairRemoved(pcpair);}
+                [this, pcpair]() { deliver_pcpair_removed(pcpair); }
                 );
             return;
         }
     }
+}
+
+void TJackDriver::deliver_pcpair_removed(PortChannelPair* pcpair)
+{
+    QMetaObject::invokeMethod(
+        &tsmp(),
+        [self = m_self, pcpair]() {
+            if (self) {
+                emit self->pcpairRemoved(pcpair);
+            }
+        },
+        Qt::QueuedConnection);
 }
 
 int TJackDriver::attach( )

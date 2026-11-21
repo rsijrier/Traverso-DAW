@@ -99,8 +99,8 @@ int main(int argc, char** argv)
     check(s_freed.load() == transactions * changesEach, "1000 transactions: every batch came back and was freed");
     check(tsmp().dropped_messages_in_session() == 0, "1000 transactions: none dropped");
     // The worker's rounds take every queue until it is empty: nothing of the
-    // 1000 is left in the return queue (nothing else posts with a callback)
-    check(tsmp().queue_applied_to_worker().size_approx() == 0, "1000 transactions: the return queue is empty after the rounds");
+    // 1000 is left in the queue to the worker
+    check(tsmp().queue_from_audio_thread().size_approx() == 0, "1000 transactions: the queue to the worker is empty after the rounds");
 
     const TRealTimeMessenger::CycleMaxima maxima = tsmp().cycle_maxima();
     check(maxima.transactions >= 1 && maxima.transactions <= transactions, "the most transactions in a cycle is counted");
@@ -108,13 +108,12 @@ int main(int argc, char** argv)
     check(maxima.messages >= maxima.transactions, "every transaction is a message");
     check(maxima.applyNanoseconds > 0, "the time applying is measured");
     const TThreadQueue<TRealTimeMessage>& toAudio = tsmp().queue_to_audio_thread();
-    const TThreadQueue<TRealTimeMessage>& applied = tsmp().queue_applied_to_worker();
+    const TThreadQueue<TRealTimeMessage>& fromAudio = tsmp().queue_from_audio_thread();
     check(toAudio.high_water() >= 1 && toAudio.high_water() <= toAudio.capacity(), "the queue to the audio thread has a mark");
-    check(applied.high_water() >= 1 && applied.high_water() <= applied.capacity(), "the return queue has a mark");
+    check(fromAudio.high_water() >= 1 && fromAudio.high_water() <= fromAudio.capacity(), "the queue to the worker has a mark");
 
     print_queue("GUI to audio", toAudio);
-    print_queue("audio to worker, applied", applied);
-    print_queue("audio to worker, posted", tsmp().queue_from_audio_thread());
+    print_queue("audio to worker", fromAudio);
     std::printf("most in one cycle: %d messages, %d transactions, %d changes, %.1f us applying\n", maxima.messages,
                 maxima.transactions, maxima.changes, double(maxima.applyNanoseconds) / 1000.0);
 

@@ -557,10 +557,7 @@ int TSheet::process(TProcessContext &context) T_REALTIME_SAFE
         set_transport_stop_requested_state(false);
         m_ioGroup.set_playing(false);
         TLOG_RT_I("transport", "stopped at {} universal frames", m_transportLocation.universal_frame());
-        tsmp().post_from_audio_thread(TRealTimeMessage{
-            .rtTask = nullptr,
-            .afterApplied = [this]() { emit transportStopped(); }
-        });
+        tsmp().emit_from_audio_thread<&TSheet::transportStopped>(this);
 
         return 0;
     }
@@ -815,10 +812,7 @@ int TSheet::transport_control(TTransportControl *transportControl) T_REALTIME_SA
                 // RT thread save signal!
                 Q_ASSERT(transportControl->is_realtime());
                 Q_ASSERT(!TRealTimePublishable::is_gui_thread());
-                tsmp().post_from_audio_thread(TRealTimeMessage{
-                    .rtTask = nullptr,
-                    .afterApplied = [this]() { emit prepareRecording(); }
-                });
+                tsmp().emit_from_audio_thread<&TSheet::prepareRecording>(this);
                 TLOG_RT_D("transport", "starting: asking the GUI thread to prepare the recording");
                 return false;
             }
@@ -929,10 +923,7 @@ void TSheet::start_transport_rolling(bool realtime) T_REALTIME_SAFE
     TLOG_RT_I("transport", "rolling from {} universal frames", m_transportLocation.universal_frame());
 
     if (realtime) {
-        tsmp().post_from_audio_thread(TRealTimeMessage{
-            .rtTask = nullptr,
-            .afterApplied = [this]() { emit transportStarted(); }
-        });
+        tsmp().emit_from_audio_thread<&TSheet::transportStarted>(this);
     } else {
         emit transportStarted();
     }
@@ -958,10 +949,7 @@ void TSheet::set_recording(bool recording, bool realtime) T_REALTIME_SAFE
     }
 
     if (realtime) {
-        tsmp().post_from_audio_thread(TRealTimeMessage{
-            .rtTask = nullptr,
-            .afterApplied = [this]() { emit recordingStateChanged(); }
-        });
+        tsmp().emit_from_audio_thread<&TSheet::recordingStateChanged>(this);
     } else {
         emit recordingStateChanged();
     }
