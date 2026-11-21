@@ -1020,6 +1020,7 @@ TRecordingServices TSheet::recording_services()
                 delete command;
             }
         },
+        .save = [this]() { m_project->save(true); },
         .inform = [](const QString& message) { tInformUser().warning(message); },
         .clipCreator = TTakeClipCreator{
             .makeSource = [this](const QString& name, const QString& fileName, uint channelCount) {
