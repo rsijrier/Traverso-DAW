@@ -388,7 +388,7 @@ void TRealTimeMessenger::release_applied_events()
 void TRealTimeMessenger::deliver_from_io()
 {
     TIOReply reply;
-    while (m_ioOutbox.try_pop(reply)) {
+    while (m_ioOutbox.retrieve_reply(reply)) {
         // To the GUI thread, where the messenger lives: the work reads the GUI
         // there, and checks there whether its owner is still there. ready:
         // borrowed: until remove_stream(); finished: borrowed: out of io, the

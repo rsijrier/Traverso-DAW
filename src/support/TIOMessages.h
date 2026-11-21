@@ -151,7 +151,7 @@ public:
     TIOOutbox& operator=(const TIOOutbox&) = delete;
 
     // The scheduler thread
-    void post(TIOReply&& reply) T_BLOCKING
+    void post_reply(TIOReply&& reply) T_BLOCKING
     {
         m_replies.push_waiting(std::move(reply));
         m_deliveryWake.signal();
@@ -159,7 +159,7 @@ public:
 
     // The delivery thread. False when there is no answer: reply is left as
     // it was
-    bool try_pop(TIOReply& reply) { return m_replies.try_pop(reply); }
+    bool retrieve_reply(TIOReply& reply) { return m_replies.try_pop(reply); }
 
     // Any thread. The measurement of the queue (TThreadQueue)
     std::size_t capacity() const { return m_replies.capacity(); }

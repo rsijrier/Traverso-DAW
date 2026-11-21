@@ -45,7 +45,7 @@ public:
     void deliver()
     {
         TIOReply reply;
-        while (outbox.try_pop(reply)) {
+        while (outbox.retrieve_reply(reply)) {
             reply.work(std::move(reply.ready), std::move(reply.finished));
         }
         QCoreApplication::processEvents();

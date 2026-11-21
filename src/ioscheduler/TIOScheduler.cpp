@@ -423,7 +423,7 @@ void TIOScheduler::finish_sets()
             // reads the GUI when it runs. ready: borrowed: until
             // remove_stream(); finished: out of io, borrowed until their
             // owner deletes them. io waits when the outbox is full (measured)
-            m_outbox.post(TIOReply{std::move(set->work), std::move(set->ready), std::move(set->finished)});
+            m_outbox.post_reply(TIOReply{std::move(set->work), std::move(set->ready), std::move(set->finished)});
         }
         // An add set without an answer (TIOTransaction without after_io):
         // done, nothing to send
@@ -512,7 +512,7 @@ void TIOScheduler::take_reports()
         // and the delivery keep the order)
         if (report.writeFailed && !work->failureSent && work->onWriteFailure) {
             work->failureSent = true;
-            m_outbox.post(TIOReply{[failed = work->onWriteFailure, writer = work->stream](std::vector<TIOStream*>,
+            m_outbox.post_reply(TIOReply{[failed = work->onWriteFailure, writer = work->stream](std::vector<TIOStream*>,
                                                                                           std::vector<TIOStream*>) {
                                        failed(writer);
                                    },
