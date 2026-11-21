@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "TIOMessages.h"
+
 #include <QObject>
 
 #include <functional>
@@ -31,8 +33,14 @@ struct TIOResult
 //
 // One transaction is one set by construction: the readers of one song (its
 // group), or writers (no group). It sends what it collected at the end of
-// its scope, through TIOScheduler::add_streams(); an empty one sends nothing,
-// so the scheduler never gets an empty list, and its after_io() never runs.
+// its scope, through TIOScheduler::add_streams(), or, moved into a real-time
+// transaction, once the audio thread applied that one:
+//
+//     transaction.after_applied(std::move(ioTransaction));
+//
+// There it becomes one request at once, on the GUI thread (TIOHandOver), and
+// the moved-from transaction sends nothing. An empty one sends nothing, so
+// the scheduler never gets an empty list, and its after_io() never runs.
 //
 // GUI thread only: made, filled and ended there.
 class TIOTransaction
@@ -43,6 +51,10 @@ public:
     explicit TIOTransaction(TIOScheduler& scheduler, TIOGroup* group = nullptr);
     TIOTransaction(const TIOTransaction&) = delete;
     TIOTransaction& operator=(const TIOTransaction&) = delete;
+    // What it collected goes with it; the moved-from one is empty and sends
+    // nothing
+    TIOTransaction(TIOTransaction&& other) noexcept;
+    TIOTransaction& operator=(TIOTransaction&&) = delete;
     // Sends what was collected, as one set; empty: nothing
     ~TIOTransaction();
 
@@ -54,6 +66,13 @@ public:
     // thread brings it, the one queued Qt call). Dropped when owner went
     // before it runs. owner: watched, not borrowed
     void after_io(QObject* owner, std::function<void(const TIOResult& result)> closure);
+
+    // Into a real-time transaction, only as an rvalue
+    // (transaction.after_applied(std::move(ioTransaction))): the set wrapped
+    // as one request here, on the GUI thread (TIOScheduler::wrap()). After it
+    // this transaction is empty and sends nothing. An empty one gives no
+    // request
+    operator TIOHandOver() &&;
 
 private:
     TIOScheduler& m_scheduler;

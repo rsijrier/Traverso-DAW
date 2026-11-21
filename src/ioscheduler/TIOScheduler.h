@@ -186,6 +186,15 @@ public:
     // (a QPointer made here, on the GUI thread, and read there)
     void add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
                      std::function<void(std::vector<TIOStream*> ready)> work = {});
+    // GUI thread. The same set as add_streams(), with the same rules,
+    // wrapped as a request for this scheduler's inbox and not posted:
+    // add_streams() posts it at once; an io transaction hands it to a
+    // real-time transaction (TRealTimeTransaction::after_applied()), whose
+    // delivery thread posts it once the audio thread applied it. The writers'
+    // rings and the context's QPointer are made here, on the GUI thread. The
+    // request is the caller's until it is posted
+    TIOHandOver wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
+                     std::function<void(std::vector<TIOStream*> ready)> work = {});
 
     // GUI thread (the one producer of the GUI's inbox queue).
     // Background work for the idle time; the scheduler owns the task until
@@ -322,6 +331,8 @@ private:
     void run();
     // GUI thread: into the GUI's inbox queue, then the wake
     void post(Request&& request);
+    // GUI thread: a request wrapped by wrap(), into the GUI's inbox queue
+    void post(TIORequest* request);
     // The requests of both inboxes: groups and streams added and removed,
     // new idle tasks; the GUI's first, then the delivery thread's
     void take_requests();

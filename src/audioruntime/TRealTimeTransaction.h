@@ -7,6 +7,7 @@
 
 #include <QList>
 
+#include "TIOMessages.h"
 #include "TRealTime.h"
 #include <cstddef>
 #include <functional>
@@ -168,8 +169,31 @@ public:
     // are published when the outermost one ends, not at once
     static bool is_open();
 
+    // GUI thread. One hop each, after the audio thread applied this
+    // transaction: the outermost one, when this one joined another, which
+    // sends the hops of all that joined it once it is applied, in the order
+    // of the calls. A transaction with hops and no changes still waits one
+    // cycle. The delivery thread carries them; it runs no domain code.
+    //
+    // To io: transaction.after_applied(std::move(ioTransaction)). The io
+    // transaction is one request from here (wrapped on the GUI thread); the
+    // delivery thread posts it into its scheduler's inbox, and the scheduler
+    // frees it once taken. An empty io transaction is no hop
+    void after_applied(TIOHandOver handOver);
+    // To an owner: closure runs on the GUI thread, once, unless owner is gone
+    // by then. owner: watched, not borrowed: a QPointer to it is made here,
+    // on the GUI thread, and wraps the closure; the delivery thread posts the
+    // wrapped closure as a queued call to the messenger (which lives on the
+    // GUI thread and outlives every hop), never to the owner, and the closure
+    // checks the QPointer there, on the GUI thread. So the hop holds no raw
+    // pointer to the owner, and an owner deleted after the commit is never
+    // reached: its closure does not run
+    void after_applied(QObject* owner, std::function<void()> closure);
+
 private:
     friend class TRealTimePublishable;
+    // Carries the hops (after_applied()) to the delivery thread
+    friend struct TRealTimeChangeBatch;
 
     void publish_at_end(TRealTimePublishable* publishable);
     // A publishable that dies while a transaction is open leaves it
@@ -178,6 +202,15 @@ private:
 
     TRealTimeTransaction* outermost();
 
+    // One hop of after_applied(): to io (handOver), or to an owner (closure,
+    // wrapped with the owner's QPointer)
+    struct AfterApplied
+    {
+        TIOHandOver handOver;
+        std::function<void()> closure;
+    };
+
     TRealTimeTransaction*            m_outer{nullptr};
     QList<TRealTimePublishable*>     m_toPublish;
+    std::vector<AfterApplied>        m_afterApplied;   // the outermost's
 };

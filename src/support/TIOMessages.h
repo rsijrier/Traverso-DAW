@@ -107,6 +107,19 @@ private:
     TThreadWake m_wake;
 };
 
+// An io transaction handed to a real-time transaction
+// (TRealTimeTransaction::after_applied(), TIOTransaction): its one request,
+// wrapped on the GUI thread (TIOScheduler::wrap()), and the inbox of the
+// scheduler it goes to. The delivery thread posts the request once the audio
+// thread applied the real-time transaction; the scheduler frees it once it
+// took it, as every request. An empty io transaction gives none: request is
+// nullptr, and it is no hop
+struct TIOHandOver
+{
+    TIOInbox* inbox{nullptr};      // borrowed: the messenger's, it outlives every hop
+    TIORequest* request{nullptr};  // owned until posted, then the scheduler's
+};
+
 // The io scheduler's outbox: the sets' answers, from the scheduler thread
 // (the one producer) to the delivery thread (the one consumer). A post
 // pushes, then signals the delivery thread's wake; a full outbox makes the

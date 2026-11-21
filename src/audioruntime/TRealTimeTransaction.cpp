@@ -10,6 +10,9 @@
 #include "TLog.h"
 
 #include <QCoreApplication>
+#include <QMetaObject>
+#include <QObject>
+#include <QPointer>
 #include <QThread>
 #include <chrono>
 #include <vector>
@@ -21,6 +24,9 @@ static TRealTimeTransaction* s_current = nullptr;
 struct TRealTimeChangeBatch
 {
     std::vector<std::unique_ptr<TRealTimeChange>> changes;
+    // The hops of after_applied(), in the order of the calls; carried by the
+    // delivery thread once the batch is applied (deliver())
+    std::vector<TRealTimeTransaction::AfterApplied> afterApplied;
     std::chrono::nanoseconds              applyDuration{0};
     cycle_t                               cycle{0};
 
@@ -55,6 +61,22 @@ struct TRealTimeChangeBatch
         cycle = TLog::audio_cycle();
         // The messenger's measurement of the cycle
         tsmp().count_applied_batch(changes.size());
+    }
+
+    // Delivery thread, after the audio thread applied the batch: each hop to
+    // its one destination. An io hop's request goes into its scheduler's
+    // inbox (the delivery thread's queue there, its one producer). An owner's
+    // closure goes to the messenger, on the GUI thread, as the io answers do
+    // (deliver_from_io()): it checks its owner's QPointer there
+    static void deliver(std::vector<TRealTimeTransaction::AfterApplied>& afterApplied)
+    {
+        for (TRealTimeTransaction::AfterApplied& next : afterApplied) {
+            if (next.handOver.request) {
+                next.handOver.inbox->post_from_delivery_thread(next.handOver.request);
+            } else {
+                QMetaObject::invokeMethod(&tsmp(), std::move(next.closure), Qt::QueuedConnection);
+            }
+        }
     }
 
     // Messenger worker thread: how long the audio thread spent on the batch,
@@ -150,13 +172,39 @@ void TRealTimeTransaction::withdraw(TRealTimePublishable* publishable)
     }
 }
 
+void TRealTimeTransaction::after_applied(TIOHandOver handOver)
+{
+    // Empty is nothing: an empty io transaction gives no request
+    if (!handOver.request) {
+        return;
+    }
+    Q_ASSERT_X(handOver.inbox, "TRealTimeTransaction::after_applied", "a request without its inbox");
+    outermost()->m_afterApplied.push_back(AfterApplied{.handOver = handOver, .closure = {}});
+}
+
+void TRealTimeTransaction::after_applied(QObject* owner, std::function<void()> closure)
+{
+    Q_ASSERT_X(owner && closure, "TRealTimeTransaction::after_applied", "a hop to an owner needs its owner and its closure");
+    // The owner's QPointer is made here, on the GUI thread, and read there
+    // when the closure runs: the delivery thread never touches the owner
+    outermost()->m_afterApplied.push_back(AfterApplied{
+        .handOver = {},
+        .closure = [guard = QPointer<QObject>(owner), closure = std::move(closure)]() {
+            if (guard) {
+                closure();
+            }
+        }});
+}
+
 void TRealTimeTransaction::commit()
 {
-    if (m_toPublish.isEmpty()) {
+    // Empty is nothing: no change and no hop
+    if (m_toPublish.isEmpty() && m_afterApplied.empty()) {
         return;
     }
 
     auto* batch = new TRealTimeChangeBatch;
+    batch->afterApplied = std::move(m_afterApplied);
     batch->changes.reserve(m_toPublish.size());
 
     // Once per publishable, and its pointer is not touched after: a
@@ -177,8 +225,14 @@ void TRealTimeTransaction::commit()
     tsmp().post_rt_task(
         [batch]() T_REALTIME_SAFE { batch->apply_in_audio_thread(); },
         [batch]() {
-            // Worker thread, after the audio thread applied the changes
-            batch->report();
+            // Worker thread, after the audio thread applied the changes. The
+            // batch's changes go first, with the after real-time work they
+            // hold (TRtAfterRealTime), then the hops of after_applied()
+            if (!batch->changes.empty()) {
+                batch->report();
+            }
+            std::vector<AfterApplied> afterApplied = std::move(batch->afterApplied);
             delete batch;
+            TRealTimeChangeBatch::deliver(afterApplied);
         });
 }

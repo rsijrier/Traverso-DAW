@@ -13,6 +13,15 @@ TIOTransaction::TIOTransaction(TIOScheduler& scheduler, TIOGroup* group)
 {
 }
 
+TIOTransaction::TIOTransaction(TIOTransaction&& other) noexcept
+    : m_scheduler(other.m_scheduler)
+    , m_group(other.m_group)
+    , m_streams(std::exchange(other.m_streams, {}))
+    , m_owner(std::exchange(other.m_owner, nullptr))
+    , m_afterIO(std::exchange(other.m_afterIO, nullptr))
+{
+}
+
 TIOTransaction::~TIOTransaction()
 {
     // Empty is nothing: no request, and no reply
@@ -27,6 +36,21 @@ TIOTransaction::~TIOTransaction()
                             [closure = std::move(m_afterIO)](std::vector<TIOStream*> ready) {
                                 closure(TIOResult{std::move(ready)});
                             });
+}
+
+TIOTransaction::operator TIOHandOver() &&
+{
+    if (m_streams.empty()) {
+        return TIOHandOver{};
+    }
+    std::function<void(std::vector<TIOStream*> ready)> answer;
+    if (m_afterIO) {
+        answer = [closure = std::exchange(m_afterIO, nullptr)](std::vector<TIOStream*> ready) {
+            closure(TIOResult{std::move(ready)});
+        };
+    }
+    QObject* owner = std::exchange(m_owner, nullptr);
+    return m_scheduler.wrap(std::exchange(m_streams, {}), m_group, owner, std::move(answer));
 }
 
 void TIOTransaction::add_stream(TIOStream* stream)

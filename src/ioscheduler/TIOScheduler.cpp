@@ -252,10 +252,15 @@ void TIOScheduler::take_request(Request& request, std::vector<Removal*>& done)
 
 void TIOScheduler::post(Request&& request)
 {
+    post(new TIORequest{std::move(request)});
+}
+
+void TIOScheduler::post(TIORequest* request)
+{
     Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::post",
                "a request from another thread than the owner's: the GUI inbox has one producer");
     // The GUI waits when the inbox is full (measured: waited_pushes())
-    m_inbox.post_from_gui_thread(new TIORequest{std::move(request)});
+    m_inbox.post_from_gui_thread(request);
 }
 
 void TIOScheduler::take_added(Request& request)
@@ -811,8 +816,16 @@ void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group,
 {
     PENTER2;
 
-    Q_ASSERT_X(!streams.empty(), "TIOScheduler::add_streams", "an empty list: the caller sends nothing (TIOTransaction)");
-    Q_ASSERT_X(bool(context) == bool(work), "TIOScheduler::add_streams", "an answer needs its context, a context its answer");
+    post(wrap(std::move(streams), group, context, std::move(work)).request);
+}
+
+TIOHandOver TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
+                               std::function<void(std::vector<TIOStream*> ready)> work)
+{
+    Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::wrap",
+               "not on the GUI thread: the QPointer and the writers' rings are made here");
+    Q_ASSERT_X(!streams.empty(), "TIOScheduler::wrap", "an empty list: the caller sends nothing (TIOTransaction)");
+    Q_ASSERT_X(bool(context) == bool(work), "TIOScheduler::wrap", "an answer needs its context, a context its answer");
     auto set = std::make_unique<FillSet>();
     set->group = group;
     if (work) {
@@ -828,7 +841,7 @@ void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group,
     Request request;
     for (TIOStream* stream : streams) {
         Q_ASSERT(stream);
-        Q_ASSERT_X(stream->get_channel_count() > 0, "TIOScheduler::add_streams",
+        Q_ASSERT_X(stream->get_channel_count() > 0, "TIOScheduler::wrap",
                    "a stream without channels: the caller leaves it out");
         StreamWork added{stream, group};
         if (group) {
@@ -844,7 +857,7 @@ void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group,
         request.added.push_back(added);
     }
     request.set = std::move(set);
-    post(std::move(request));
+    return TIOHandOver{&m_inbox, new TIORequest{std::move(request)}};
 }
 
 void TIOScheduler::remove_stream(TIOStream* stream)
