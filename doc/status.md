@@ -2547,6 +2547,10 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     with it.
   - Not seen: `audio-recorder` 52e9d755, the night of 2026-11-20 (that Qt,
     with `tests/tsan.supp`): the full `ctest -j2` and 5 of 5 alone passed.
+  - Seen again: 2026-11-21 14:36 on `rebuild/phase-a` 85f70988 with the
+    uncommitted step 9 (that Qt, with `tests/tsan.supp`), once in the full
+    `ctest -j2`, with no output; passed alone. Log:
+    `~/Development/Traverso/builds/rebuild-phase-a-step9-tsan.2026-11-21.ctest.log`.
   - Proposal: first keep the app's output (into the script's temp
     directory, printed when the app fails), so the next failure shows the
     report; then fix what it shows.
