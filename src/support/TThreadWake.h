@@ -7,6 +7,7 @@
 #include "cameron/atomicops.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 
 // What it is for: the wake of a thread that sleeps until another thread has
@@ -16,11 +17,13 @@
 //
 // The rules:
 // - One waiter and any number of signallers. Each signal() gives exactly one
-//   wake: a wait that returns true, or a try_wait() that does.
+//   wake: a wait_for() that returns true, or one counted in what a
+//   wait_and_take_all() or wait_and_take_all_for() returns.
 // - signal() is real-time safe (an atomic add, and a post to the system
 //   semaphore only when the waiter sleeps): any thread, also the audio
-//   thread. wait() and wait_for() block: the waiter only, never the audio
-//   thread. try_wait(): the waiter only, never blocks.
+//   thread. wait_for() and the two that take every wake there is
+//   (wait_and_take_all(), wait_and_take_all_for()) block: the waiter only,
+//   never the audio thread.
 //
 // Where it comes from: moodycamel's LightweightSemaphore
 // (cameron/atomicops.h, namespace spsc_sema), used as it is. Its header
@@ -50,9 +53,6 @@ public:
         T_REALTIME_SAFE_BY_CONTRACT(m_semaphore.signal();)
     }
 
-    // The waiter. Until a wake comes
-    void wait() T_BLOCKING { m_semaphore.wait(); }
-
     // The waiter. Until a wake comes, at most timeout; true when one came
     template <class Rep, class Period>
     bool wait_for(std::chrono::duration<Rep, Period> timeout) T_BLOCKING
@@ -61,9 +61,31 @@ public:
         return m_semaphore.wait(std::int64_t(microseconds > 0 ? microseconds : 0));
     }
 
-    // The waiter. A wake that is there, taken without waiting; false when
-    // none is
-    bool try_wait() noexcept { return m_semaphore.tryWait(); }
+    // The waiter. Until a wake comes; the wakes that came meanwhile are taken
+    // with it, so the next wait sleeps until a new signal(). How many wakes
+    // it took, at least one
+    std::size_t wait_and_take_all() T_BLOCKING
+    {
+        m_semaphore.wait();
+        std::size_t taken = 1;
+        while (m_semaphore.tryWait()) {
+            ++taken;
+        }
+        return taken;
+    }
+
+    // The waiter. Until a wake comes, at most timeout; then every wake there
+    // is taken, also after the timeout. How many wakes it took, 0 when none
+    // came
+    template <class Rep, class Period>
+    std::size_t wait_and_take_all_for(std::chrono::duration<Rep, Period> timeout) T_BLOCKING
+    {
+        std::size_t taken = wait_for(timeout) ? 1 : 0;
+        while (m_semaphore.tryWait()) {
+            ++taken;
+        }
+        return taken;
+    }
 
 private:
     moodycamel::spsc_sema::LightweightSemaphore m_semaphore;

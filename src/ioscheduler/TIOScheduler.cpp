@@ -104,6 +104,7 @@ struct TIORequest
 
 TIOScheduler::TIOScheduler(TIOInbox& inbox, TIOOutbox& outbox, int threads)
     : m_inbox(inbox)
+    , m_wake(inbox.wake())
     , m_outbox(outbox)
     , m_lastStepLoadTime(TTimeRef::get_nanoseconds_since_epoch())
 {
@@ -119,7 +120,7 @@ TIOScheduler::~TIOScheduler()
     // back to their owners
     m_stopRequested.store(true);
     if (m_thread) {
-        m_inbox.wake().signal();
+        m_wake.signal();
         m_thread->wait();
     }
     m_pool.waitForDone();
@@ -164,9 +165,7 @@ void TIOScheduler::run()
         // The wake: the audio thread's tick every cycle (also with the
         // transport stopped), a request, or a step that is done; the wakes
         // that came meanwhile are taken with it
-        m_inbox.wake().wait();
-        while (m_inbox.wake().try_wait()) {
-        }
+        m_wake.wait_and_take_all();
         if (m_stopRequested.load()) {
             break;
         }
@@ -393,7 +392,7 @@ void TIOScheduler::report(const Report& report)
         std::lock_guard locker(m_reportsMutex);
         m_reports.push_back(report);
     }
-    m_inbox.wake().signal();
+    m_wake.signal();
 }
 
 void TIOScheduler::take_reports()

@@ -7,9 +7,11 @@
 // wake (the audio thread, the io scheduler, the GUI thread's stop()) and the
 // io scheduler's wake have them. The test counts, because TSan does not look
 // inside moodycamel (AE_NO_TSAN): every signal gives exactly one wake, no wake
-// is lost and none is made up, with wait(), wait_for() (whose timeout path
-// gives the count back) and the drain with try_wait() after a wake, as the
-// worker does.
+// is lost and none is made up, with wait_and_take_all() (as the scheduler
+// thread waits), wait_for() (whose timeout path gives the count back) and
+// wait_and_take_all_for() (as the delivery thread waits), each counted by the
+// wakes it took. The two waits that take every wake there is get a case of
+// their own first.
 //
 // Three signalling threads, each a known number of signals, in bursts with
 // short sleeps between them, so the waiter both finds counts waiting and
@@ -20,6 +22,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <thread>
@@ -34,7 +37,7 @@ static void check(bool ok, const char* what)
     }
 }
 
-enum class Wait { Untimed, Timed, TimedThenDrain };
+enum class Wait { TakeAll, Timed, TakeAllTimed };
 
 // Signals per signalling thread
 static constexpr std::int64_t SignalsEach = 200000;
@@ -51,20 +54,16 @@ static void run(Wait mode, const char* name)
     // ends by itself
     std::thread waiter([&] {
         while (woken.load() < total) {
-            bool got = true;
-            if (mode == Wait::Untimed) {
-                wake.wait();
+            std::size_t taken = 0;
+            if (mode == Wait::TakeAll) {
+                taken = wake.wait_and_take_all();
+            } else if (mode == Wait::Timed) {
+                taken = wake.wait_for(std::chrono::microseconds(200)) ? 1 : 0;
             } else {
-                got = wake.wait_for(std::chrono::microseconds(200));
+                taken = wake.wait_and_take_all_for(std::chrono::microseconds(200));
             }
-            if (got) {
-                woken.fetch_add(1);
-                if (mode == Wait::TimedThenDrain) {
-                    // As the worker: the wakes that came meanwhile, taken with this one
-                    while (wake.try_wait()) {
-                        woken.fetch_add(1);
-                    }
-                }
+            if (taken > 0) {
+                woken.fetch_add(std::int64_t(taken));
             } else {
                 timeouts.fetch_add(1);
             }
@@ -110,14 +109,53 @@ static void run(Wait mode, const char* name)
     check(signalled.load() == total, "all signals sent");
     check(wokenAtEnd == total, "every signal gave a wake: none lost");
     check(woken.load() == total, "no wake made up: exactly one per signal");
-    check(wokenAtEnd < total || !wake.try_wait(), "nothing left after the last");
+    check(wokenAtEnd < total || wake.wait_and_take_all_for(std::chrono::milliseconds(1)) == 0, "nothing left after the last");
+}
+
+// wait_and_take_all() and wait_and_take_all_for(), as the scheduler thread
+// and the delivery thread wait: every wake there is goes with one wait, so
+// the next wait sleeps until a new signal; the timed one also takes the wakes
+// that came after its timeout; a signal from another thread wakes a waiter
+// that sleeps
+static void run_take_all()
+{
+    using namespace std::chrono_literals;
+    TThreadWake wake;
+
+    // Wakes that came before the wait: all taken with the first
+    for (int i = 0; i < 5; ++i) {
+        wake.signal();
+    }
+    check(wake.wait_and_take_all() == 5, "take all: five wakes, one wait takes them all");
+    check(wake.wait_and_take_all_for(1ms) == 0, "take all: nothing left after it");
+
+    for (int i = 0; i < 3; ++i) {
+        wake.signal();
+    }
+    check(wake.wait_and_take_all_for(10ms) == 3, "take all, timed: the three wakes all taken");
+    check(wake.wait_and_take_all_for(1ms) == 0, "take all, timed: no wake, the timeout");
+
+    // A sleeping waiter, woken from another thread; then nothing is left
+    std::atomic<bool> woken{false};
+    std::size_t taken = 0;
+    std::thread waiter([&] {
+        taken = wake.wait_and_take_all();
+        woken.store(true);
+    });
+    std::this_thread::sleep_for(20ms);
+    check(!woken.load(), "take all: no signal, the waiter sleeps");
+    wake.signal();
+    waiter.join();
+    check(woken.load() && taken == 1, "take all: a signal wakes the waiter, one wake taken");
+    check(wake.wait_and_take_all_for(1ms) == 0, "take all: nothing left after the waiter");
 }
 
 int main()
 {
-    run(Wait::Untimed, "untimed wait");
-    run(Wait::Timed, "timed wait (200 us)");
-    run(Wait::TimedThenDrain, "timed wait, then the drain with tryWait()");
+    run_take_all();
+    run(Wait::TakeAll, "wait_and_take_all()");
+    run(Wait::Timed, "wait_for() (200 us)");
+    run(Wait::TakeAllTimed, "wait_and_take_all_for() (200 us)");
 
     if (failures > 0) {
         std::printf("%d check(s) failed\n", failures);

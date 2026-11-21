@@ -318,9 +318,7 @@ void TRealTimeMessenger::release_applied_events()
     // wakes that came meanwhile are taken with this one: the next round takes
     // what they brought (the contract above). The audio thread's queue has
     // one producer (JACK's notification thread is a second one today, T171)
-    m_workerWake.wait_for(std::chrono::milliseconds(50));
-    while (m_workerWake.try_wait()) {
-    }
+    m_workerWake.wait_and_take_all_for(std::chrono::milliseconds(50));
 
     // The drops the audio thread counted, taken at once, so a drop between a
     // read and a reset is not lost

@@ -124,7 +124,7 @@ public:
     {
         m_ticks.fetch_add(1, std::memory_order_relaxed);
         // Real-time safe by its type (TThreadWake)
-        m_inbox.wake().signal();
+        m_wake.signal();
     }
 
     // GUI thread.
@@ -346,6 +346,9 @@ private:
 
     // What it talks through, borrowed (the constructor)
     TIOInbox& m_inbox;
+    // The inbox's wake, which the scheduler thread sleeps on: the audio
+    // thread's tick, a step that is done and every post signal it
+    TThreadWake& m_wake;
     TIOOutbox& m_outbox;
     std::unique_ptr<QThread> m_thread;
     // The worker threads, of this scheduler alone
