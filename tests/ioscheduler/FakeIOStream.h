@@ -9,8 +9,7 @@
 // test_io_scheduler_risks.cpp.
 // What is in it: its steps, seeks, rate changes, rings and retirement as
 // atomics (the steps run on the pool's threads), a hook at the start of
-// each step that a test can hold the step in, and a channel count (0: a
-// silent stream).
+// each step that a test can hold the step in.
 
 #include "TIOStream.h"
 
@@ -70,7 +69,7 @@ public:
         m_rate.store(uint(outputRate));
         m_quality.store(resampler.choice.quality);
     }
-    uint get_channel_count() const T_REALTIME_SAFE override { return m_channels; }
+    uint get_channel_count() const T_REALTIME_SAFE override { return 1; }
     void prepare_ring_buffers(nframes_t) override { m_prepared.fetch_add(1); }
     void retire() override
     {
@@ -81,7 +80,6 @@ public:
     bool m_needsWork;
     int m_fill;
     int m_stepMicroseconds;
-    uint m_channels{1};                  // 0: a silent stream
     // Runs at the start of each step, on the worker (a test holds a step
     // there); set before the stream is added
     std::function<void()> m_onStep;

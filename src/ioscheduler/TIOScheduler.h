@@ -140,8 +140,10 @@ public:
     // A stream to read or write, of a song (a reader) or of none (a writer:
     // no transport, no seek), with no answer; a second add of a stream the
     // scheduler has is an error (an assert; add_streams() has set semantics).
-    // A writer gets its rings here, before its recorder can write into them;
-    // a song's stream in its first step. stream: borrowed: until
+    // A stream without channels never enters the scheduler (an assert): the
+    // caller leaves it out, as it leaves out a reader that could not open
+    // its file. A writer gets its rings here, before its recorder can write
+    // into them; a song's stream in its first step. stream: borrowed: until
     // remove_stream(); group: borrowed: until remove_group()
     void add_stream(TIOStream* stream, TIOGroup* group = nullptr);
     // GUI thread.
@@ -172,8 +174,8 @@ public:
     // (sets, order, removals, cancelling, read errors, seeks).
     // The streams are of one song (group). A caller with one stream passes
     // {stream}: one request per set, whatever its size. A stream without
-    // channels (silence) is ready at once and never in the scheduler. A read
-    // error goes to the log only (T10: no path to the user yet).
+    // channels is an assert, as with add_stream(). A read error goes to the
+    // log only (T10: no path to the user yet).
     // streams: borrowed: until remove_stream(); group: borrowed: until
     // remove_group(); context: watched, not borrowed: it may go at any time
     // (a QPointer made here, on the GUI thread, and read there)

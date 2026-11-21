@@ -308,7 +308,8 @@ void TIOScheduler::take_removal(Removal* removal, std::vector<Removal*>& done)
     const auto it = std::find_if(m_streams.begin(), m_streams.end(),
                                  [removal](const std::unique_ptr<StreamWork>& w) { return w->stream == removal->stream; });
     if (it == m_streams.end()) {
-        // Never added (no channels), or gone already (remove_streams())
+        // Never added (its caller left it out: no channels, or no file it
+        // could read), or gone already (remove_streams())
         done.push_back(removal);
     } else if ((*it)->inFlight) {
         (*it)->removing = true;
@@ -325,7 +326,7 @@ void TIOScheduler::take_leaving(const std::vector<TIOStream*>& streams)
         const auto it = std::find_if(m_streams.begin(), m_streams.end(),
                                      [stream](const std::unique_ptr<StreamWork>& w) { return w->stream == stream; });
         if (it == m_streams.end()) {
-            // Never added (no channels), or gone already
+            // Never added (its caller left it out), or gone already
             continue;
         }
         // A stream whose step runs goes once the step is done (take_reports()),
@@ -770,10 +771,7 @@ void TIOScheduler::add_stream(TIOStream* stream, TIOGroup* group)
     PENTER2;
 
     Q_ASSERT(stream);
-    if (stream->get_channel_count() == 0) {
-        PMESG("TIOScheduler::add_stream: the stream has no channels, not adding it");
-        return;
-    }
+    Q_ASSERT_X(stream->get_channel_count() > 0, "TIOScheduler::add_stream", "a stream without channels: the caller leaves it out");
 
     StreamWork work{stream, group};
     if (group) {
@@ -817,12 +815,8 @@ void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group,
     Request request;
     for (TIOStream* stream : streams) {
         Q_ASSERT(stream);
-        // Nothing to fill (a silent stream): ready at once, never in the
-        // scheduler, as with add_stream()
-        if (stream->get_channel_count() == 0) {
-            set->ready.push_back(stream);
-            continue;
-        }
+        Q_ASSERT_X(stream->get_channel_count() > 0, "TIOScheduler::add_streams",
+                   "a stream without channels: the caller leaves it out");
         // Its rate and rings come with its first seek, as with add_stream()
         StreamWork added{stream, group};
         added.seek = true;

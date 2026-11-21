@@ -363,7 +363,7 @@ int main(int argc, char** argv)
     }
 
     // Contract. A failed fill counts as ready, as in a seek: a set never waits on a
-    // read error. A silent stream is ready at once and never in the scheduler
+    // read error
     {
         TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
@@ -373,17 +373,12 @@ int main(int argc, char** argv)
         scheduler.add_group(&song);
         QObject owner;
         FakeStream failing(false, -1);
-        FakeStream silent(false, 100);
-        silent.m_channels = 0;
         Answer answer;
-        scheduler.add_streams({&failing, &silent}, &song, &owner, answer_into(answer));
+        scheduler.add_streams({&failing}, &song, &owner, answer_into(answer));
         scheduler.dispatch();
         scheduler.deliver();
-        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&silent, &failing}),
-              "a failed fill and a silent stream are ready");
-        check(silent.m_steps.load() == 0, "the silent stream got no step");
+        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&failing}), "a failed fill is ready");
         scheduler.remove_stream(&failing);
-        scheduler.remove_stream(&silent);
         scheduler.remove_group(&song);
     }
 
@@ -862,8 +857,8 @@ int main(int argc, char** argv)
         scheduler.remove_group(&song);
     }
 
-    // Contract. A set of silent streams only and the removal of its song in one batch:
-    // the set still answers
+    // Contract. A set whose stream left before it was ready and the removal of its
+    // song in one batch: the set still answers, with nothing ready
     {
         TestIOScheduler scheduler;
         scheduler.set_output_sample_rate(48000);
@@ -871,13 +866,13 @@ int main(int argc, char** argv)
         TIOGroup song;
         scheduler.add_group(&song);
         QObject owner;
-        FakeStream silent(false, 100);
-        silent.m_channels = 0;
+        FakeStream leaving(false, 100);
         Answer answer;
-        scheduler.add_streams({&silent}, &song, &owner, answer_into(answer));
+        scheduler.add_streams({&leaving}, &song, &owner, answer_into(answer));
+        scheduler.remove_streams({&leaving});
         scheduler.remove_group(&song);
         scheduler.deliver();
-        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&silent}), "the song went: its set answered first");
+        check(answer.count == 1 && answer.ready.empty(), "the song went: its set answered first");
     }
 
     // Internal. The heaviest idle task of all never waits, the others go in the order
