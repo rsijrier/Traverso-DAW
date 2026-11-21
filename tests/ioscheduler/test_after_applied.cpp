@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of TRealTimeTransaction::after_applied() (step 6 of rebuild
-// phase A), its two forms, on the application's route: the messenger, the
+// Headless test of TRealTimeTransaction::after_applied() (steps 6 and 10 of
+// rebuild phase A), its three forms, on the application's route: the messenger, the
 // io scheduler on its inbox and outbox, the Dummy driver's audio thread.
 //   - Destructor order: an io transaction moved into after_applied() reaches
 //     io only after the real-time transaction is applied, through the
@@ -16,6 +16,9 @@
 //     closure does not run, and nothing touches the owner (ASan in the night
 //     run).
 //   - Only an rvalue converts: after_applied(ioTransaction) does not compile.
+//   - To a waiter: the count is raised once, after the transaction was
+//     applied, then the wake signalled; the waiter sleeps on the wake, as
+//     TAudioDevice::remove_client() does.
 
 #include "FakeIOStream.h"
 #include "TAudioDevice.h"
@@ -25,12 +28,14 @@
 #include "TIOTransaction.h"
 #include "TRealTimeMessenger.h"
 #include "TRealTimeTransaction.h"
+#include "TThreadWake.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QThread>
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <type_traits>
@@ -207,6 +212,25 @@ int main(int argc, char** argv)
         gone.reset();
         check(wait_for(app, [&] { return laterRan; }), "owner gone: the hops were delivered");
         check(!goneRan, "owner gone: its closure did not run");
+    }
+
+    // To a waiter. It sleeps on the wake; the deadline only says that the
+    // event did not come
+    {
+        std::atomic<std::uint64_t> done{0};
+        TThreadWake wake;
+        const int appliedBefore = s_applied.load();
+        {
+            TRealTimeTransaction transaction;
+            publishable.change(transaction);
+            transaction.after_applied(done, wake);
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (done.load(std::memory_order_acquire) < 1 && std::chrono::steady_clock::now() < deadline) {
+            wake.wait_for(deadline - std::chrono::steady_clock::now());
+        }
+        check(done.load() == 1, "waiter: the count is raised once");
+        check(s_applied.load() == appliedBefore + 1, "waiter: after the transaction was applied");
     }
 
     scheduler.remove_group(&song);

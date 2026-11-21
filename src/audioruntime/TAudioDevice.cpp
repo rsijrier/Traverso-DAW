@@ -915,16 +915,20 @@ void TAudioDevice::remove_client( TAudioDeviceClient * client )
     Q_ASSERT_X(!TRealTimeTransaction::is_open(), "TAudioDevice::remove_client",
                "a client cannot be removed inside a TRealTimeTransaction");
 
+    const std::uint64_t target = ++m_clientRemovalsPosted;
     {
         TRealTimeTransaction transaction;
         m_clients.remove(client, transaction);
+        transaction.after_applied(m_clientRemovalsDone, m_clientRemoved);
     }
 
     // The owner deletes the client after this (a closed project deletes
-    // itself), so the audio thread must be done with it
-    if (!wait_until_changes_applied(1000)) {
-        PERROR(QString("AudioDevice: the audio thread did not apply the removal of client %1").arg(client->m_name));
-        return;
+    // itself), so the audio thread must be done with it: its own removal's
+    // hop raises the count once the audio thread applied it. An event, no
+    // timeout. Removals are applied and delivered in the order they were
+    // posted, so the count reaches each target in turn
+    while (m_clientRemovalsDone.load(std::memory_order_acquire) < target) {
+        m_clientRemoved.wait_and_take_all();
     }
     // And the delivery thread: what the audio thread made for the client's
     // objects before it let go of them (a sheet's posts) is delivered first,
@@ -934,31 +938,6 @@ void TAudioDevice::remove_client( TAudioDeviceClient * client )
     client->set_connected(false);
     emit audioDeviceClientRemoved(client);
 }
-
-bool TAudioDevice::wait_until_changes_applied(int timeoutMilliseconds)
-{
-    // The audio thread applies posted changes at the start of a cycle, then
-    // processes that cycle with the new state and counts it. A change posted
-    // after a cycle started waits for the next one, so two counts later the
-    // old state is certainly no longer in use.
-    const cycle_t start = m_cycleCount.load(std::memory_order_acquire);
-
-    // Check once per audio period, the time between two cycles
-    const unsigned long periodMicroseconds = (m_rate > 0) ? (1000000UL * m_bufferSize) / m_rate : 1000;
-
-    QElapsedTimer timer;
-    timer.start();
-
-    while (m_cycleCount.load(std::memory_order_acquire) < start + 2) {
-        if (timer.elapsed() > timeoutMilliseconds) {
-            return false;
-        }
-        QThread::usleep(periodMicroseconds);
-    }
-
-    return true;
-}
-
 
 void TAudioDevice::audiothread_finished()
 {

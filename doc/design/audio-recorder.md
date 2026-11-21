@@ -222,9 +222,11 @@ refuses only while rolling), `~TSheet` removes each writer from its
 scheduler and deletes the recorders, whose writers close the files with
 their headers. The
 project is off the audio device by then: `TProject::set_project_closed()`
-calls `disconnect_from_audio_device()`, which waits until the audio
-thread let go of the project's client, and only then does the project
-delete itself (`audio_device_removed_client()` -> `deleteLater()`).
+calls `TAudioDevice::remove_client()`, which returns once the audio thread
+applied the removal of the project's client (its own transaction's hop,
+an event) and the delivery thread delivered what came before it, and
+only then does the project delete itself (`audio_device_removed_client()`
+-> `deleteLater()`).
 
 ## 6. Out of scope
 

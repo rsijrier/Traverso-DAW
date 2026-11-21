@@ -819,7 +819,10 @@ void TProject::set_project_closed()
     // so definitely don't want to act on this signal anymore!
     disconnect(&audio_device(), &TAudioDevice::driverParamsChanged, this, &TProject::audiodevice_params_changed);
 
-    disconnect_from_audio_device();
+    // Returns once the audio thread let go of the project's client and what
+    // it made before is delivered; its signal deletes the project later
+    // (audio_device_removed_client())
+    audio_device().remove_client(m_audiodeviceClient);
 }
 
 void TProject::connect_to_audio_device()
@@ -829,30 +832,6 @@ void TProject::connect_to_audio_device()
 }
 
 // 'Blocking' call till we are disconnected from the AudioDevice
-int TProject::disconnect_from_audio_device()
-{
-    PENTER;
-    audio_device().remove_client(m_audiodeviceClient);
-
-    // Wait maximum 1 second
-    int counter = 200;
-
-    while (m_audiodeviceClient->is_connected() && counter > 0) {
-        QThread::msleep(5);
-        counter--;
-    }
-
-    if (counter == 0) {
-        QMessageBox::critical( nullptr,
-                                 tr("Traverso DAW - Malfunction"),
-                                 tr("Unable to disconnect from Audio Device.\nClosing the application to free the Audio Device"),
-                                 QMessageBox::Ok);
-        qFatal("Could not disconnected AudioDeviceClient from AudioDevice. Closing the application");
-    }
-
-    return 1;
-}
-
 void TProject::add_meter(TAudioPlugin *meter)
 {
     SpectralMeter* sm = qobject_cast<SpectralMeter*>(meter);

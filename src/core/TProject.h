@@ -195,7 +195,6 @@ public :
     };
 
     void connect_to_audio_device();
-    int disconnect_from_audio_device();
 
     void add_meter(TAudioPlugin* meter);
 

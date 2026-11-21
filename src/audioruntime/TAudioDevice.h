@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TTransportControl.h"
 #include "TProcessContext.h"
 #include "TTypes.h"
+#include "TThreadWake.h"
 #include "TRealTime.h"
 #include "TRealTimeCallBack.h"
 
@@ -91,15 +92,12 @@ public:
     bool running_real_time() const {return m_isRealTime.load(std::memory_order_relaxed);}
 
     void add_client(TAudioDeviceClient* client);
-    // Returns once the audio thread no longer uses client, so its owner may
-    // delete it (is_connected() is false then); after a second without that,
-    // client stays connected
+    // GUI thread, outside a TRealTimeTransaction. Returns once the audio
+    // thread applied the removal and the delivery thread delivered what the
+    // audio thread made before it (is_connected() is false then), so the
+    // owner may delete client. No timeout: the audio thread always runs (the
+    // Dummy driver, or the next driver during a switch)
     void remove_client(TAudioDeviceClient* client);
-
-    // GUI thread: waits until the audio thread applied every change posted so
-    // far, e.g. before deleting what it no longer reaches. False when that did
-    // not happen within timeoutMilliseconds.
-    bool wait_until_changes_applied(int timeoutMilliseconds);
 
     void transport_start(TAudioDeviceClient* client);
     void transport_stop(TAudioDeviceClient* client, const TTimeRef& location);
@@ -206,6 +204,15 @@ private:
     QMap<int, TAudioDriverSetupMessage> m_audioDriverSetupMessages;
 
     QTimer			m_xrunResetTimer;
+
+    // remove_client() waits for its own removal: the transaction's hop to a
+    // waiter (TRealTimeTransaction::after_applied(done, wake)) raises the
+    // count on the delivery thread, then signals. Members, as long-lived as
+    // the device, so a signal() still running after the GUI woke touches
+    // live memory
+    std::atomic<std::uint64_t> m_clientRemovalsDone{0};
+    TThreadWake                m_clientRemoved;
+    std::uint64_t              m_clientRemovalsPosted{0};   // GUI thread only
 
     // Watches whether the audio thread keeps completing its cycles
     std::atomic<cycle_t>    m_cycleCount{0};
