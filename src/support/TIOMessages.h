@@ -46,9 +46,11 @@ struct TIOReply
 //
 // The wait cycle, parked by decision (measure first): the scheduler thread
 // waits on a full TIOOutbox while the delivery thread waits on a full
-// delivery-thread queue of this inbox; neither then drains the other. Not
-// reachable while the delivery thread posts no requests. The warning sign:
-// waited_pushes() above zero on the outbox and on Sender::DeliveryThread.
+// delivery-thread queue of this inbox; neither then drains the other.
+// Reachable in theory since the delivery thread posts the requests of the
+// io hops (after_applied()): both queues must be full at once. The warning
+// sign: waited_pushes() above zero on the outbox and on
+// Sender::DeliveryThread.
 class TIOInbox
 {
 public:
@@ -134,8 +136,10 @@ struct TIOHandOver
 //
 // The wait cycle, parked by decision (measure first): the scheduler thread
 // waits on a full outbox while the delivery thread waits on a full
-// delivery-thread queue of the TIOInbox; neither then drains the other. The
-// warning sign: waited_pushes() above zero on the outbox and on the inbox's
+// delivery-thread queue of the TIOInbox; neither then drains the other.
+// Reachable in theory since the delivery thread posts the requests of the
+// io hops (after_applied()): both queues must be full at once. The warning
+// sign: waited_pushes() above zero on the outbox and on the inbox's
 // Sender::DeliveryThread queue.
 class TIOOutbox
 {
