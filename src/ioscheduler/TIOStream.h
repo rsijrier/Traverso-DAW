@@ -115,7 +115,10 @@ public:
     // Also asked in the audio thread
     virtual uint get_channel_count() const T_REALTIME_SAFE = 0;
     // The ring buffers are made and freed only where the audio thread does
-    // not use them: the scheduler knows when that is
+    // not use them: the scheduler knows when that is. For a song's stream
+    // that is its first seek, on a worker; a writer's in add_stream(), on the
+    // GUI thread. The first seek is an interim (rebuild phase A, step 2), until
+    // the memory pool of T152 replaces where the rings come from
     virtual void prepare_ring_buffers(nframes_t bufferSize) = 0;
     // The scheduler hands the stream back when it takes it out, on its
     // thread, when no step of it runs: the ring buffers go. Its owner deletes

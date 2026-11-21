@@ -562,6 +562,7 @@ Other open tasks:
   allocations, so for the load time; not for the amount of memory in
   use, which stays as it is. Done when a stream's buffers come from the
   pool and the load at 64 frames no longer scales with the slot count.
+  - Replaces an interim of rebuild phase A (Remon, 2026-11-21): a stream's rings are made in its first seek on a pool thread (`TBufferedAudioStream::step()`; the contract of `TIOStream::prepare_ring_buffers()` says so); with the pool that place is designed again.
 - **T153 `-ffp-contract=off` project-wide** (Remon, 2026-11-14; rank: Remon
   to place). Same bits on every platform; needed once reference renders are
   compared across platforms. Costs a little speed on ARM, nothing on x86-64
@@ -1926,7 +1927,9 @@ From the GPU waveform test program, clip edges in variant A (branch
   takes the writers out before their files are finished, and the last part
   of the takes is lost. Only the signal path (SIGTERM, SIGHUP) waits, with a
   20 ms poll in `Traverso::close_without_questions()`.
-  - Solved in phase A of the atomic add rebuild (writer leaves io by itself; the close waits for the write scheduler to hold no writers; close() goes). Until then, do not close a project while a take is still finishing.
+  - Not solved in phase A (Remon, 2026-11-21, scope audit): phase A built the parts below it (a writer leaves io by itself, step 9; `remove_client()` waits on an event, step 10), but the asynchronous close is the project manager's lifecycle, its own work order, designed as a whole. Until then, do not close a project while a take is still finishing.
+  - Designed and decided for it on 2026-11-21 (the input for its work order): a close the user starts asks first while a recording rolls ("Recording is running. Stop recording and close?"); one close path that never refuses: it ends the takes as at a stop and returns to the event loop, each end set's reply finishes its take, and at "no takes left" the close goes on with its own save; the main window is disabled while takes finish (`closingTakesLeft(count)`); a quit, SIGTERM, SIGHUP or a logout joins the close and replaces what follows it; `commitData()` asks when the session manager allows interaction and otherwise not, and cancels the logout while takes finish; core opens no dialogs (`TInformUser` is its route to the user, its GUI side gives the main window as parent); dialogs with their own event loop get the main window as parent and check a `QPointer` to the project after it.
+  - Built on rebuild/phase-a and not committed: step 10d (`TProjectClose`, the manager's close path). It repeated the approach taken out on 2026-11-18 (a deferred close with continuations at every caller of the project manager), and it needed the callers that chain work after a close (`NewProjectDialog`: remove, then create and load) to change as well. Kept as a reference: `~/Development/Traverso/builds/rebuild-phase-a-step10d-async-close-PARKED-2026-11-21.diff`.
   - Tried and taken out (review 2026-11-18): `TProjectManager::when_takes_written(then)`,
     a deferred close on `TProject::recordingTakesChanged`, at six callers
     with 0 = "later" as a return value. Too much code in the project
