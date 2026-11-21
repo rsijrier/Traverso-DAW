@@ -91,13 +91,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 struct TRealTimeMessage {
     TRealTimeClosure rtTask;
     TAfterAppliedClosure afterApplied;
-    // The context of a message from the audio thread to an object (an emit,
-    // emit_from_audio_thread()): the delivery thread does not run
-    // afterApplied itself but posts it as a queued call to context, on
-    // context's thread, so a call posted before context's delete is dropped
-    // by Qt. Only for the audio thread's own posts, where no QPointer can be
-    // made; borrowed: the object is deleted only after the delivery thread
-    // delivered everything up to its removal (wait_until_delivered())
+    // The object a post from the audio thread goes to: the sender of an
+    // emit (emit_from_audio_thread()). The delivery thread posts afterApplied
+    // to it as a queued call, so Qt drops the call when the object is deleted
+    // before it runs.
+    // Only for the audio thread's own posts (it cannot make a QPointer);
+    // nullptr for messages from the GUI.
+    // Borrowed: deleted only after wait_until_delivered().
     QObject* context{nullptr};
 };
 // Moving or overwriting a message frees nothing: its queues are real-time
@@ -199,18 +199,18 @@ public:
     void wait_until_delivered();
 
     // Audio thread, or a driver's thread. Signal, a signal without arguments
-    // of Object (or of a base), is emitted on object's thread (the GUI's),
-    // delivered in the order the audio thread made its messages: object is
-    // the message's context. The closure holds the one pointer. object:
+    // of Sender (or of a base), is emitted on sender's thread (the GUI's),
+    // delivered in the order the audio thread made its messages: sender is
+    // the message's context. The closure holds the one pointer. sender:
     // borrowed, deleted only after wait_until_delivered()
-    template <auto Signal, class Object>
-    void emit_from_audio_thread(Object* object) T_REALTIME_SAFE
+    template <auto Signal, class Sender>
+    void emit_from_audio_thread(Sender* sender) T_REALTIME_SAFE
     {
-        static_assert(std::is_base_of_v<QObject, Object>, "the object is the context of the call: a QObject");
+        static_assert(std::is_base_of_v<QObject, Sender>, "the object is the context of the call: a QObject");
         post_from_audio_thread(TRealTimeMessage{
             .rtTask = nullptr,
-            .afterApplied = [object]() { emit (object->*Signal)(); },
-            .context = object,
+            .afterApplied = [sender]() { emit (sender->*Signal)(); },
+            .context = sender,
         });
     }
 
