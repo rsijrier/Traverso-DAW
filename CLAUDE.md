@@ -38,10 +38,11 @@ Ask before deciding, however small the change looks, when it touches:
   planning.
 
 No polling for a change of state. A change is an event, carried by the
-existing routes (the messenger, the io outbox). A timer only samples a
-display (a meter). When no route exists for an event, that is a design
-question for Remon: ask, do not add a timer, a sleep or a loop that
-looks.
+existing routes (the messenger, the io outbox). A timer is allowed only
+to sample a display (a meter) or to detect that an event did not come (a
+watchdog, a deadline); never to find an event the code can signal. When
+no route exists for an event, that is a design question for Remon: ask,
+do not add a timer, a sleep or a loop that looks.
 
 When in doubt whether something belongs on this list: ask.
 
