@@ -55,14 +55,14 @@ int main(int argc, char** argv)
     // Empty is nothing: no request reaches the scheduler, no reply comes
     {
         TestIOScheduler scheduler;
+        const uint64_t postsBefore = tsmp().io_hand_overs().posted();
         QObject owner;
         Reply reply;
         {
             TIOTransaction transaction(scheduler);
             transaction.after_io(&owner, [&reply](const TIOResult&) { ++reply.count; });
         }
-        // No scheduler thread: nothing takes from the inbox before dispatch()
-        check(tsmp().io_inbox().is_empty(), "an empty transaction sends nothing");
+        check(tsmp().io_hand_overs().posted() == postsBefore, "an empty transaction sends nothing");
         scheduler.dispatch();
         scheduler.deliver();
         check(reply.count == 0, "an empty transaction has no reply");

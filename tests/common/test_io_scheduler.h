@@ -26,8 +26,20 @@ class TestIOScheduler : public TIOScheduler
 {
 public:
     explicit TestIOScheduler(int threads = 2)
-        : TIOScheduler(tsmp().io_inbox(), tsmp().io_outbox(), threads)
+        : TIOScheduler(tsmp().io_inbox(), tsmp().io_hand_overs(), tsmp().io_outbox(), threads)
     {
+    }
+    // GUI thread. Every request posted to it is in its inbox before it goes,
+    // as the application's owner waits (~Traverso())
+    ~TestIOScheduler() { tsmp().wait_until_delivered(); }
+
+    // GUI thread, a scheduler without its thread. The requests posted up to
+    // now are in its inbox first (the delivery thread forwards them), then
+    // one dispatch
+    bool dispatch()
+    {
+        tsmp().wait_until_delivered();
+        return TIOScheduler::dispatch();
     }
 
     // GUI thread. The answers io gave up to now run here: once the messenger

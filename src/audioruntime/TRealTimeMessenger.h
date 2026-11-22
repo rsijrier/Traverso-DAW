@@ -122,12 +122,15 @@ static_assert(std::is_trivially_copyable_v<TRealTimeMessage>);
 //   JACK and ALSA driver callbacks, the device thread's end, the file merger
 //   and converter, the memory lock warning).
 // - One queue per producer and consumer: GUI to audio, audio to delivery
-//   thread, GUI to io, delivery thread to io, io to delivery thread. (JACK's
-//   xrun callback is a second producer on the audio thread's queue, T171.)
+//   thread, GUI to delivery thread (the io scheduler's direct requests),
+//   delivery thread to io, io to delivery thread. (JACK's xrun callback is
+//   a second producer on the audio thread's queue, T171.) The delivery
+//   thread is io's one producer: it puts the hops and the direct requests
+//   into the scheduler's inbox, the address each request carries
+//   (TIOHandOver).
 //   The two real-time queues are fixed (TQueueForm::Fixed): the GUI waits
 //   on a full queue to the audio thread, a full queue from it drops the post.
-//   The three io queues grow (TQueueForm::Growing): no post to or from io
-//   waits.
+//   The io queues grow (TQueueForm::Growing): no post to or from io waits.
 // - Order: what one thread posts arrives in the order it posted it; an
 //   afterApplied runs after the audio thread applied its message; a post the
 //   audio thread made before it applied a batch is delivered before that
@@ -219,9 +222,10 @@ public:
 
     // GUI thread. Blocks until the delivery thread has delivered everything
     // the audio thread pushed up to now: the replies of what it applied and
-    // its own posts, in the order it made them (one queue); and every answer
-    // io posted to its outbox up to now, as a queued call to the GUI thread
-    // that runs at its next event processing. Before an object
+    // its own posts, in the order it made them (one queue); every answer io
+    // posted to its outbox up to now, as a queued call to the GUI thread that
+    // runs at its next event processing; and every direct request the GUI
+    // posted to io up to now, into its scheduler's inbox. Before an object
     // the audio thread posted for is deleted (a project after
     // TAudioDevice::remove_client(), a driver after its audio thread
     // stopped). No timeout: the delivery thread never waits for the GUI
@@ -272,6 +276,11 @@ public:
     // GUI thread. They live as long as the messenger
     TIOInbox& io_inbox() { return m_ioInbox; }
     TThreadQueue<TIOReply, TQueueForm::Growing>& io_outbox() { return m_ioOutbox; }
+    // GUI thread, when the scheduler is made. The queue for the scheduler's
+    // direct requests (TIOScheduler::post()): the GUI posts them with their
+    // address, this messenger's delivery thread delivers them there. It lives
+    // as long as the messenger
+    TIOHandOverQueue& io_hand_overs() { return m_ioHandOvers; }
 
     // GUI thread, once: the application's owner (Traverso) makes it first,
     // before the scheduler and the audio device, and it goes last; a test
@@ -307,6 +316,9 @@ private:
     // the GUI thread (the one queued Qt call of the io routes), without
     // waiting
     void deliver_from_io();
+    // Delivery thread: the scheduler's direct requests that came, each into
+    // its address (the scheduler's inbox), without waiting
+    void forward_hand_overs();
     // Delivery thread, after stop(): the last round (stop())
     void run_last_round();
 
@@ -332,14 +344,16 @@ private:
     // (wait_until_delivered())
     std::atomic<uint64_t> m_pushedByAudioThread{0};
     std::atomic<uint64_t> m_deliveredFromAudioThread{0};
-    // The io answers the delivery thread delivered (its only writer); the
-    // outbox counts what io posted (TThreadQueue::posted())
+    // The io answers the delivery thread delivered, and the direct requests
+    // it forwarded (its only writer of both); their queues count what was
+    // posted (TThreadQueue::posted())
     std::atomic<uint64_t> m_deliveredFromIO{0};
+    std::atomic<uint64_t> m_forwardedHandOvers{0};
     // The GUI thread's wake in wait_until_delivered() and
     // wait_until_applied(), one waiter at a time (both on the GUI thread):
     // the delivery thread signals it after each round in which
-    // m_deliveredFromAudioThread, m_deliveredFromIO or m_appliedByAudioThread
-    // rose
+    // m_deliveredFromAudioThread, m_deliveredFromIO, m_forwardedHandOvers or
+    // m_appliedByAudioThread rose
     TThreadWake m_deliveredWake;
     // The applied count the delivery thread saw at its last round: a rise
     // wakes wait_until_applied() also when nothing was delivered (a message
@@ -358,6 +372,9 @@ private:
     // delivery thread. 1024 per queue before they first grow
     TIOInbox m_ioInbox{1024};
     TThreadQueue<TIOReply, TQueueForm::Growing> m_ioOutbox{1024, &m_deliveryWake};
+    // The scheduler's direct requests from the GUI thread, growing; it wakes
+    // the delivery thread
+    TIOHandOverQueue m_ioHandOvers{1024, &m_deliveryWake};
 
     // The delivery thread (run()); empty after stop()
     std::unique_ptr<QThread> m_thread;

@@ -93,6 +93,10 @@ void TRealTimeMessenger::stop()
     // waited for the delivery, nobody posts to it (the owner's order,
     // ~Traverso())
     Q_ASSERT_X(m_ioInbox.is_empty(), "TRealTimeMessenger::stop", "requests left in the io inbox");
+    // Every direct request went into its inbox: the owner waited for the
+    // delivery before the scheduler went (wait_until_delivered(), ~Traverso())
+    Q_ASSERT_X(m_forwardedHandOvers.load() == m_ioHandOvers.posted(), "TRealTimeMessenger::stop",
+               "direct requests to io not forwarded");
 
 #ifndef QT_NO_DEBUG
     log_measurement();
@@ -125,6 +129,7 @@ void TRealTimeMessenger::log_measurement() const
             m_ioInbox.high_water(TIOInbox::Sender::GuiThread));
     growing("delivery thread to io", m_ioInbox.capacity(TIOInbox::Sender::DeliveryThread),
             m_ioInbox.high_water(TIOInbox::Sender::DeliveryThread));
+    growing("GUI to delivery thread", m_ioHandOvers.capacity(), m_ioHandOvers.high_water());
     growing("io to delivery thread", m_ioOutbox.capacity(), m_ioOutbox.high_water());
     const CycleMaxima maxima = cycle_maxima();
     TLOG_I("mq", "most in one cycle: {} messages, {} transactions, {} changes, {:.1f} us applying", maxima.messages,
@@ -177,6 +182,7 @@ void TRealTimeMessenger::run_last_round()
     // Everything posted was applied before stop() (its precondition), and the
     // audio thread has ended: what it gave back is in the queue
     deliver_from_audio_thread();
+    forward_hand_overs();
     deliver_from_io();
 }
 
@@ -323,9 +329,11 @@ void TRealTimeMessenger::wait_until_delivered()
     // first
     const uint64_t target = m_pushedByAudioThread.load(std::memory_order_acquire);
     const uint64_t ioTarget = m_ioOutbox.posted();
+    const uint64_t handOverTarget = m_ioHandOvers.posted();
     m_deliveryWake.signal();
     while (m_deliveredFromAudioThread.load(std::memory_order_acquire) < target
-           || m_deliveredFromIO.load(std::memory_order_acquire) < ioTarget) {
+           || m_deliveredFromIO.load(std::memory_order_acquire) < ioTarget
+           || m_forwardedHandOvers.load(std::memory_order_acquire) < handOverTarget) {
         m_deliveredWake.wait_and_take_all();
     }
 }
@@ -356,7 +364,7 @@ TMessengerCallBack TRealTimeMessenger::take_cycle_callback()
 // One round of the delivery thread. The contract that makes the drain of the wake
 // below correct: every round takes every queue it serves until it is empty
 // (the applied messages, the audio thread's posts, the io scheduler's
-// answers). Every producer signals the wake after its push, so a signal that
+// direct requests and its answers). Every producer signals the wake after its push, so a signal that
 // the drain takes away belongs to an item the next round takes, as that round
 // empties the queue. A round that takes only part of a queue would leave
 // items whose signals are gone: they would wait for the next signal or the
@@ -370,6 +378,7 @@ void TRealTimeMessenger::release_applied_events()
                "TRealTimeMessenger::release_applied_events", "Runs in wrong thread");
 
     deliver_from_audio_thread();
+    forward_hand_overs();
     deliver_from_io();
 
     // Sleeps until a post of the audio thread (every cycle: TAudioDevice::
@@ -409,6 +418,25 @@ void TRealTimeMessenger::deliver_from_io()
     }
     // The waiter of wait_until_delivered(), once after the round
     if (delivered) {
+        m_deliveredWake.signal();
+    }
+}
+
+void TRealTimeMessenger::forward_hand_overs()
+{
+    TIOHandOver handOver;
+    bool forwarded = false;
+    while (m_ioHandOvers.try_retrieve(handOver)) {
+        // Into its scheduler's inbox: this thread is its one producer, also of
+        // the hops (deliver_from_audio_thread()); the post wakes the scheduler
+        handOver.inbox->post_from_delivery_thread(handOver.request);
+        // After the post: a wait_until_delivered() that sees the count finds
+        // the request in the inbox
+        m_forwardedHandOvers.store(m_forwardedHandOvers.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        forwarded = true;
+    }
+    // The waiter of wait_until_delivered(), once after the round
+    if (forwarded) {
         m_deliveredWake.signal();
     }
 }

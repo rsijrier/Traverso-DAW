@@ -116,11 +116,14 @@ class TIOScheduler : public QObject
 
 public:
     // GUI thread.
-    // inbox, replies: borrowed: what it talks through (TIOMessages.h), the
-    // messenger's inbox and outbox or a test's; they outlive the scheduler.
-    // Its thread sleeps on the inbox's wake. threads: the worker threads of
-    // its pool, at least two
-    TIOScheduler(TIOInbox& inbox, TThreadQueue<TIOReply, TQueueForm::Growing>& replies, int threads = 2);
+    // inbox, handOvers, replies: borrowed: what it talks through
+    // (TIOMessages.h), the messenger's; they outlive the scheduler. Its
+    // thread sleeps on the inbox's wake; its direct requests go into
+    // handOvers, with the inbox as their address, and the messenger's
+    // delivery thread puts them there. threads: the worker threads of its
+    // pool, at least two
+    TIOScheduler(TIOInbox& inbox, TIOHandOverQueue& handOvers, TThreadQueue<TIOReply, TQueueForm::Growing>& replies,
+                 int threads = 2);
     // GUI thread.
     // Stops the scheduler thread and hands back the tasks that are left. The
     // streams and groups must have been removed before (an assert)
@@ -398,9 +401,11 @@ private:
     };
 
     void run();
-    // GUI thread: into the GUI's inbox queue, then the wake
+    // GUI thread: to the messenger, with this scheduler's inbox as its
+    // address; the delivery thread puts it there, and that post wakes the
+    // scheduler thread
     void post(Request&& request);
-    // GUI thread: a request wrapped by wrap(), into the GUI's inbox queue
+    // GUI thread: a request wrapped by wrap(), as post() above
     void post(TIORequest* request);
     // The requests of both inboxes: groups and streams added and removed,
     // new idle tasks; the GUI's first, then the delivery thread's
@@ -441,6 +446,9 @@ private:
 
     // What it talks through, borrowed (the constructor)
     TIOInbox& m_inbox;
+    // The messenger's queue for the direct requests, from the GUI thread to
+    // its delivery thread
+    TIOHandOverQueue& m_handOvers;
     // The inbox's wake, which the scheduler thread sleeps on: the audio
     // thread's tick, a step that is done and every post signal it
     TThreadWake& m_wake;

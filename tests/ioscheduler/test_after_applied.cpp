@@ -113,7 +113,7 @@ int main(int argc, char** argv)
     // As the application's owner makes them (Traverso): the messenger, the
     // scheduler on its queues, the audio device
     TRealTimeMessenger messenger;
-    TIOScheduler scheduler(messenger.io_inbox(), messenger.io_outbox(), 2);
+    TIOScheduler scheduler(messenger.io_inbox(), messenger.io_hand_overs(), messenger.io_outbox(), 2);
     scheduler.set_output_sample_rate(48000);
     scheduler.set_buffer_size(256);
     scheduler.start();

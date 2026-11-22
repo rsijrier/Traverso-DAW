@@ -102,8 +102,10 @@ struct TIORequest
     TIOScheduler::Request request;
 };
 
-TIOScheduler::TIOScheduler(TIOInbox& inbox, TThreadQueue<TIOReply, TQueueForm::Growing>& replies, int threads)
+TIOScheduler::TIOScheduler(TIOInbox& inbox, TIOHandOverQueue& handOvers,
+                           TThreadQueue<TIOReply, TQueueForm::Growing>& replies, int threads)
     : m_inbox(inbox)
+    , m_handOvers(handOvers)
     , m_wake(inbox.wake())
     , m_replies(replies)
     , m_lastStepLoadTime(TTimeRef::get_nanoseconds_since_epoch())
@@ -260,9 +262,11 @@ void TIOScheduler::post(Request&& request)
 void TIOScheduler::post(TIORequest* request)
 {
     Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::post",
-               "a request from another thread than the owner's: the GUI inbox has one producer");
-    // The inbox grows: the GUI never waits on it
-    m_inbox.post_from_gui_thread(request);
+               "a request from another thread than the owner's: the queue to the messenger has one producer");
+    // With its address: the messenger's delivery thread, io's one producer,
+    // puts it into this scheduler's inbox. The queue grows: the GUI never
+    // waits on it
+    m_handOvers.post(TIOHandOver{&m_inbox, request});
 }
 
 void TIOScheduler::take_added(Request& request)
@@ -826,8 +830,12 @@ void TIOScheduler::remove_group(TIOGroup* group)
     request.removal = &removal;
     post(std::move(request));
     if (!m_thread) {
-        // No scheduler thread: this thread is the only one
-        take_requests();
+        // No scheduler thread: this thread takes the request itself, once the
+        // delivery thread put it into the inbox (that post signals the wake)
+        while (!removal.done) {
+            m_wake.wait_and_take_all();
+            take_requests();
+        }
         return;
     }
     std::unique_lock locker(m_requestsMutex);
@@ -975,9 +983,13 @@ void TIOScheduler::remove_stream(TIOStream* stream)
     request.removal = &removal;
     post(std::move(request));
     if (!m_thread) {
-        // No scheduler thread: this thread is the only one (and no step runs
-        // between two dispatch() calls)
-        take_requests();
+        // No scheduler thread: this thread takes the request itself, once the
+        // delivery thread put it into the inbox (that post signals the wake);
+        // no step runs between two dispatch() calls
+        while (!removal.done) {
+            m_wake.wait_and_take_all();
+            take_requests();
+        }
         return;
     }
     // Until the scheduler thread let go of it: at once, or once its step

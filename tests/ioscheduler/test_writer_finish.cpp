@@ -36,6 +36,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -230,14 +231,14 @@ int main(int argc, char** argv)
     // Empty is nothing
     {
         TestIOScheduler scheduler;
+        const uint64_t postsBefore = tsmp().io_hand_overs().posted();
         QObject owner;
         int replies = 0;
         {
             TIOTransaction transaction(scheduler);
             transaction.after_io(&owner, [&replies](const TIOResult&) { ++replies; });
         }
-        // No scheduler thread: nothing takes from the inbox before dispatch()
-        check(tsmp().io_inbox().is_empty(), "an empty end transaction sends nothing");
+        check(tsmp().io_hand_overs().posted() == postsBefore, "an empty end transaction sends nothing");
         scheduler.dispatch();
         scheduler.deliver();
         check(replies == 0, "an empty end transaction has no reply");

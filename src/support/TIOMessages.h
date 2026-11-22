@@ -110,15 +110,23 @@ private:
     TThreadQueue<TIORequest*, TQueueForm::Growing> m_fromDeliveryThread;
 };
 
-// An io transaction handed to a real-time transaction
-// (TRealTimeTransaction::after_applied(), TIOTransaction): its one request,
-// wrapped on the GUI thread (TIOScheduler::wrap()), and the inbox of the
-// scheduler it goes to. The delivery thread posts the request once the audio
-// thread applied the real-time transaction; the scheduler frees it once it
-// took it, as every request. An empty io transaction gives none: request is
-// nullptr, and it is no hop
+// A request with its address: the inbox of the scheduler it goes to. The
+// delivery thread posts the request there, the one producer of io's inbox:
+// - a hop of an io transaction handed to a real-time transaction
+//   (TRealTimeTransaction::after_applied(), TIOTransaction), wrapped on the
+//   GUI thread (TIOScheduler::wrap()), once the audio thread applied the
+//   real-time transaction;
+// - a direct request of the scheduler (TIOScheduler::post()), from the
+//   messenger's queue from the GUI thread (TIOHandOverQueue).
+// The scheduler frees the request once it took it, as every request. An
+// empty io transaction gives none: request is nullptr, and it is no hop
 struct TIOHandOver
 {
-    TIOInbox* inbox{nullptr};      // borrowed: the messenger's, it outlives every hop
+    TIOInbox* inbox{nullptr};      // borrowed: the scheduler's address; it outlives every request to it
     TIORequest* request{nullptr};  // owned until posted, then the scheduler's
 };
+
+// The messenger's queue from the GUI thread to its delivery thread: the io
+// scheduler's direct requests, each with its address. It grows, and it
+// counts its posts (TThreadQueue::posted()) for wait_until_delivered()
+using TIOHandOverQueue = TThreadQueue<TIOHandOver, TQueueForm::Growing>;
