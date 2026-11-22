@@ -90,10 +90,14 @@ public:
 
     // The audio thread, as ringbuffer_read(): nothing while the status is out
     // of sync; else one slot from the ring, read, and back to the free queue.
+    // It reads the status member, as ringbuffer_read() does, not
+    // get_buffer_status(): that getter is io's, it reads the free queue and
+    // writes the fill. A new stream is out of sync until its first seek has
+    // made its rings, so the audio thread does not touch them before.
     // The size of the slot it read, 0 when it read none
     nframes_t read_one_slot(TChannelBuffer& channel)
     {
-        if (get_buffer_status().out_of_sync()) {
+        if (m_bufferstatus.out_of_sync()) {
             return 0;
         }
         TQueueBufferSlot* slot = nullptr;

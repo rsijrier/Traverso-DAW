@@ -29,3 +29,6 @@ add_executable(traverso_stream_rings_test test_stream_rings.cpp
 target_include_directories(traverso_stream_rings_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
 target_link_libraries(traverso_stream_rings_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
 add_test(NAME stream_rings COMMAND traverso_stream_rings_test)
+# A crash under TSan can hang in its report: the timeout ends the run, so
+# the tests after it still run
+set_tests_properties(stream_rings PROPERTIES TIMEOUT 120)
