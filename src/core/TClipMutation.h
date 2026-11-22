@@ -20,8 +20,9 @@ using TClipsPerTrack = QMap<TAudioTrack*, QList<TAudioClip*>>;
 
 /// What one user action changes on the clips of a sheet, as one unit: an
 /// import, a removal, a split, a crop, a copy, their undo, a project load.
-/// The mutation command (TSheet::create_command_mutate_clips()) takes it
-/// through gui -> rt -> io -> gui -> rt.
+/// TSheet::apply_clip_mutation() takes it through gui -> rt -> io -> gui ->
+/// rt; the mutation command (TSheet::create_command_mutate_clips()) keeps it
+/// for redo and undo.
 struct TClipMutation
 {
     TClipsPerTrack toAdd;

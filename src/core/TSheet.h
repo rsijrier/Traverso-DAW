@@ -56,6 +56,8 @@ class QUndoCommand;
 class TTimeLineEntity;
 class TSplitableTimeLineEntity;
 class TSelectionService;
+class TIOStream;
+struct TClipMutation;
 
 class TSheet : public TSession
 {
@@ -96,7 +98,6 @@ public:
     // A recording's peaks (level 0 is complete): the rest in the same idle
     // time, before the recording's file waveform asks for them
     void post_process_peaks(std::shared_ptr<TPeakStream> recorded);
-    void add_audio_source_to_diskio(TBufferedAudioStreamReader *source) const;
     void remove_audio_source_from_diskio(TBufferedAudioStreamReader *source) const;
 
     // GUI thread, one caller (the meters, SystemResources). Each read
@@ -154,13 +155,40 @@ public:
     bool has_take_on(const TAudioTrack* track) const;
     qreal minimum_hzoom() const override;
 
+    /// Returns the undo command of one clip mutation: its redo applies the
+    /// mutation (apply_clip_mutation()), its undo the reverse. A clip without
+    /// a track is left out.
+    /// GUI thread.
     QUndoCommand* create_command_mutate_clips(const QList<TAudioClip*>& clipsToAdd,
                                               const QList<TAudioClip*>& clipsToRemove,
                                               const QString& description);
+    /// Applies one clip mutation: gui -> rt -> io -> gui -> rt. The GUI side
+    /// of every track changes now. A pure removal leaves the schedule in this
+    /// change and its streams leave io once the audio thread let go of them.
+    /// An add fills the added clips' streams; once io answers, the clips
+    /// whose stream is ready (or that have none) enter the schedule, and the
+    /// removed ones leave it, in one change (answer_clip_mutation()). Every
+    /// request to io is a forward (TRealTimeTransaction::after_applied()):
+    /// a direct add of a reader could overtake an earlier removal of it.
+    /// What enters and leaves is decided with the GUI as it is when the
+    /// answer comes (TMutationReply::decide()).
+    /// GUI thread. Called by the mutation command and the load.
+    void apply_clip_mutation(const TClipMutation& mutation);
 
     QUndoCommand* create_command_split_entities(const QList<TSplitableTimeLineEntity*>& entities, const TTimeRef& splitLocation, const QString& description);
 
 private:
+    /// The answer of a mutation's add: the clips that enter and those that
+    /// leave the schedule side, in one transaction; the streams of those
+    /// that leave go out of io as a forward of it.
+    /// GUI thread.
+    /// @param ready the streams io answered as ready.
+    void answer_clip_mutation(const TClipMutation& mutation, const std::vector<TIOStream*>& ready);
+    /// Returns the clip's stream in io, or none: a take that records or
+    /// finishes its file, a clip without a valid reader, a reader without
+    /// channels.
+    /// GUI thread.
+    static TIOStream* stream_of(const TAudioClip* clip);
     // The locate itself, without the refusal: also the rate change's own seek
     // (audiodevice_params_changed()), which splits the takes of a recording
     void locate_transport(TTimeRef location);

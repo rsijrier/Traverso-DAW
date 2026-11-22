@@ -265,7 +265,8 @@ public:
     // requests being taken in order). With work, a removal set: work runs
     // once, on the GUI thread, when every stream has left io or stayed (a
     // later add of it cancels its removal); finished names the ones that
-    // left, which the owner may then delete. Dropped when context went
+    // left. The owner may delete each, except a stream it added again since
+    // its removal (TIOResult::finished). Dropped when context went
     // before it runs. An empty list is an assert (the caller sends nothing:
     // TIOTransaction).
     // context: watched, not borrowed (a QPointer made here)

@@ -669,22 +669,14 @@ TAudioTrack* TAudioClip::get_track( ) const
     return m_track;
 }
 
-// Not done by set_track(): the track calls that on every add, undo, redo and
-// move, and the read source would be added to the disk io again
+// Once per clip made for a sheet: its waveform, its history stack, its
+// plugin chain's session. Not done by set_track(), which runs on every add,
+// undo, redo and move. Its reader goes into io with the mutation that adds
+// the clip (TSheet::apply_clip_mutation())
 void TAudioClip::attach_to_sheet()
 {
     Q_ASSERT(m_track);
     TSheet* sheet = m_track->get_sheet();
-
-    if (m_readSource && m_isReadSourceValid) {
-        // A reader without channels (the project's silent reader, Insert
-        // Silence) has nothing to fill: it never enters the io scheduler
-        if (m_readSource->get_channel_count() > 0) {
-            sheet->add_audio_source_to_diskio(m_readSource);
-        }
-    } else {
-        PWARN("AudioClip::attach_to_sheet() : no ReadSource available!!");
-    }
 
     // The peak file is needed before the clip is ever seen
     if (m_waveform) {

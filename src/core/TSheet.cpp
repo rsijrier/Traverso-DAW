@@ -51,6 +51,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TRealTimeTransaction.h"
 #include "TExportSpecification.h"
 #include "TIOScheduler.h"
+#include "TIOTransaction.h"
+#include "TClipMutation.h"
 #include "TBufferedAudioStreamReader.h"
 #include "TResamplerSettings.h"
 #include "TAudioClipManager.h"
@@ -264,14 +266,24 @@ int TSheet::set_state( const QDomNode & node )
     QDomNode tracksNode = node.firstChildElement("Tracks");
     QDomNode trackNode = tracksNode.firstChild();
 
+    // The clips of all tracks: one mutation, one set for io, one answer
+    TClipMutation load;
     while(!trackNode.isNull()) {
         TAudioTrack* track = m_project->objects().load<TAudioTrack>(trackNode.toElement(), this, trackNode);
         track->set_state(trackNode);
         private_add_track(track, transaction);
+        const QList<TAudioClip*> clips = track->load_clips(trackNode);
+        if (!clips.isEmpty()) {
+            load.toAdd[track] = clips;
+        }
 
         trackNode = trackNode.nextSibling();
     }
+    if (!load.toAdd.isEmpty()) {
+        apply_clip_mutation(load);
+    }
 
+    // After the clips joined the clip manager: the selection names them
     m_audioClipManager->set_state(node.firstChildElement("ClipManager"));
 
     // Muted by solo follows from the solos the tracks loaded with; a file's
@@ -1179,10 +1191,6 @@ TAudioTrack * TSheet::get_audio_track_for_index(int index)
     return nullptr;
 }
 
-void TSheet::add_audio_source_to_diskio(TBufferedAudioStreamReader *source) const {
-    m_ioScheduler->add_stream(source, &m_ioGroup);
-}
-
 void TSheet::remove_audio_source_from_diskio(TBufferedAudioStreamReader *source) const {
     // Once the scheduler let go of it
     m_ioScheduler->remove_stream(source);
@@ -1232,70 +1240,140 @@ QUndoCommand* TSheet::create_command_mutate_clips(const QList<TAudioClip*>& clip
                                                   const QList<TAudioClip*>& clipsToRemove,
                                                   const QString& description)
 {
-    TAudioClipManager* clipManager = get_audioclip_manager();
-    Q_ASSERT(clipManager != nullptr);
-
-    struct TrackMutation {
-        QList<TAudioClip*> toAdd;
-        QList<TAudioClip*> toRemove;
-    };
-    QMap<TAudioTrack*, TrackMutation> mutationsPerTrack;
-
+    TClipMutation mutation;
     for (TAudioClip* clip : clipsToRemove) {
         if (clip && clip->has_track()) {
-            mutationsPerTrack[clip->get_track()].toRemove.append(clip);
+            mutation.toRemove[clip->get_track()].append(clip);
         }
     }
-
     for (TAudioClip* clip : clipsToAdd) {
         if (clip && clip->has_track()) {
-            mutationsPerTrack[clip->get_track()].toAdd.append(clip);
+            mutation.toAdd[clip->get_track()].append(clip);
         }
     }
 
-    auto doAction = [mutationsPerTrack, clipManager](TRealTimeTransaction& transaction) {
-        for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
-            for (TAudioClip* oldClip : it.value().toRemove) {
-                clipManager->remove_clip(oldClip);
+    // The command keeps the mutation; the route is the sheet's. Its own
+    // transaction joins the command's
+    return new TUndoCommand(
+        description, [this, mutation](TRealTimeTransaction&) { apply_clip_mutation(mutation); },
+        [this, reversed = mutation.reversed()](TRealTimeTransaction&) { apply_clip_mutation(reversed); });
+}
+
+void TSheet::apply_clip_mutation(const TClipMutation& mutation)
+{
+    // One change for the audio thread; it joins an open transaction (an undo
+    // group's, a command's, the load's)
+    TRealTimeTransaction transaction;
+
+    // gui: the truth changes now, on every track
+    for (const QList<TAudioClip*>& clips : mutation.toRemove) {
+        for (TAudioClip* clip : clips) {
+            m_audioClipManager->remove_clip(clip);
+        }
+    }
+    QList<TAudioTrack*> tracks = mutation.toAdd.keys();
+    for (TAudioTrack* track : mutation.toRemove.keys()) {
+        if (!tracks.contains(track)) {
+            tracks.append(track);
+        }
+    }
+    for (TAudioTrack* track : tracks) {
+        track->apply_clip_mutation(mutation.toAdd.value(track), mutation.toRemove.value(track));
+    }
+    for (const QList<TAudioClip*>& clips : mutation.toAdd) {
+        for (TAudioClip* clip : clips) {
+            m_audioClipManager->add_clip(clip);
+        }
+    }
+
+    if (mutation.toAdd.isEmpty()) {
+        // A pure removal: out of the schedule in this transaction, its
+        // streams out of io once the audio thread let go of them
+        TIOTransaction leave(*m_ioScheduler);
+        for (auto it = mutation.toRemove.begin(); it != mutation.toRemove.end(); ++it) {
+            it.key()->remove_from_schedule(it.value(), transaction);
+            for (TAudioClip* clip : it.value()) {
+                if (TIOStream* stream = stream_of(clip)) {
+                    leave.remove_stream(stream);
+                }
             }
         }
-
-        // Both sides at once: io added the readers in attach_to_sheet()
-        for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
-            it.key()->apply_clip_mutation(it.value().toAdd, it.value().toRemove);
-            it.key()->remove_from_schedule(it.value().toRemove, transaction);
-            it.key()->add_to_schedule(it.value().toAdd, transaction);
-        }
-
-        for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
-            for (TAudioClip* newClip : it.value().toAdd) {
-                clipManager->add_clip(newClip);
+        transaction.after_applied(std::move(leave));
+    } else {
+        // An add: the clips enter the schedule side in the answer, once io
+        // filled their streams; the clips that leave stay on it until then,
+        // so a split sounds seamless. Every add of readers is a forward: a
+        // direct add can overtake the forward of an earlier removal of the
+        // same stream (the fast undo of a removal)
+        TIOTransaction fill(*m_ioScheduler, &m_ioGroup);
+        bool filling = false;
+        for (const QList<TAudioClip*>& clips : mutation.toAdd) {
+            for (TAudioClip* clip : clips) {
+                if (TIOStream* stream = stream_of(clip)) {
+                    fill.add_stream(stream);
+                    filling = true;
+                }
             }
         }
-    };
+        if (filling) {
+            fill.after_io(this, [this, mutation](const TIOResult& result) { answer_clip_mutation(mutation, result.ready); });
+            transaction.after_applied(std::move(fill));
+        } else {
+            // No stream to fill (Insert Silence): the answer at once, in
+            // this transaction
+            answer_clip_mutation(mutation, {});
+        }
+    }
+}
 
-    auto undoAction = [mutationsPerTrack, clipManager](TRealTimeTransaction& transaction) {
-        for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
-            for (TAudioClip* newClip : it.value().toAdd) {
-                clipManager->remove_clip(newClip);
+void TSheet::answer_clip_mutation(const TClipMutation& mutation, const std::vector<TIOStream*>& ready)
+{
+    // The GUI as it is now decides: an undo or a later mutation may have
+    // changed it since the mutation was applied
+    const TMutationReply reply = TMutationReply::decide(
+        mutation, ready, [](TAudioClip* clip) { return clip->get_track()->has_clip(clip); },
+        [](TAudioClip* clip) { return stream_of(clip); });
+
+    TClipsPerTrack enter;
+    for (TAudioClip* clip : reply.enter) {
+        enter[clip->get_track()].append(clip);
+    }
+    TClipsPerTrack leave;
+    for (TAudioClip* clip : reply.leave) {
+        leave[clip->get_track()].append(clip);
+    }
+
+    // One transaction for both: the clips that enter and those that leave
+    // change in one cycle; the streams that leave go out of io once the
+    // audio thread let go of them
+    TRealTimeTransaction transaction;
+    for (auto it = enter.begin(); it != enter.end(); ++it) {
+        it.key()->add_to_schedule(it.value(), transaction);
+    }
+    TIOTransaction out(*m_ioScheduler);
+    for (auto it = leave.begin(); it != leave.end(); ++it) {
+        it.key()->remove_from_schedule(it.value(), transaction);
+        for (TAudioClip* clip : it.value()) {
+            if (TIOStream* stream = stream_of(clip)) {
+                out.remove_stream(stream);
             }
         }
+    }
+    transaction.after_applied(std::move(out));
+}
 
-        // Both sides at once: io added the readers in attach_to_sheet()
-        for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
-            it.key()->apply_clip_mutation(it.value().toRemove, it.value().toAdd);
-            it.key()->remove_from_schedule(it.value().toAdd, transaction);
-            it.key()->add_to_schedule(it.value().toRemove, transaction);
-        }
-
-        for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
-            for (TAudioClip* oldClip : it.value().toRemove) {
-                clipManager->add_clip(oldClip);
-            }
-        }
-    };
-
-    return new TUndoCommand(description, std::move(doAction), std::move(undoAction));
+TIOStream* TSheet::stream_of(const TAudioClip* clip)
+{
+    // A take that records or finishes its file has no stream in io yet: its
+    // reader joins io when the file is written (TRecordingSession). A reader
+    // without channels (the project's silent reader, Insert Silence) has
+    // nothing to fill; an invalid one cannot read
+    TBufferedAudioStreamReader* reader = clip->get_readsource();
+    if (clip->is_recording() || clip->is_take_finishing() || !reader || clip->is_readsource_invalid()
+        || reader->get_channel_count() == 0) {
+        return nullptr;
+    }
+    return reader;
 }
 
 QUndoCommand* TSheet::create_command_split_entities(const QList<TSplitableTimeLineEntity*>& entities, const TTimeRef& splitLocation, const QString& description)

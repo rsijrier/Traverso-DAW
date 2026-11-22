@@ -134,53 +134,6 @@ int TAudioTrack::set_state( const QDomNode & node )
     const int channelCount = e.attribute("channelcount", "2").toInt(&ok);
     set_channel_count(ok && channelCount >= 1 ? channelCount : 2);
 
-    QDomElement ClipsNode = node.firstChildElement("Clips");
-    QList<TAudioClip*> clipsToAdd;
-    if (!ClipsNode.isNull()) {
-        QDomNode clipNode = ClipsNode.firstChild();
-        while (!clipNode.isNull()) {
-            QDomElement clipElement = clipNode.toElement();
-            const std::optional<ClipId> id = TObjectFactory::read_reference<ClipTag>(clipElement, "clip");
-
-            TAudioClip* clip = id ? resources_manager()->get_clip(*id) : nullptr;
-            if (!clip) {
-                // One missing clip loses only itself
-                tInformUser().critical(tr("Track: AudioClip with id %1 not "
-                                   "found in Resources database!").arg(clipElement.attribute("clip")));
-                clipNode = clipNode.nextSibling();
-                continue;
-            }
-            // A clip saved with length 0 has nothing to play: skipped (Remon,
-            // 2026-11-15). It stays in the project's resources, on no track
-            if (clip->get_length() == TTimeRef::zero()) {
-                TLOG_W("project", "track {}: clip {} has length 0 in the project file, not loaded",
-                       m_name.toStdString(), clipElement.attribute("clip").toStdString());
-                clipNode = clipNode.nextSibling();
-                continue;
-            }
-
-            clip->set_track(this);
-            clip->attach_to_sheet();
-            clip->set_state(clip->get_dom_node());
-            m_sheet->get_audioclip_manager()->add_clip(clip);
-
-            clipsToAdd.append(clip);
-
-            clipNode = clipNode.nextSibling();
-        }
-    }
-
-    // A track without clips has none to publish
-    if (clipsToAdd.isEmpty()) {
-        return 1;
-    }
-
-    // Loading a project, publish all clips of this track as one event: both
-    // sides at once; io added the readers in attach_to_sheet() above
-    apply_clip_mutation(clipsToAdd, {});
-    TRealTimeTransaction transaction;
-    add_to_schedule(clipsToAdd, transaction);
-
     return 1;
 }
 
@@ -499,6 +452,51 @@ void TAudioTrack::remove_from_schedule(const QList<TAudioClip*>& clips, TRealTim
         return;
     }
     clips_changed(transaction);
+}
+
+QList<TAudioClip*> TAudioTrack::load_clips(const QDomNode& node)
+{
+    QDomElement ClipsNode = node.firstChildElement("Clips");
+    QList<TAudioClip*> clipsToAdd;
+    if (!ClipsNode.isNull()) {
+        QDomNode clipNode = ClipsNode.firstChild();
+        while (!clipNode.isNull()) {
+            QDomElement clipElement = clipNode.toElement();
+            const std::optional<ClipId> id = TObjectFactory::read_reference<ClipTag>(clipElement, "clip");
+
+            TAudioClip* clip = id ? resources_manager()->get_clip(*id) : nullptr;
+            if (!clip) {
+                // One missing clip loses only itself
+                tInformUser().critical(tr("Track: AudioClip with id %1 not "
+                                   "found in Resources database!").arg(clipElement.attribute("clip")));
+                clipNode = clipNode.nextSibling();
+                continue;
+            }
+            // A clip saved with length 0 has nothing to play: skipped (Remon,
+            // 2026-11-15). It stays in the project's resources, on no track
+            if (clip->get_length() == TTimeRef::zero()) {
+                TLOG_W("project", "track {}: clip {} has length 0 in the project file, not loaded",
+                       m_name.toStdString(), clipElement.attribute("clip").toStdString());
+                clipNode = clipNode.nextSibling();
+                continue;
+            }
+
+            clip->set_track(this);
+            clip->attach_to_sheet();
+            clip->set_state(clip->get_dom_node());
+
+            clipsToAdd.append(clip);
+
+            clipNode = clipNode.nextSibling();
+        }
+    }
+
+    return clipsToAdd;
+}
+
+bool TAudioTrack::has_clip(const TAudioClip* clip) const
+{
+    return m_clips.contains(clip);
 }
 
 bool TAudioTrack::is_scheduled(const TAudioClip* clip) const

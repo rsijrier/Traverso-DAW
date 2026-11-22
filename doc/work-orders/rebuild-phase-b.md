@@ -15,41 +15,50 @@ Read first: `CLAUDE.md`, `doc/decisions.md`, `doc/design/principles.md`, the wor
 
 ## End design
 
-Every clip mutation is one line at its caller, as today: a `TClipMutation` into the one mutation command, `TSheet::create_command_mutate_clips()`. The io route is written once, at sheet level, in that command; the GUI side stays per track in `TAudioTrack::apply_clip_mutation()` (Remon, 2026-11-22: build on what exists). One `TIOTransaction` is one set per song, so a mutation over two tracks stays one answer and one cycle. The example is a split:
+Every clip mutation is one line at its caller, as today: a `TClipMutation` into the one mutation command, `TSheet::create_command_mutate_clips()`. The command only keeps the mutation; the route is written once, at sheet level, in `TSheet::apply_clip_mutation(const TClipMutation&)` (Remon, 2026-11-22): the command's redo calls it with the mutation, its undo with the reverse, and the load and the headless tests call it directly. In branch 3 a controller takes the command's place and the route does not move. The GUI side stays per track in `TAudioTrack::apply_clip_mutation()` (build on what exists). One `TIOTransaction` is one set per song, so a mutation over two tracks stays one answer and one cycle; the sheet owns the answer (`after_io(this, ...)`): it owns the song and the io group. The example is a split:
 
 ```cpp
 // GUI thread. The split: one clip leaves, two join, as one undo step
 TClipMutation split;
 split.toRemove[track] = {original};
 split.toAdd[track] = {left, right};
-undoStack->push(sheet->create_command_mutate_clips(split, tr("Split")));
+undoStack->push(sheet->create_command_mutate_clips({left, right}, {original}, tr("Split")));
 ```
 
-and the command's redo (its undo is the same with the mutation reversed):
+and the route (the command's redo applies the mutation, its undo the reverse):
 
 ```cpp
-// gui -> rt -> io -> gui -> rt: every request to io is a hop of the transaction
-void redo()
+// gui -> rt -> io -> gui -> rt: every request to io is a forward of the transaction
+void TSheet::apply_clip_mutation(const TClipMutation& mutation)
 {
-    TRealTimeTransaction transaction;
-    for (auto [track, clips] : per_track(m_mutation)) {
-        track->apply_clip_mutation(clips.toAdd, clips.toRemove, transaction);   // gui: the truth changes now
+    TRealTimeTransaction transaction;                                   // joins an open undo group's
+    for (auto [track, clips] : per_track(mutation)) {
+        track->apply_clip_mutation(clips.toAdd, clips.toRemove);        // gui: the truth changes now
     }
-    TIOTransaction leave(*m_ioScheduler, &m_ioGroup);
-    for (TIOStream* stream : streams_of(leaving(m_mutation))) {        // a pure removal: out of the
-        leave.remove_stream(stream);                                     // schedule now, out of io after applied
+    if (mutation.toAdd.isEmpty()) {                                     // a pure removal: out of the
+        TIOTransaction leave(*m_ioScheduler);                           // schedule now, out of io after applied
+        for (auto [track, clips] : mutation.toRemove) {
+            track->remove_from_schedule(clips, transaction);
+            for (TIOStream* stream : streams_of(clips)) {
+                leave.remove_stream(stream);
+            }
+        }
+        transaction.after_applied(std::move(leave));
+        return;
     }
-    transaction.after_applied(std::move(leave));
-    TIOTransaction fill(*m_ioScheduler, &m_ioGroup);                    // a running take joins at takeWritten
-    for (TIOStream* stream : streams_of(schedulable(m_mutation.toAdd))) {
+    TIOTransaction fill(*m_ioScheduler, &m_ioGroup);                    // a take that records has no stream yet
+    for (TIOStream* stream : streams_of(mutation.toAdd)) {
         fill.add_stream(stream);
     }
-    fill.after_io(m_sheet, [sheet = m_sheet, mutation = m_mutation](const TIOResult& result) {
-        sheet->answer_clip_mutation(mutation, result.ready);           // a named function: one transaction
+    // no stream at all (Insert Silence): answer_clip_mutation(mutation, {}) at once, in this transaction
+    fill.after_io(this, [this, mutation](const TIOResult& result) {
+        answer_clip_mutation(mutation, result.ready);                  // one transaction: enter and leave
     });
-    transaction.after_applied(std::move(fill));                         // the add as a hop, never direct
+    transaction.after_applied(std::move(fill));                         // the add as a forward, never direct
 }
 ```
+
+The answer decides with `TMutationReply::decide()`, with the GUI as it is now and `result.ready`. In one transaction the clips that enter join the schedule side and those that leave go off it (a split's original leaves here, so it sounds seamless), and the streams that leave go out of io as a forward of that transaction.
 
 - **Two sides per track:** `m_clips` is the GUI's truth; `m_scheduledClips` is what the clip schedule is made from. A clip enters the schedule side only in the answer of its stream's add (rule 1), or by a move of a clip that is on a schedule side already.
 - **Every add of readers goes as a hop** (Remon, 2026-11-22): `after_applied()` on its transaction, so it follows a removal through the one FIFO from the audio thread to the delivery thread and can never overtake it. A direct add of a reader brings the race of the fast undo back; the contract of the mutation route says so.
@@ -72,7 +81,7 @@ Phase A's principles hold (the route at the caller, one destination per hop, the
 
 Added for phase B:
 
-1. **One place for every clip mutation** (decision 9): split, crop, external processing, import, delete, load, a copy, and their undo and redo are one line each, a `TClipMutation` into `TSheet::create_command_mutate_clips()`.
+1. **One place for every clip mutation** (decision 9): split, crop, external processing, import, delete, load, a copy, and their undo and redo are one line each, a `TClipMutation` into `TSheet::apply_clip_mutation()` (through the mutation command `TSheet::create_command_mutate_clips()`, or directly for the load).
 2. **The GUI owns the state; the schedule follows the answers.** No caller puts a clip into a schedule side.
 3. **Pure decisions are pure functions,** tested headless: `TMutationReply::decide()` and `TTrackMove::plan()` take the state as arguments, as `TIOPlanner` does.
 4. **The order is enforced by the code, not by a rule the caller keeps** (note 8).
@@ -123,11 +132,18 @@ After Remon's decisions on the first question. One commit per step; each stands 
 1. **The clip-level tests that run without the real track:** the pure decisions (`TMutationReply::decide`, `TTrackMove::plan`) with the PoC's cases (fast undo, undo then redo, a split undone before the reply, a removal of the new clips before the answer). Marked expected to fail until the step that builds them.
 2. **`TClipMutation`, `TMutationReply`, `TTrackMove`,** rebuilt from the PoC as pure types in core, with their tests green.
 3. **Two sides per track:** `m_scheduledClips` next to `m_clips`; the clip schedule is built from the schedule side. An empty list becomes an assert once every caller is checked.
-4. **The io route in `TSheet::create_command_mutate_clips()`** on the phase A route: `TIOTransaction::remove_stream()` and the add, both as hops (`after_applied()`), `after_io()` and one transaction per answer; io leaves `attach_to_sheet()`. The extra cycle of the add as a hop measured on a project load.
-5. **The use cases, one line each,** moved one or a few per commit: load, import, delete, split, crop, external processing, MoveClip's copy (an add), and their undo and redo.
+4. **The io route in `TSheet::apply_clip_mutation()`** on the phase A route: `TIOTransaction::remove_stream()` and the add, both as hops (`after_applied()`), `after_io()` and one transaction per answer; io leaves `attach_to_sheet()`. The project load goes through the same route (moved here from step 5). The extra cycle of the add as a hop measured on a project load.
+5. **The use cases, one line each,** moved one or a few per commit: import, delete, split, crop, external processing, MoveClip's copy (an add), and their undo and redo. Every one of them already reaches the route through the mutation command since step 4; this step makes each caller one `TClipMutation` line.
    - Note (Remon, 2026-11-22): `TAudioTrack::clip_position_changed()` checks `m_clips.contains(clip)` because a clip can point to a track it is not on: a split's halves get their track and placement before the mutation adds them, and a removed clip keeps its `m_track` (a clip on the undo stack; MoveClip's copies between the drop and the push). Once no clip changes its position while it points to a track it is not on, the check becomes an assert (`Q_ASSERT(m_clips.contains(clip))`); the assert on `clip->get_track() == this` does not cover it.
 6. **Takes:** the GUI side at their start, the schedule side at `takeWritten`.
-7. **Move to another track:** `TTrackMove::plan()`, applied in one transaction, no io; `m_track` changes with the move's commit, not before it.
+7. **Move to another track:** `TTrackMove::plan()`, applied in one transaction, no io (Remon, 2026-11-22):
+   1. The race is not the move but `TAudioClip::process()` reading a GUI pointer on the real-time path: `m_track` at `TAudioClip.cpp:437`, `:513`, `:518`. Fixed by design, not by delaying `set_track()`. Then a move is: out of one schedule, into the other, one transaction.
+   2. The bus is part of the call graph (decided 2026-11-14): the builder binds each step to its bus, and the step gets it as an explicit argument. Uniform signature, nothing new in `TProcessContext`, no clip context: `int TAudioClip::process(TProcessContext& context, AudioBus* out)`. Until the builder exists, `process_clips()` passes the track's process bus. The return value stays `int`; its meaning is a step 5 question.
+   3. Everything else `process()` reads of the clip goes into its `ProcessView` (decided 2026-11-12): the reader, whether it is valid (today the plain bool `m_isReadSourceValid`), its channel count, and the output rate (today `:441`, written by a worker), unless the stream's rate always equals `context.get_sample_rate()` in that cycle; then it comes from the context. Republished where they change: `set_audio_source()`, `take_file_written()`, a seek with a new rate. The rule after step 7: what the audio thread reads of a clip is in its `ProcessView` or comes as an argument.
+   4. Open for Remon, at step 7: the mode (downmix a stereo clip on a mono track). It is routing, not clip state.
+      - a. In the `ProcessView` as an interim field, set where the clip joins a schedule or its track's channels change; its comment says it goes once the builder gives each track a bus with its own channel count. Advice: a.
+      - b. From the bus itself (a mono bus for a mono track): cleanest, but it makes the shared render bus a step 7 choice, which belongs to the step 5 session.
+   5. Before code: every read in `process()` listed with its source (file and line) and where it goes (view, argument, or stays).
 8. **Note 8 enforced:** the audio thread reaches a stream only through the schedule side; `tests/streams/test_stream_rings.cpp` follows the program's route (its audio thread gets the stream from the add's answer).
 9. **Contracts:** thread lines on every public function on the path, the comments for borrowed pointers, "What callers may rely on" for the mutation route (every add of readers is a hop; a direct add brings the race back), the two sides and the pure decisions. New and touched headers in Doxygen-light.
 10. **The PoC's findings** that the first question confirms, each its own commit or a T task, as Remon decides.
