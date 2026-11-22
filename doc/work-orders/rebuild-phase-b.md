@@ -144,6 +144,7 @@ As ctest cases where they need no real track; the race cases also under TSan.
 | One set in one cycle | every clip of one mutation enters in the same cycle | ctest (scheduler + messenger) |
 | A pure removal | the clip leaves in the caller's transaction; its stream leaves io after applied | ctest |
 | Fast undo of a removal | a pure removal, then its undo before the removal's hop reached io: the clip plays again with a ready stream, and no retired stream is ever read | ctest under TSan (scheduler + messenger) |
+| A removal with a reply, then an add that brings the stream back | the removal (with `after_io()`) retires the stream at once, a forwarded add brings it back new: the reply names it in finished, the stream is in io again and plays from its new fill; the caller deletes only what it did not add again (first real user: T131) | ctest (scheduler + messenger) |
 | Move to another track | one cycle sees it leave the old track and play on the new one; no io request | ctest (pure) |
 | Note 8 | the audio thread never reads a stream io has not answered | ctest under TSan (`stream_rings` on the program's route) |
 | The seamless split while playing | no gap and no click at the split point | Remon, runtime (T140) |
