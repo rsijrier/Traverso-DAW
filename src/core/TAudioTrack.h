@@ -52,8 +52,10 @@ class TBufferedAudioStreamReader;
 // its input when it is armed.
 //
 // What is in it:
-//   - its clips: m_clips (GUI thread, the truth, sorted by start) and the
-//     clip schedule m_rtClipSchedule (what the audio thread walks);
+//   - its clips, on two sides: m_clips (GUI thread, the truth, sorted by
+//     start) and m_scheduledClips (the clips the clip schedule is made
+//     from); the clip schedule m_rtClipSchedule is what the audio thread
+//     walks;
 //   - its call graph, m_processCallbacks: whom process() calls, the take's
 //     recorder while one records, then process_clips();
 //   - its audio (gain, mute, pan, plugins) in the node it has from TTrack.
@@ -87,7 +89,10 @@ public :
     // from the cycle that applies the transaction
     void stop_take(TRealTimeTransaction& transaction);
     // GUI thread. Clips leave and join the track in one transaction (a split,
-    // an undo, a move between tracks): the index and one new clip schedule
+    // an undo, a move between tracks): both sides, the GUI side and the
+    // schedule side, and one new clip schedule. Precondition: at least one
+    // clip to add or to remove (an assert). The clips are borrowed: project
+    // lifetime (a clip is freed only when the project closes, until T131)
     void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                              TRealTimeTransaction& transaction);
 
@@ -144,15 +149,19 @@ public :
         return this->get_sort_index() < other.get_sort_index();
     }
 
-    // GUI thread. A clip published a new position (TAudioClip::publish_process_view()).
+    // GUI thread. One of its clips published a new position: only the clip
+    // itself calls it, for its own track (TAudioClip::publish_process_view();
+    // clip->get_track() is this track, an assert).
     //
     // What it does:
-    //   - a new clip schedule, in the same transaction as the clip's ProcessView;
+    //   - a new clip schedule, in the same transaction as the clip's
+    //     ProcessView, when the clip is on the schedule side;
     //   - m_clips back in order, unless the clip is being dragged: during a drag
     //     the order waits for the drop.
     //
-    // A clip that is not on this track yet (a split prepares its new clips
-    // before it adds them) changes nothing.
+    // A clip whose track is set but which is not on it yet (a split gives its
+    // new clips their placement before the mutation adds them) changes
+    // nothing.
     void clip_position_changed(TAudioClip* clip, TRealTimeTransaction& transaction);
     // Which of its clips play changed (a take finished, a drag began or
     // ended): a new clip schedule
@@ -177,10 +186,20 @@ private:
     TSheet*          m_sheet;
 
     // GUI thread. The track's clips, sorted by start (equal starts keep their
-    // order). This is the truth; the clip schedule is made from it.
+    // order). This is the truth, the GUI side: the views, the searches, save
+    // and export read it. Nothing is played from it.
     TTimeLineEntityIndex<TAudioClip>      m_clips;
+    // GUI thread. The schedule side: the clips the clip schedule is made from
+    // (build_rt_clip_schedule()), a set. Only clips the GUI side holds come
+    // in. The order is the order they came in; TClipSchedule::build() sorts.
+    // Borrowed: project lifetime
+    QList<TAudioClip*>                    m_scheduledClips;
+    // GUI thread. The schedule side changes, with one new clip schedule in
+    // transaction however many clips change; a clip is in it once
+    void add_to_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction);
+    void remove_from_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction);
     // Audio thread. The clip schedule: the clips that can play, made from
-    // m_clips when the transaction commits (build_rt_clip_schedule()). Made
+    // the schedule side when the transaction commits (build_rt_clip_schedule()). Made
     // once per transaction, however many clips change; the call graph is not
     // rebuilt for it.
     //

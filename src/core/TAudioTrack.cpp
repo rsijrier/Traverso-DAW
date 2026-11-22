@@ -170,6 +170,11 @@ int TAudioTrack::set_state( const QDomNode & node )
         }
     }
 
+    // A track without clips has none to publish
+    if (clipsToAdd.isEmpty()) {
+        return 1;
+    }
+
     // Loading a project, publish all clips of this track as one event
     TRealTimeTransaction transaction;
     apply_clip_mutation(clipsToAdd, {}, transaction);
@@ -388,11 +393,17 @@ TAudioClip* TAudioTrack::get_clip_starting_at(const TTimeRef& t) const
 
 void TAudioTrack::clip_position_changed(TAudioClip* clip, TRealTimeTransaction& transaction)
 {
-    // The one gate for a clip whose track is set but which is not on it
-    if (m_clips.contains(clip)) {
-        if (!clip->is_moving()) {
-            m_clips.resort();
-        }
+    // Only the clip itself calls it, for its own track
+    // (TAudioClip::publish_process_view()). A clip whose track is set before
+    // it is added (a split's halves get their placement before the mutation
+    // adds them) is not on the track yet: nothing changes for it. The GUI
+    // side keeps its order; the schedule changes only for a clip on the
+    // schedule side
+    Q_ASSERT_X(clip->get_track() == this, "TAudioTrack::clip_position_changed", "a clip of another track");
+    if (m_clips.contains(clip) && !clip->is_moving()) {
+        m_clips.resort();
+    }
+    if (m_scheduledClips.contains(clip)) {
         m_rtClipSchedule.mark_changed(transaction);
     }
 }
@@ -409,17 +420,18 @@ void TAudioTrack::clips_changed(TRealTimeTransaction& transaction)
 
 std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clip_schedule() const
 {
-    // What it is for: the list the audio thread walks, made from m_clips.
+    // What it is for: the list the audio thread walks, made from the schedule
+    // side (m_scheduledClips).
     //
     // What is in it:
-    //   - every clip that can play (is_playable()), with its start and end now;
+    //   - every clip of the schedule side that can play (is_playable()), with
+    //     its start and end now;
     //   - as the callback: the clip's process().
     //
-    // Why build() sorts again: during a drag with SyncDuringDrag, m_clips is
-    // not resorted until the drop, so its order can be wrong here.
+    // Why build() sorts: the schedule side keeps the order the clips came in.
     std::vector<TScheduledClip> entries;
-    entries.reserve(m_clips.size());
-    for (TAudioClip* clip : m_clips.entities()) {
+    entries.reserve(size_t(m_scheduledClips.size()));
+    for (TAudioClip* clip : m_scheduledClips) {
         if (clip->is_playable()) {
             entries.push_back(TScheduledClip{clip->location().get_start(), clip->location().get_end(),
                                                        TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip)});
@@ -446,6 +458,8 @@ int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
 void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
                                       TRealTimeTransaction& transaction)
 {
+    Q_ASSERT_X(!clipsToAdd.isEmpty() || !clipsToRemove.isEmpty(), "TAudioTrack::apply_clip_mutation",
+               "a mutation without clips");
     for (auto* clip : clipsToRemove) {
         m_clips.remove(clip);
         emit audioClipRemoved(clip);
@@ -457,10 +471,38 @@ void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, cons
         emit audioClipAdded(clip);
     }
 
-    // Once for the whole mutation: one new clip schedule
-    if (!clipsToRemove.isEmpty() || !clipsToAdd.isEmpty()) {
-        clips_changed(transaction);
+    // The schedule side with them, in the same transaction: one new clip
+    // schedule for the whole mutation
+    remove_from_schedule(clipsToRemove, transaction);
+    add_to_schedule(clipsToAdd, transaction);
+}
+
+void TAudioTrack::add_to_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction)
+{
+    bool changed = false;
+    for (TAudioClip* clip : clips) {
+        Q_ASSERT_X(m_clips.contains(clip), "TAudioTrack::add_to_schedule", "a clip the GUI side does not hold");
+        if (!m_scheduledClips.contains(clip)) {
+            m_scheduledClips.append(clip);
+            changed = true;
+        }
     }
+    if (!changed) {
+        return;
+    }
+    clips_changed(transaction);
+}
+
+void TAudioTrack::remove_from_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction)
+{
+    bool changed = false;
+    for (TAudioClip* clip : clips) {
+        changed = m_scheduledClips.removeAll(clip) > 0 || changed;
+    }
+    if (!changed) {
+        return;
+    }
+    clips_changed(transaction);
 }
 
 void TAudioTrack::build_process_callbacks(TRealTimeTransaction& transaction)
