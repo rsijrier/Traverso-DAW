@@ -108,3 +108,26 @@ The naming rule:
 - `T_REALTIME_...`: a property of a function (the macros in
   `src/support/TRealTime.h`).
 - Anything else is named for what it is, not for the thread it is used in.
+
+## Conditions first, then the work (Remon, 2026-11-22)
+
+What it is for: no nested code. A function reads top to bottom without
+carrying the conditions it has handled.
+
+- A function checks its conditions first, at the top. Each one that does
+  not hold returns there. The work comes after the last check, at the
+  function's own level, and runs only when every condition holds:
+
+      // A track without clips has none to publish
+      if (clipsToAdd.isEmpty()) {
+          return 1;
+      }
+      TRealTimeTransaction transaction;
+      apply_clip_mutation(clipsToAdd, {}, transaction);
+
+  not the work nested inside `if (!clipsToAdd.isEmpty()) { ... }`.
+- A check whose failure still leaves something to do (a further check, a
+  step that must run either way) does not return: a return there would be
+  too early.
+- A precondition that a caller must never break is an assert, not a
+  return (CLAUDE.md); the returns are for conditions of normal use.
