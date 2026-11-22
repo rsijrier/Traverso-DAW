@@ -149,14 +149,14 @@ int main(int argc, char** argv)
         Answer answer;
         run.scheduler.add_streams({&x.stream, &y}, &run.song, &run.owner, answer_into(answer));
         x.wait_until_entered();
-        run.scheduler.remove_streams({&x.stream});
+        run.scheduler.remove_streams_direct({&x.stream});
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        check(x.stream.m_retired.load() == 0, "pending set, remove_streams(): not out while its step runs");
+        check(x.stream.m_retired.load() == 0, "pending set, remove_streams_direct(): not out while its step runs");
         x.release();
-        check(wait_for_events([&] { return answer.count == 1; }), "pending set, remove_streams(): the set answers");
-        check(answer.ready == std::vector<TIOStream*>({&y}), "pending set, remove_streams(): ready holds the other stream only");
+        check(wait_for_events([&] { return answer.count == 1; }), "pending set, remove_streams_direct(): the set answers");
+        check(answer.ready == std::vector<TIOStream*>({&y}), "pending set, remove_streams_direct(): ready holds the other stream only");
         check(x.stream.m_retired.load() == 1 && x.stream.m_stepsAfterRetire.load() == 0,
-              "pending set, remove_streams(): out after its step, no step after");
+              "pending set, remove_streams_direct(): out after its step, no step after");
         run.scheduler.remove_stream(&x.stream);
         check(x.stream.m_retired.load() == 1, "pending set: a blocking removal of a stream that went returns at once");
         run.scheduler.remove_stream(&y);
@@ -200,7 +200,7 @@ int main(int argc, char** argv)
         Answer answer;
         run.scheduler.add_streams({&x, &y.stream}, &run.song, &run.owner, answer_into(answer));
         y.wait_until_entered();
-        run.scheduler.remove_streams({&x});
+        run.scheduler.remove_streams_direct({&x});
         const bool gone = wait_until(run.scheduler, xWake, [&] { return x.m_retired.load() == 1; });
         check(gone, "rule 4: the removed stream went");
         check(answer.count == 0, "rule 4: the set still waits for the other stream");
@@ -222,7 +222,7 @@ int main(int argc, char** argv)
         run.scheduler.add_streams({&x.stream, &y.stream}, &run.song, &run.owner, answer_into(answer));
         x.wait_until_entered();
         y.wait_until_entered();
-        run.scheduler.remove_streams({&x.stream, &y.stream});
+        run.scheduler.remove_streams_direct({&x.stream, &y.stream});
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         x.release();
         y.release();
@@ -247,7 +247,7 @@ int main(int argc, char** argv)
             streams.push_back(std::make_unique<FakeStream>(false, 100));
             streams.back()->m_wake = &retired;
             run.scheduler.add_streams({streams.back().get()}, &run.song, &run.owner, answer_into(answers[size_t(i)]));
-            run.scheduler.remove_streams({streams.back().get()});
+            run.scheduler.remove_streams_direct({streams.back().get()});
         }
         // The answers come as events, the retirements on the streams' wake
         const bool answered = wait_for_events([&] {
@@ -300,7 +300,7 @@ int main(int argc, char** argv)
             streams.push_back(std::make_unique<FakeStream>(false, 100));
             FakeStream* stream = streams.back().get();
             run.scheduler.add_streams({stream}, &run.song, &run.owner, answer_into(first[size_t(i)]));
-            run.scheduler.remove_streams({stream});
+            run.scheduler.remove_streams_direct({stream});
             run.scheduler.add_streams({stream}, &run.song, &run.owner, answer_into(last[size_t(i)]));
         }
         const bool all = wait_for_events([&] {
@@ -347,7 +347,7 @@ int main(int argc, char** argv)
         run.scheduler.add_streams({&s.stream}, &run.song, &run.owner, answer_into(added));
         s.wait_until_entered();
         Answer again;
-        run.scheduler.remove_streams({&s.stream});
+        run.scheduler.remove_streams_direct({&s.stream});
         run.scheduler.add_streams({&s.stream}, &run.song, &run.owner, answer_into(again));
         // Time for the scheduler thread to take both while the step is held
         std::this_thread::sleep_for(std::chrono::milliseconds(50));

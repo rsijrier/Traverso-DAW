@@ -736,7 +736,7 @@ int main(int argc, char** argv)
     }
 
     // Contract. A later add cancels an asynchronous removal:
-    // remove_streams() while the stream's step runs, then add_streams() of it (a remove, then its undo; in one batch or two,
+    // remove_streams_direct() while the stream's step runs, then add_streams() of it (a remove, then its undo; in one batch or two,
     // the step still runs when both are taken). The add cancels the removal:
     // the set's ready holds the stream, and the stream stays in the scheduler
     {
@@ -757,7 +757,7 @@ int main(int argc, char** argv)
             std::this_thread::sleep_for(std::chrono::microseconds(200));
         }
         Answer answer;
-        scheduler.remove_streams({&s});
+        scheduler.remove_streams_direct({&s});
         scheduler.add_streams({&s}, &song, &owner, answer_into(answer));
         // Time for the scheduler thread to take both while the step is held
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -773,7 +773,7 @@ int main(int argc, char** argv)
         scheduler.remove_group(&song);
     }
 
-    // Contract. remove_streams() of a stream whose step runs, not added again: it goes
+    // Contract. remove_streams_direct() of a stream whose step runs, not added again: it goes
     // after that step (no step after its rings went), and the set that waited
     // for it answers without it. A blocking removal afterwards returns at once
     {
@@ -794,7 +794,7 @@ int main(int argc, char** argv)
         while (x.m_entered.load() == 0) {
             std::this_thread::sleep_for(std::chrono::microseconds(200));
         }
-        scheduler.remove_streams({&x});
+        scheduler.remove_streams_direct({&x});
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         check(x.m_retired.load() == 0, "not while its step runs");
         gate.release();
@@ -809,7 +809,7 @@ int main(int argc, char** argv)
         scheduler.remove_group(&song);
     }
 
-    // Contract. Rule 4 with remove_streams(): added, then removed before its first step;
+    // Contract. Rule 4 with remove_streams_direct(): added, then removed before its first step;
     // the set answers without it
     {
         TestIOScheduler scheduler;
@@ -823,10 +823,10 @@ int main(int argc, char** argv)
         FakeStream y(false, 100);
         Answer answer;
         scheduler.add_streams({&x, &y}, &song, &owner, answer_into(answer));
-        scheduler.remove_streams({&x});
+        scheduler.remove_streams_direct({&x});
         scheduler.dispatch();
         scheduler.deliver();
-        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&y}), "remove_streams() before ready: not in ready");
+        check(answer.count == 1 && answer.ready == std::vector<TIOStream*>({&y}), "remove_streams_direct() before ready: not in ready");
         check(x.m_retired.load() == 1 && x.m_seeks.load() == 0, "it went before its first step");
         scheduler.remove_stream(&x);
         scheduler.remove_stream(&y);
@@ -849,7 +849,7 @@ int main(int argc, char** argv)
         scheduler.add_streams({&s}, &song, &owner, answer_into(first));
         scheduler.dispatch();
         Answer again;
-        scheduler.remove_streams({&s});
+        scheduler.remove_streams_direct({&s});
         scheduler.add_streams({&s}, &song, &owner, answer_into(again));
         scheduler.dispatch();
         scheduler.deliver();
@@ -872,7 +872,7 @@ int main(int argc, char** argv)
         FakeStream leaving(false, 100);
         Answer answer;
         scheduler.add_streams({&leaving}, &song, &owner, answer_into(answer));
-        scheduler.remove_streams({&leaving});
+        scheduler.remove_streams_direct({&leaving});
         scheduler.remove_group(&song);
         scheduler.deliver();
         check(answer.count == 1 && answer.ready.empty(), "the song went: its set answered first");

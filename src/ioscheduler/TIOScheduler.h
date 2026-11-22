@@ -75,11 +75,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * - A seek does not wait for streams that wait for their add set: they fill
  *   at the seek's position and count only for their own set.
  * - Ownership: the scheduler borrows a stream from its add until a
- *   remove_stream() of it returned, or (a writer) until it is in its end
- *   set's finished (end_inputs()). The owner deletes a stream only after a
- *   returned remove_stream() (at once when the stream went already), or a
- *   writer once its end set's answer names it in finished;
- *   remove_streams() does not hand a stream back. A task is the scheduler's
+ *   remove_stream() of it returned, until it is in the finished of its end
+ *   set (a writer, end_inputs()) or of a removal set (a removal with an
+ *   answer, addressed_remove_streams()). The owner deletes a stream only
+ *   after a returned remove_stream() (at once when the stream went already)
+ *   or once such an answer names it in finished; a removal without an
+ *   answer does not hand a stream back. A task is the scheduler's
  *   from add_idle_task() until it is retired and deleted. A group is its
  *   owner's, added before its streams and removed after them; one seek at a
  *   time per group, the next after seekFinished(group).
@@ -188,19 +189,6 @@ public:
     void remove_stream(TIOStream* stream);
 
     // GUI thread (the one producer of the messenger's queue for direct requests).
-    // The streams leave without waiting; it hands no stream back: the owner
-    // deletes one only after a returned remove_stream() of it (which returns
-    // at once when it went, requests being taken in order). Call it only once
-    // the audio thread no longer has their clips in a schedule (after
-    // real-time: the caller's part). A stream removed before it was ready
-    // counts as done for its sets and is not in ready.
-    // Remove, then add of the same stream: when no step of it runs, the
-    // removal is carried out at once and the add brings it back new (a new
-    // fill); when one runs, the add cancels the removal (no new fill). Timing
-    // decides which; the end state is the same. An empty list posts nothing.
-    void remove_streams(std::vector<TIOStream*> streams);
-
-    // GUI thread (the one producer of the messenger's queue for direct requests).
     // One set, the request under TIOTransaction. work runs once, on the GUI
     // thread, when every stream of the set is ready or was removed before it
     // was; ready holds the ones that are ready then. It is dropped when
@@ -234,7 +222,7 @@ public:
     // delivery thread posts it once the audio thread applied it. The writers'
     // rings and the context's QPointer are made here, on the GUI thread. The
     // request is the caller's until it is posted
-    TIOAddressedRequest wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
+    TIOAddressedRequest addressed_add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
                      std::function<void(std::vector<TIOStream*> ready)> work = {}, QObject* failureOwner = nullptr,
                      std::function<void(TIOStream* writer)> onWriteFailure = {});
 
@@ -260,9 +248,29 @@ public:
     void end_inputs(std::vector<TIOStream*> writers, QObject* context,
                     std::function<void(std::vector<TIOStream*> finished)> work);
     // GUI thread. The same set as end_inputs(), wrapped as a request and not
-    // posted, as wrap() does for add_streams()
-    TIOAddressedRequest wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
+    // posted, as addressed_add_streams() does for add_streams()
+    TIOAddressedRequest addressed_end_inputs(std::vector<TIOStream*> writers, QObject* context,
                                 std::function<void(std::vector<TIOStream*> finished)> work);
+    // GUI thread. The streams leave io without waiting, as a request with
+    // its address and not posted: it goes only after the transaction that
+    // took their clips out of the audio thread's schedule was applied
+    // (TIOTransaction::remove_stream(), a hop). A stream removed before it
+    // was ready counts as done for its sets and is not in ready.
+    // Remove, then add of the same stream: when no step of it runs, the
+    // removal is carried out at once and the add brings it back new (a new
+    // fill); when one runs, the add cancels the removal (no new fill). Timing
+    // decides which; the end state is the same.
+    // Without work it hands no stream back: the owner deletes one only after
+    // a returned remove_stream() of it (which returns at once when it went,
+    // requests being taken in order). With work, a removal set: work runs
+    // once, on the GUI thread, when every stream has left io or stayed (a
+    // later add of it cancels its removal); finished names the ones that
+    // left, which the owner may then delete. Dropped when context went
+    // before it runs. An empty list is an assert (the caller sends nothing:
+    // TIOTransaction).
+    // context: watched, not borrowed (a QPointer made here)
+    TIOAddressedRequest addressed_remove_streams(std::vector<TIOStream*> streams, QObject* context = nullptr,
+                                                 std::function<void(std::vector<TIOStream*> finished)> work = {});
 
     // GUI thread (the one producer of the messenger's queue for direct requests).
     // Background work for the idle time; the scheduler owns the task until
@@ -341,9 +349,15 @@ private:
         // borrowed: until remove_stream() (a stream that goes leaves both)
         std::vector<TIOStream*> waiting;    // whose seek is to come, or (an end set) whose finish
         std::vector<TIOStream*> ready;      // whose seek is done
-        // An end set's writers that finished: out of io, borrowed until their
-        // owner deletes them in or after the answer
+        // An end set's writers that finished, or a removal set's streams that
+        // left: out of io, borrowed until their owner deletes them in or
+        // after the answer
         std::vector<TIOStream*> finished;
+        // A removal set (addressed_remove_streams() with an answer): waiting
+        // holds the streams that leave once their step is done; a stream
+        // that leaves goes to finished, one that a later add keeps leaves
+        // the set without being named
+        bool leaving{false};
         // The answer of an add_streams() or end_inputs() set, none for a seek
         // or an add set sent without one; it watches its context itself
         std::function<void(std::vector<TIOStream*> ready, std::vector<TIOStream*> finished)> work;
@@ -376,14 +390,15 @@ private:
         bool failureSent{false};
         quint64 stepTick{~quint64(0)};  // the tick of its last refill step
         // Removed once the step that runs is done; removal: the blocking
-        // remove_stream() that waits for it, none for remove_streams()
+        // remove_stream() that waits for it, none for addressed_remove_streams()
         bool removing{false};
         Removal* removal{nullptr};      // borrowed: the waiter's stack, until done is set
     };
     // A request, in the order it was posted, one of: streams added (with
-    // their set, from add_streams()), streams leaving (remove_streams(),
-    // nobody waits), a blocking removal of a stream or of a song, a song
-    // added, an idle task added. It travels as a TIORequest (TIOMessages.h)
+    // their set, from add_streams()), streams leaving (from
+    // addressed_remove_streams(), with or without a removal set), a blocking
+    // removal of a stream or of a song, a song added, an idle task added. It
+    // travels as a TIORequest (TIOMessages.h)
     struct Request
     {
         std::vector<StreamWork> added;
@@ -417,7 +432,7 @@ private:
     // address; the delivery thread puts it there, and that post wakes the
     // scheduler thread
     void post(Request&& request);
-    // GUI thread: a request wrapped by wrap(), as post() above
+    // GUI thread: a request wrapped by addressed_add_streams(), as post() above
     void post(TIORequest* request);
     // The requests in its inbox, in their order: groups and streams added
     // and removed, new idle tasks
@@ -440,7 +455,9 @@ private:
     // can write into them (add_stream(), add_streams())
     void prepare_writer(StreamWork& work);
     void take_removal(Removal* removal, std::vector<Removal*>& done);
-    void take_leaving(const std::vector<TIOStream*>& streams);
+    void take_leaving(Request& request);
+    // A later add kept a stream whose removal waited for its step
+    void removal_cancelled(TIOStream* stream);
     // The inputs of an end set's writers end; each is due without a tick
     void take_ending(Request& request);
     // Its seek is done: ready for every set that waited for it
@@ -492,8 +509,8 @@ private:
 
     // The measurement: how long a request took from its post on the GUI
     // thread to its take on the scheduler thread, for the direct requests
-    // (post()) and the hops (wrap(), wrap_end_inputs(): a hop also waits
-    // for the audio thread to apply its transaction). Scheduler thread
+    // (post()) and the hops (addressed_add_streams(), addressed_end_inputs(), addressed_remove_streams(): a
+    // hop also waits for the audio thread to apply its transaction). Scheduler thread
     // only; the destructor reads it after the thread ended
     struct RequestWait
     {

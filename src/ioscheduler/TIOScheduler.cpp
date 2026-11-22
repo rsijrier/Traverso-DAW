@@ -66,7 +66,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 //   it processes.
 // - owner thread (GUI): the constructor, start(), the destructor, every
 //   request (add_group(), remove_group(), add_stream(), remove_stream(),
-//   add_streams(), remove_streams(), add_idle_task()), the meters. It is the
+//   add_streams(), the addressed_*() requests, add_idle_task()), the meters. It is the
 //   one producer of the messenger's requests to io.
 // - delivery thread: the one producer of the inbox, and the consumer of
 //   the replies from io.
@@ -209,6 +209,11 @@ void TIOScheduler::retire_stream(StreamWork* work)
     // answer: out of that list too (ready holds the streams that are ready
     // now)
     for (const std::unique_ptr<FillSet>& set : m_sets) {
+        // A removal set waited for it: it left, the answer names it
+        if (set->leaving && std::erase(set->waiting, work->stream) > 0) {
+            set->finished.push_back(work->stream);
+            continue;
+        }
         std::erase(set->waiting, work->stream);
         std::erase(set->ready, work->stream);
     }
@@ -261,7 +266,7 @@ void TIOScheduler::take_request(Request& request, std::vector<Removal*>& done)
     } else if (request.task) {
         m_idleTasks.push_back(std::make_unique<TaskWork>(TaskWork{std::move(request.task)}));
     } else if (!request.leaving.empty()) {
-        take_leaving(request.leaving);
+        take_leaving(request);
     } else if (!request.ending.empty()) {
         take_ending(request);
     } else {
@@ -310,6 +315,7 @@ void TIOScheduler::take_added(Request& request)
         // stays: its owner deletes the stream once remove_stream() returns
         if ((*it)->removing && !(*it)->removal) {
             (*it)->removing = false;
+            removal_cancelled(work.stream);
         }
         if (!(*it)->seek && std::erase(set->waiting, work.stream) > 0) {
             set->ready.push_back(work.stream);
@@ -340,7 +346,7 @@ void TIOScheduler::take_removal(Removal* removal, std::vector<Removal*>& done)
                                  [removal](const std::unique_ptr<StreamWork>& w) { return w->stream == removal->stream; });
     if (it == m_streams.end()) {
         // Never added (its caller left it out: no channels, or no file it
-        // could read), or gone already (remove_streams())
+        // could read), or gone already (a removal before)
         done.push_back(removal);
     } else if ((*it)->inFlight) {
         (*it)->removing = true;
@@ -351,21 +357,47 @@ void TIOScheduler::take_removal(Removal* removal, std::vector<Removal*>& done)
     }
 }
 
-void TIOScheduler::take_leaving(const std::vector<TIOStream*>& streams)
+void TIOScheduler::take_leaving(Request& request)
 {
-    for (TIOStream* stream : streams) {
+    // A removal set when the request has an answer: what leaves now is
+    // named at once, what waits for its step when it goes
+    FillSet* set = request.set.get();
+    for (TIOStream* stream : request.leaving) {
         const auto it = std::find_if(m_streams.begin(), m_streams.end(),
                                      [stream](const std::unique_ptr<StreamWork>& w) { return w->stream == stream; });
         if (it == m_streams.end()) {
-            // Never added (its caller left it out), or gone already
+            // Never added (its caller left it out), or gone already: out of io
+            if (set) {
+                set->finished.push_back(stream);
+            }
             continue;
         }
         // A stream whose step runs goes once the step is done (take_reports()),
-        // unless a later add cancels it; nobody waits
+        // unless a later add cancels it
         if ((*it)->inFlight) {
             (*it)->removing = true;
-        } else {
-            retire_stream(it->get());
+            if (set) {
+                set->waiting.push_back(stream);
+            }
+            continue;
+        }
+        // The set is not in m_sets yet: retire_stream() does not see it
+        retire_stream(it->get());
+        if (set) {
+            set->finished.push_back(stream);
+        }
+    }
+    if (request.set) {
+        m_sets.push_back(std::move(request.set));
+    }
+}
+
+void TIOScheduler::removal_cancelled(TIOStream* stream)
+{
+    // It stays in io: a removal set no longer waits for it, and does not name it
+    for (const std::unique_ptr<FillSet>& set : m_sets) {
+        if (set->leaving) {
+            std::erase(set->waiting, stream);
         }
     }
 }
@@ -901,20 +933,20 @@ void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group,
 {
     PENTER2;
 
-    post(wrap(std::move(streams), group, context, std::move(work), failureOwner, std::move(onWriteFailure)).request);
+    post(addressed_add_streams(std::move(streams), group, context, std::move(work), failureOwner, std::move(onWriteFailure)).request);
 }
 
-TIOAddressedRequest TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
+TIOAddressedRequest TIOScheduler::addressed_add_streams(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
                                std::function<void(std::vector<TIOStream*> ready)> work, QObject* failureOwner,
                                std::function<void(TIOStream* writer)> onWriteFailure)
 {
-    Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::wrap",
+    Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::addressed_add_streams",
                "not on the GUI thread: the QPointer and the writers' rings are made here");
-    Q_ASSERT_X(!streams.empty(), "TIOScheduler::wrap", "an empty list: the caller sends nothing (TIOTransaction)");
-    Q_ASSERT_X(bool(context) == bool(work), "TIOScheduler::wrap", "an answer needs its context, a context its answer");
-    Q_ASSERT_X(bool(failureOwner) == bool(onWriteFailure), "TIOScheduler::wrap",
+    Q_ASSERT_X(!streams.empty(), "TIOScheduler::addressed_add_streams", "an empty list: the caller sends nothing (TIOTransaction)");
+    Q_ASSERT_X(bool(context) == bool(work), "TIOScheduler::addressed_add_streams", "an answer needs its context, a context its answer");
+    Q_ASSERT_X(bool(failureOwner) == bool(onWriteFailure), "TIOScheduler::addressed_add_streams",
                "a failure closure needs its owner, an owner its closure");
-    Q_ASSERT_X(!onWriteFailure || !group, "TIOScheduler::wrap", "a write failure is a writer's: no group");
+    Q_ASSERT_X(!onWriteFailure || !group, "TIOScheduler::addressed_add_streams", "a write failure is a writer's: no group");
     std::function<void(TIOStream* writer)> failed;
     if (onWriteFailure) {
         // Watches its owner, as an answer does: made here, read on the GUI
@@ -941,7 +973,7 @@ TIOAddressedRequest TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup
     Request request;
     for (TIOStream* stream : streams) {
         Q_ASSERT(stream);
-        Q_ASSERT_X(stream->get_channel_count() > 0, "TIOScheduler::wrap",
+        Q_ASSERT_X(stream->get_channel_count() > 0, "TIOScheduler::addressed_add_streams",
                    "a stream without channels: the caller leaves it out");
         StreamWork added{stream, group};
         if (group) {
@@ -966,16 +998,16 @@ void TIOScheduler::end_inputs(std::vector<TIOStream*> writers, QObject* context,
 {
     PENTER2;
 
-    post(wrap_end_inputs(std::move(writers), context, std::move(work)).request);
+    post(addressed_end_inputs(std::move(writers), context, std::move(work)).request);
 }
 
-TIOAddressedRequest TIOScheduler::wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
+TIOAddressedRequest TIOScheduler::addressed_end_inputs(std::vector<TIOStream*> writers, QObject* context,
                                           std::function<void(std::vector<TIOStream*> finished)> work)
 {
-    Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::wrap_end_inputs",
+    Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::addressed_end_inputs",
                "not on the GUI thread: the QPointer is made here");
-    Q_ASSERT_X(!writers.empty(), "TIOScheduler::wrap_end_inputs", "an empty list: the caller sends nothing (TIOTransaction)");
-    Q_ASSERT_X(context && work, "TIOScheduler::wrap_end_inputs",
+    Q_ASSERT_X(!writers.empty(), "TIOScheduler::addressed_end_inputs", "an empty list: the caller sends nothing (TIOTransaction)");
+    Q_ASSERT_X(context && work, "TIOScheduler::addressed_end_inputs",
                "a writer always gets its reply: its owner deletes it only after it");
     auto set = std::make_unique<FillSet>();
     // The answer watches its context, as an add set's does
@@ -989,6 +1021,33 @@ TIOAddressedRequest TIOScheduler::wrap_end_inputs(std::vector<TIOStream*> writer
     Request request;
     request.ending = std::move(writers);
     request.set = std::move(set);
+    return TIOAddressedRequest{&m_requests, new TIORequest{std::move(request)}};
+}
+
+TIOAddressedRequest TIOScheduler::addressed_remove_streams(std::vector<TIOStream*> streams, QObject* context,
+                                                          std::function<void(std::vector<TIOStream*> finished)> work)
+{
+    Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::addressed_remove_streams",
+               "not on the GUI thread: the QPointer is made here");
+    Q_ASSERT_X(!streams.empty(), "TIOScheduler::addressed_remove_streams",
+               "an empty list: the caller sends nothing (TIOTransaction)");
+    Q_ASSERT_X(bool(context) == bool(work), "TIOScheduler::addressed_remove_streams",
+               "an answer needs its context, a context its answer");
+    Q_ASSERT(std::ranges::none_of(streams, [](const TIOStream* stream) { return stream == nullptr; }));
+    Request request;
+    request.leaving = std::move(streams);
+    if (work) {
+        auto set = std::make_unique<FillSet>();
+        set->leaving = true;
+        // The answer watches its context, as an add set's does
+        set->work = [guard = QPointer<QObject>(context), work = std::move(work)](std::vector<TIOStream*> /*ready*/,
+                                                                                std::vector<TIOStream*> finished) {
+            if (guard) {
+                work(std::move(finished));
+            }
+        };
+        request.set = std::move(set);
+    }
     return TIOAddressedRequest{&m_requests, new TIORequest{std::move(request)}};
 }
 
@@ -1015,19 +1074,6 @@ void TIOScheduler::remove_stream(TIOStream* stream)
     // the lock, so a set before this wait is seen
     std::unique_lock locker(m_requestsMutex);
     m_removalDone.wait(locker, [&removal] { return removal.done; });
-}
-
-void TIOScheduler::remove_streams(std::vector<TIOStream*> streams)
-{
-    PENTER2;
-
-    // Nothing to remove: no request (it would be taken as an empty add)
-    if (streams.empty()) {
-        return;
-    }
-    Request request;
-    request.leaving = std::move(streams);
-    post(std::move(request));
 }
 
 /**

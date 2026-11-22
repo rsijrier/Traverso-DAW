@@ -18,6 +18,7 @@ TIOTransaction::TIOTransaction(TIOTransaction&& other) noexcept
     , m_group(other.m_group)
     , m_streams(std::exchange(other.m_streams, {}))
     , m_ending(std::exchange(other.m_ending, {}))
+    , m_leaving(std::exchange(other.m_leaving, {}))
     , m_owner(std::exchange(other.m_owner, nullptr))
     , m_afterIO(std::exchange(other.m_afterIO, nullptr))
     , m_failureOwner(std::exchange(other.m_failureOwner, nullptr))
@@ -27,6 +28,10 @@ TIOTransaction::TIOTransaction(TIOTransaction&& other) noexcept
 
 TIOTransaction::~TIOTransaction()
 {
+    // A removal goes only as a hop: the audio thread may still read the
+    // streams until the transaction that took them out of its schedule was
+    // applied
+    Q_ASSERT_X(m_leaving.empty(), "TIOTransaction", "a removal goes only into after_applied(), never at once");
     if (!m_ending.empty()) {
         Q_ASSERT_X(m_afterIO, "TIOTransaction", "an end set without after_io(): its writers are never deleted");
         m_scheduler.end_inputs(std::move(m_ending), m_owner, [closure = std::move(m_afterIO)](std::vector<TIOStream*> finished) {
@@ -53,10 +58,20 @@ std::function<void(std::vector<TIOStream*> ready)> TIOTransaction::add_answer()
 
 TIOTransaction::operator TIOAddressedRequest() &&
 {
+    if (!m_leaving.empty()) {
+        QObject* owner = std::exchange(m_owner, nullptr);
+        std::function<void(std::vector<TIOStream*> finished)> answer;
+        if (m_afterIO) {
+            answer = [closure = std::exchange(m_afterIO, nullptr)](std::vector<TIOStream*> finished) {
+                closure(TIOResult{{}, std::move(finished)});
+            };
+        }
+        return m_scheduler.addressed_remove_streams(std::exchange(m_leaving, {}), owner, std::move(answer));
+    }
     if (!m_ending.empty()) {
         Q_ASSERT_X(m_afterIO, "TIOTransaction", "an end set without after_io(): its writers are never deleted");
         QObject* owner = std::exchange(m_owner, nullptr);
-        return m_scheduler.wrap_end_inputs(std::exchange(m_ending, {}), owner,
+        return m_scheduler.addressed_end_inputs(std::exchange(m_ending, {}), owner,
                                            [closure = std::exchange(m_afterIO, nullptr)](std::vector<TIOStream*> finished) {
                                                closure(TIOResult{{}, std::move(finished)});
                                            });
@@ -67,14 +82,15 @@ TIOTransaction::operator TIOAddressedRequest() &&
     std::function<void(std::vector<TIOStream*> ready)> answer = add_answer();
     QObject* owner = std::exchange(m_owner, nullptr);
     QObject* failureOwner = std::exchange(m_failureOwner, nullptr);
-    return m_scheduler.wrap(std::exchange(m_streams, {}), m_group, owner, std::move(answer), failureOwner,
+    return m_scheduler.addressed_add_streams(std::exchange(m_streams, {}), m_group, owner, std::move(answer), failureOwner,
                             std::exchange(m_onWriteFailure, nullptr));
 }
 
 void TIOTransaction::add_stream(TIOStream* stream)
 {
     Q_ASSERT(stream);
-    Q_ASSERT_X(m_ending.empty(), "TIOTransaction::add_stream", "one set: adds and ends are never mixed");
+    Q_ASSERT_X(m_ending.empty() && m_leaving.empty(), "TIOTransaction::add_stream",
+               "one set: adds, ends and removals are never mixed");
     m_streams.push_back(stream);
 }
 
@@ -82,9 +98,19 @@ void TIOTransaction::end_input(TIOStream* writer)
 {
     Q_ASSERT(writer);
     Q_ASSERT_X(!m_group, "TIOTransaction::end_input", "a writer has no song");
-    Q_ASSERT_X(m_streams.empty(), "TIOTransaction::end_input", "one set: adds and ends are never mixed");
+    Q_ASSERT_X(m_streams.empty() && m_leaving.empty(), "TIOTransaction::end_input",
+               "one set: adds, ends and removals are never mixed");
     Q_ASSERT_X(!m_onWriteFailure, "TIOTransaction::end_input", "on_write_failure() belongs to the add of writers");
     m_ending.push_back(writer);
+}
+
+void TIOTransaction::remove_stream(TIOStream* stream)
+{
+    Q_ASSERT(stream);
+    Q_ASSERT_X(m_streams.empty() && m_ending.empty(), "TIOTransaction::remove_stream",
+               "one set: adds, ends and removals are never mixed");
+    Q_ASSERT_X(!m_onWriteFailure, "TIOTransaction::remove_stream", "on_write_failure() belongs to the add of writers");
+    m_leaving.push_back(stream);
 }
 
 void TIOTransaction::on_write_failure(QObject* owner, std::function<void(TIOStream* writer)> closure)

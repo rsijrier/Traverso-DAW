@@ -39,10 +39,12 @@ struct TIOResult
 // the transaction, then after_io() for the reply, if it wants one.
 //
 // One transaction is one set by construction: the readers of one song (its
-// group), writers to add (no group), or writers whose input ends (no group,
-// end_input(); never mixed with adds). It sends what it collected at the end
-// of its scope, through TIOScheduler::add_streams() or
-// TIOScheduler::end_inputs(), or, moved into a real-time transaction, once
+// group), writers to add (no group), writers whose input ends (no group,
+// end_input()), or streams that leave (remove_stream()); never mixed. It
+// sends what it collected at the end of its scope, through
+// TIOScheduler::add_streams() or TIOScheduler::end_inputs(), or, moved into
+// a real-time transaction (a hop: it leaves only once the audio thread
+// applied that transaction), once
 // the audio thread applied that one:
 //
 //     transaction.after_applied(std::move(ioTransaction));
@@ -59,7 +61,7 @@ struct TIOResult
 //   so the caller keeps no table of what it asked.
 // - The transaction's life: made and filled on the GUI thread. At the end of
 //   its scope it sends its set there. Moved into after_applied(), it becomes
-//   one request there (TIOScheduler::wrap(), a TIOAddressedRequest: the
+//   one request there (TIOScheduler::addressed_add_streams(), a TIOAddressedRequest: the
 //   request and its destination, the scheduler's inbox) and the moved-from
 //   one is empty; the request
 //   passes the audio thread as a pointer, inside the real-time transaction's
@@ -73,6 +75,13 @@ struct TIOResult
 //   the owner went, it does not run and is destroyed there too.
 // - A writer's failure closure (on_write_failure()) comes before any reply
 //   that names the writer in finished.
+// - Streams that leave (remove_stream()) go only as a hop: the audio thread
+//   may read them until the transaction that took them out of its schedule
+//   was applied (sent at once is an assert). Each leaves io once the
+//   scheduler takes the request, after its step when one runs; a later add
+//   of it keeps it. The reply (after_io(), optional) names in finished the
+//   ones that left, which the owner may then delete; nobody waits. Only
+//   streams: idle tasks (peak builds) and groups are no part of it.
 //
 // GUI thread only: made, filled and ended there.
 class TIOTransaction
@@ -101,6 +110,12 @@ public:
     // after_io() (an assert): the owner deletes the writer only after it.
     // writer: borrowed: until it is in finished, or remove_stream()
     void end_input(TIOStream* writer);
+    // Collected, not sent yet: the stream leaves io. Only as a hop: moved
+    // into after_applied() of the transaction that took it out of the
+    // schedule (at the end of its scope instead is an assert). The reply is
+    // optional; finished names the streams that left.
+    // stream: borrowed: until it is in finished
+    void remove_stream(TIOStream* stream);
 
     // Optional, once, for an add of writers (no group): what the owner does
     // at a writer's write failure, during the writer's life. closure runs
@@ -119,7 +134,7 @@ public:
 
     // Into a real-time transaction, only as an rvalue
     // (transaction.after_applied(std::move(ioTransaction))): the set wrapped
-    // as one request here, on the GUI thread (TIOScheduler::wrap()). After it
+    // as one request here, on the GUI thread (TIOScheduler::addressed_add_streams()). After it
     // this transaction is empty and sends nothing. An empty one gives no
     // request
     operator TIOAddressedRequest() &&;
@@ -129,6 +144,7 @@ private:
     TIOGroup* m_group;
     std::vector<TIOStream*> m_streams;
     std::vector<TIOStream*> m_ending;
+    std::vector<TIOStream*> m_leaving;
     QObject* m_owner{nullptr};
     std::function<void(const TIOResult& result)> m_afterIO;
     QObject* m_failureOwner{nullptr};

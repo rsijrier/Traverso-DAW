@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <utility>
+#include <vector>
 
 // What it is for: a scheduler under test talks to the other threads through
 // the real messenger, as the application's does (TRealTimeMessenger::
@@ -40,6 +41,14 @@ public:
     {
         tsmp().wait_until_delivered();
         return TIOScheduler::dispatch();
+    }
+
+    // GUI thread. A removal straight into io, without the hop of its
+    // transaction (TIOTransaction::remove_stream()): for the tests of the
+    // scheduler's side of a removal alone. An empty list is an assert
+    void remove_streams_direct(std::vector<TIOStream*> streams)
+    {
+        tsmp().requests_to_io().post(addressed_remove_streams(std::move(streams)));
     }
 
     // GUI thread. The answers io gave up to now run here: once the messenger

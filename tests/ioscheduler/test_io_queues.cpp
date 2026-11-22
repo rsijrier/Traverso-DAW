@@ -173,7 +173,7 @@ int main(int argc, char** argv)
             for (const std::unique_ptr<FakeStream>& stream : streams) {
                 leaving.push_back(stream.get());
             }
-            scheduler.remove_streams(std::move(leaving));
+            scheduler.remove_streams_direct(std::move(leaving));
             for (const std::unique_ptr<FakeStream>& stream : streams) {
                 scheduler.remove_stream(stream.get());
             }
@@ -304,7 +304,7 @@ int main(int argc, char** argv)
                 ++answers;
                 ready = r.size();
             });
-            scheduler.remove_streams({&stream});
+            scheduler.remove_streams_direct({&stream});
         }
         check(stream.m_retired.load() == 1 && stream.m_steps.load() == 0, "the last round: the stream added and removed went, no step");
         check(wait_for_events([&] { return answers == 1; }) && ready == 0, "the last round: the set is answered, nothing ready");

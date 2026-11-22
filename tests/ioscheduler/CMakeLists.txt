@@ -44,7 +44,7 @@ add_test(NAME writer_finish COMMAND traverso_writer_finish_test)
 # joined transactions, empty is nothing. The messenger, the scheduler on its
 # queues and the Dummy driver, as the application.
 add_executable(traverso_after_applied_test test_after_applied.cpp)
-target_link_libraries(traverso_after_applied_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudioruntime traversodsp traversosupport Qt6::Core)
+target_link_libraries(traverso_after_applied_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME after_applied COMMAND traverso_after_applied_test)
 
 # A measurement, not part of ctest (dispatcher-conclusie.md, acceptance):

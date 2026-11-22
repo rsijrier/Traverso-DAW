@@ -61,7 +61,7 @@ using TIOReplyQueue = TThreadQueue<TIOReply, TQueueForm::Growing>;
 // inbox:
 // - a hop of an io transaction handed to a real-time transaction
 //   (TRealTimeTransaction::after_applied(), TIOTransaction), wrapped on the
-//   GUI thread (TIOScheduler::wrap()), once the audio thread applied the
+//   GUI thread (TIOScheduler::addressed_add_streams()), once the audio thread applied the
 //   real-time transaction;
 // - a direct request of the scheduler (TIOScheduler::post()), from the
 //   messenger's requests to io (TIOAddressedRequestQueue).
