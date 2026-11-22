@@ -100,6 +100,9 @@ std::atomic<quint64> TIOScheduler::s_handOverFence{0};
 struct TIORequest
 {
     TIOScheduler::Request request;
+    // When it was posted, and by which route (the measurement, RequestWait)
+    trav_time_t postedAt{TTimeRef::get_nanoseconds_since_epoch()};
+    bool direct{false};
 };
 
 TIOScheduler::TIOScheduler(TIOAddressedRequestQueue& requestsToIO, TIOReplyQueue& repliesFromIO, int threads)
@@ -129,6 +132,15 @@ TIOScheduler::~TIOScheduler()
         take_requests();
     }
     m_pool.waitForDone();
+#ifndef QT_NO_DEBUG
+    // The measurement into the log, as the messenger's (log_measurement())
+    const auto line = [](const char* route, const RequestWait& wait) {
+        TLOG_I("diskio", "{} requests, post to take: {}, mean {:.1f} us, most {:.1f} us", route, wait.count,
+               wait.count ? double(wait.total) / double(wait.count) / 1000.0 : 0.0, double(wait.most) / 1000.0);
+    };
+    line("direct", m_directWait);
+    line("hop", m_hopWait);
+#endif
     // The last round took the inbox: nothing came after it
     Q_ASSERT_X(m_requests.size_approx() == 0, "TIOScheduler", "a request came after the stop");
     Q_ASSERT_X(m_streams.empty(), "TIOScheduler", "streams are still registered");
@@ -220,6 +232,7 @@ void TIOScheduler::take_requests()
     TIORequest* taken = nullptr;
     while (m_requests.try_retrieve(taken)) {
         std::unique_ptr<TIORequest> owned(taken);
+        (owned->direct ? m_directWait : m_hopWait).add(TTimeRef::get_nanoseconds_since_epoch() - owned->postedAt);
         take_request(owned->request, done);
     }
 
@@ -266,6 +279,8 @@ void TIOScheduler::post(TIORequest* request)
     Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::post",
                "a request from another thread than the owner's: the queue to the messenger has one producer");
     Q_ASSERT_X(!m_stopRequested.load(), "TIOScheduler::post", "a request after the scheduler's stop");
+    request->postedAt = TTimeRef::get_nanoseconds_since_epoch();
+    request->direct = true;
     // With its address: the messenger's delivery thread, io's one producer,
     // puts it into this scheduler's inbox. The queue grows: the GUI never
     // waits on it

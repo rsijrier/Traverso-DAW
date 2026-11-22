@@ -490,6 +490,26 @@ private:
     // Static: the step reads it before anything of its closure.
     static std::atomic<quint64> s_handOverFence;
 
+    // The measurement: how long a request took from its post on the GUI
+    // thread to its take on the scheduler thread, for the direct requests
+    // (post()) and the hops (wrap(), wrap_end_inputs(): a hop also waits
+    // for the audio thread to apply its transaction). Scheduler thread
+    // only; the destructor reads it after the thread ended
+    struct RequestWait
+    {
+        quint64 count{0};
+        trav_time_t total{0};
+        trav_time_t most{0};
+        void add(trav_time_t waited)
+        {
+            ++count;
+            total += waited;
+            most = std::max(most, waited);
+        }
+    };
+    RequestWait m_directWait;
+    RequestWait m_hopWait;
+
     std::atomic<uint> m_outputRate{0};
     std::atomic<TIOStream::Resampler> m_resampler{};  // the owner sets it before streams come
     std::atomic<bool> m_resamplerChanged{false};
