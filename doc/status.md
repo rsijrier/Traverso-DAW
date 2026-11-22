@@ -2731,6 +2731,53 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     gets no io, but keeps the reader from `get_clip()`.
   - Proposal, with T131: no reader for a clip the load does not place, or
     no take of length 0 kept in the project.
+- **T201 Peak builds' results through the messenger?** (low; Remon,
+  2026-11-22: its own task, after rebuild phase B, which weighs the pros and
+  cons first). A peak build's request reaches io through the messenger
+  (`add_idle_task()`, a direct request); its result comes back through
+  `QPromise`/`QFuture` (`TPeakBuildJob`, `TPeakBuildService.cpp`), a Qt
+  crossing between threads outside the messenger's routes, named as an
+  exception in the messenger's contract.
+  - For: one boundary with Qt (principle 4: every crossing through the
+    messenger); `wait_until_delivered()` covers results still under way at
+    the end (today `TPeakBuildJob` has its own path for "DiskIO went
+    before the build ended"); the reply counts, the post-to-take
+    measurement and T199 see peak builds; an answer to an owner that went
+    is dropped by its `QPointer`, as every io answer.
+  - Against, or the work: a `QFuture` does more than one answer to one
+    owner. One job can have several waiters (a waveform that asks later
+    joins the running job, `m_jobs` in `TPeakBuildService`), it reports
+    progress (0 to 100) and it can be cancelled. Through the messenger:
+    progress as a latest value the GUI reads, the waiters as a list at the
+    service, a cancel as a request. It touches `TPeakBuildService` and
+    `TWaveform`.
+  - Urgent when the end shows a problem (a peak result after a close) or
+    T199 needs to see peak builds.
+- **T202 "hop" and "Hoppy" leave the code and the docs** (Remon,
+  2026-11-22: after rebuild phase B, so it does not run through the clip
+  steps; a mechanical rename, no behaviour change). "Hop" belongs to the
+  kangaroo, not to the post office the messenger is now.
+  - The words: one step after the audio thread applied a transaction is a
+    **forward** (the delivery thread forwards it to its one destination);
+    the whole way a transaction travels is its **route**. "Hoppy" leaves
+    code and docs; it may stay as a nickname in conversation only.
+  - The class comment of `TRealTimeMessenger`: "The postman between
+    threads. Hoppy is the route a transaction takes with it." becomes "The
+    post office between threads: it carries each transaction along its
+    route."
+  - Scope (about 110 places today, in 24 files): comments, docs and names
+    that say hop or Hoppy. Code: `TRealTimeTransaction.h/.cpp` (the member
+    `AfterApplied` and its comments, "hops of after_applied()"),
+    `TIOTransaction.h/.cpp`, `TIOScheduler.h/.cpp`, `TIOMessages.h`,
+    `TRealTimeMessenger.h/.cpp`, `TRealTimeClosure.h`, `Traverso.cpp`, and
+    the tests `test_after_applied.cpp`, `test_clip_mutation.cpp`. Docs:
+    `doc/design/principles.md` (the real-time vocabulary),
+    `realtime-audio-path.md`, `audio-recorder.md`, `transport-state.md`
+    ("a GUI hop", a detour through the GUI: to judge), `doc/ahead-of-use.md`,
+    `doc/status.md`, the work orders. `doc/decisions.md`: new rows only,
+    old rows stay as written.
+  - Before the rename: list every place again (file and line; the lines
+    move with phase B), then the diff for Remon's akkoord.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
