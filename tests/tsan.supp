@@ -1,67 +1,20 @@
 # ThreadSanitizer suppressions for the tests (TRAVERSO_TSAN builds; ctest
 # passes this file in TSAN_OPTIONS, tests/CMakeLists.txt).
 #
-# Only reports whose racing accesses are inside Qt or glib, which are not
-# instrumented: they synchronise with their own locks and atomics, which TSan
-# cannot see. Each pattern is a Qt or glib function that is never on a
-# Traverso stack except as Qt's own callee. Checked 2026-10-31 with a probe
-# (two QThreads racing on an int in our own code): still reported with this
-# file. The analysis with the stacks: reports/tsan-clean-2026-10-31 (local).
-# Needs Qt's debug information (Qt 6.12.0 "Debug Information Files" with the
-# matching Qt build), else the Qt frames have no names and nothing matches.
+# What it is for: TSan runs against a Qt built with TSan (T169), so it sees
+# Qt's own locks. Two libraries below Qt are not built with TSan: glib and
+# glibc. TSan does not see their locks and atomics, so it reports their own
+# hand-overs between threads as races. Only those reports are suppressed,
+# each by a function of that library that is never a frame of ours.
 
-# Qt: a QObject's binding status, made when a QThread starts (on the starting
-# thread) and freed or cleared on that QThread; QThreadData's own clean-up.
-# Reached from TRealTimeMessenger::make_instance() and the end of
-# TAudioDeviceThread::run() (its WatchDogThread).
-race:QtPrivate::BindingStatusOrList
-race:initBindingStatus
-
-# Qt: QThreadPool's task queue, allocated in enqueueTask() and freed by the
-# pool thread that runs the task.
-race:QThreadPoolPrivate::enqueueTask
-
-# Qt: QThreadPool's list of its threads.
-race:QArrayDataPointer<QThreadPoolThread*>
-
-# glib: a GRWLock initialised lazily with glib's own atomics (Qt's event
-# dispatcher on pool threads).
+# glib: a GRWLock that glib sets up the first time it is used, with glib's
+# own atomics. Reached when two new QThreadPool threads each make their
+# event dispatcher (QEventDispatcherGlib). It stays because glib is not
+# built with TSan.
 race:g_rw_lock_reader_lock
 
-# Traverso: the hand-over of a step to QThreadPool (s_handOverFence in
-# TIOScheduler.h). The step lambda reads what QRunnable::create() copied on
-# the scheduler thread. TSan ziet de lock van QThreadPool niet; verdwijnt bij
-# T71 stap 2c (eigen pools). race_top: only an access in the lambda's own
-# body, not in the stream's step() it calls. Remove with T71 step 2c
-# (doc/status.md).
-race_top:TIOScheduler::start_stream_step
-race_top:TIOScheduler::start_task_step
-
-# Qt: the GUI thread's posted-event list, appended to by every thread that
-# posts to it (a queued signal) under Qt's own mutex. TSan
-# sees an uninstrumented Qt only at its calls into memmove, malloc and new,
-# so these match only those calls in the list's own functions, never Qt's
-# general array functions (they also grow our own lists) and never a frame
-# of ours. The variant where the list grows (QArrayData::reallocateUnaligned)
-# stays reported (T169).
-# Qt is not built with TSan; remove when T169 (Qt built with TSan) is done
-race:QPostEventList::addEvent
-
-# Qt: a queued signal's event (QQueuedMetaCallEvent), made by Qt in the
-# emitting thread (queued_activate(), qobject.cpp) and read and freed by Qt
-# in the receiver's thread (sendPostedEvents()). Qt hands it over under its
-# posted-event mutex, which TSan does not see in an uninstrumented Qt.
-# Seen 2026-11-18 (night run): rt_event_order (the worker's emit of
-# Receiver::applied) and audio_recorder (the writer's fileFinished from
-# DiskIO). The pattern is the Qt function that makes the event: it is on a
-# report only through Qt's own activate(), never as one of our frames. What
-# it would also hide: a signal argument Qt copies there while our code
-# writes it (pass values, not references to shared fields).
-# Remove when T169 (Qt built with TSan) is done
-race:queued_activate
-
-# glibc's time zone state: with TZ unset, every local-time conversion frees
-# and copies the zone name again (tzset_internal), under glibc's own
-# tzset_lock, which TSan cannot see in the uninstrumented libc. Seen between
-# the log's drain (local time of a line) and the GUI thread (2026-11-13)
+# glibc: the time zone state. With TZ unset, every local-time conversion
+# frees and copies the zone name again (tzset_internal), under glibc's own
+# tzset_lock. Reached between the log's drain (the local time of a line)
+# and the GUI thread. It stays because glibc is not built with TSan.
 race:tzset_internal

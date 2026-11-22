@@ -25,8 +25,8 @@ add_subdirectory(projectfile)
 # empty configuration (tests/shortcut-parity/check.sh)
 add_test(NAME shortcut_parity COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/shortcut-parity/check.sh $<TARGET_FILE:traverso>)
 
-# Under ThreadSanitizer every test gets tests/tsan.supp (reports inside Qt and
-# glib, which are not instrumented; see the file), and no debuginfod: a
+# Under ThreadSanitizer every test gets tests/tsan.supp (reports inside glib
+# and glibc, which are not built with TSan; see the file), and no debuginfod: a
 # report's symbolizer waiting on a download stalls the audio thread long
 # enough for its watchdog to abort the test. Setting a test property in
 # another directory needs CMake 3.28.

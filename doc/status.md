@@ -662,7 +662,9 @@ Other open tasks:
     report, not reproduced).
   First step: the night run of 2026-11-15 (TSan on the merged stack) tells
   which still fail; then the cause of each, one by one.
-- **T169 Qt built with TSan** (Remon, 2026-11-15; rank: Remon to place).
+- **T169 Qt built with TSan** (done 2026-11-20 on `audio-recorder`: TSan
+  runs only against the Qt built with TSan, and `tests/tsan.supp` keeps
+  only its glib and glibc lines; Remon, 2026-11-15).
   The Qt the tests use is not built with ThreadSanitizer, so TSan does not
   see Qt's own locks: two threads that post events to the GUI thread (a
   queued signal from a DiskIO thread, a signal emitted by the message
@@ -691,9 +693,17 @@ Other open tasks:
     Qt; the TSan run against `~/Qt` goes. Reason: against `~/Qt` TSan
     reports Qt's own hand-overs as races, every night, and a real race
     hides between them.
-  Left to do: one night run of all tests under this Qt without
-  `tests/tsan.supp`. The lines not needed then go out with their comments,
-  in one commit after "akkoord diff".
+  State 2026-11-20:
+  - Night run of all tests under this Qt, with and without
+    `tests/tsan.supp` (`audio-recorder` b7b1b6bd): only
+    `race:g_rw_lock_reader_lock` (glib) matched. The 6 Qt lines and the
+    two `race_top:TIOScheduler::start_*_step` lines matched nothing.
+  - Remon 2026-11-20 (choice 1 A): those 8 lines go. The glib and glibc
+    lines stay, each with its reason: those libraries are not built with
+    TSan. Checked first: the io tests and the recording tests, 132 runs
+    with only those two lines, 130 clean. The 2 red runs (audio_take,
+    audio_recorder) show one report at the end of the audio thread's
+    watchdog thread, which no line of the old file hid either: T187.
 - **T162 Per-clip channel mode as a user setting** (Remon, 2026-11-14;
   after Foundations; rank: Remon to place). `TClipChannelMode` (`Normal`,
   `Downmix`, `Left`, `Right`; `src/dsp/TClipChannelMix.h`) as a choice per
@@ -1141,9 +1151,6 @@ From the GPU waveform test program, clip edges in variant A (branch
     - Look again at who owns the read counters: now the decoder, with a bare
       pointer in `TByteSource`; with a read pool the source could hold them and
       the decoder read them out (Remon, 2026-11-01).
-    - When the own pools are in: remove the two hand-over lines
-      (`race_top:TIOScheduler::start_stream_step`, `start_task_step`) and
-      the `QThreadPool` lines from `tests/tsan.supp`, and run TSan again.
     - `QThread`, `QThreadPool` and `QRunnable` become `std::thread` with
       pools of our own. No new pools on top of Qt.
     - `QObject` and the signal `seekFinished` become a plain callback. Core
