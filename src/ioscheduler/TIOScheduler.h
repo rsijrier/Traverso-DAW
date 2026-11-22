@@ -98,6 +98,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *   yet), and TRecordingSession::close(), which takes running writers out
  *   with a blocking remove_stream() at a project close (T177: a close while
  *   takes finish loses their last, unwritten part).
+ * - The end: the owner waits until every request posted to the scheduler
+ *   was delivered into its inbox (the messenger's wait_until_delivered()),
+ *   then the scheduler goes: its last round takes what is in its inbox, in
+ *   order, and starts no step. A request after the stop is an error (an
+ *   assert), and so is a stream or a group still there.
  * - Threads: each public function names its thread on its first comment
  *   line. The owner's thread is the GUI thread. The audio thread calls only
  *   tick() and its group's transport and seek (TIOGroup), and never blocks.

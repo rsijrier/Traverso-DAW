@@ -146,9 +146,10 @@ static_assert(std::is_trivially_copyable_v<TRealTimeMessage>);
 // - wait_until_applied() and wait_until_delivered() return on events, with
 //   no timeout: an audio thread always runs (the Dummy driver, or the next
 //   driver during a switch).
-// - At stop() nothing posted to the audio thread is left unapplied (an
-//   assert). The owner's order: the device, the io scheduler, the
-//   messenger (~Traverso()).
+// - At stop() nothing posted to the audio thread is left unapplied, and
+//   every direct request to io was forwarded (asserts). The owner's order:
+//   the device, then the delivery (wait_until_delivered()), the io
+//   scheduler, the messenger (~Traverso()).
 class TRealTimeMessenger : public QObject
 {
     Q_OBJECT
