@@ -58,33 +58,3 @@ struct TMutationReply
                                  const std::function<bool(TAudioClip*)>& inGui,
                                  const std::function<TIOStream*(TAudioClip*)>& streamOf);
 };
-
-/// The decision of a move of clips to other tracks (TAudioClipGroup::
-/// move_to()): which clips leave and join which side of which track. A move
-/// uses no io: a clip keeps its stream. Pure, tested headless next to
-/// TMutationReply. The caller applies it in one transaction: one cycle sees
-/// a clip leave the old track and play on the new one.
-///
-/// The rules:
-/// - the GUI side moves for every clip that has a target track;
-/// - the schedule side moves only for a clip that is on its track's
-///   schedule side now; a clip whose stream still fills, or a take that
-///   records, joins the schedule side of the track that holds it when its
-///   answer comes: the new one.
-struct TTrackMove
-{
-    TClipsPerTrack guiLeave;
-    TClipsPerTrack guiJoin;
-    TClipsPerTrack scheduleLeave;
-    TClipsPerTrack scheduleJoin;
-
-    /// Returns what moves on which side of which track.
-    /// GUI thread.
-    /// @param clips the clips the user moves.
-    /// @param fromOf the clip's track now.
-    /// @param toOf the clip's target track; none when it stays.
-    /// @param scheduled whether the clip is on its track's schedule side now.
-    static TTrackMove plan(const QList<TAudioClip*>& clips, const std::function<TAudioTrack*(TAudioClip*)>& fromOf,
-                           const std::function<TAudioTrack*(TAudioClip*)>& toOf,
-                           const std::function<bool(TAudioClip*)>& scheduled);
-};

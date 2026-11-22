@@ -35,25 +35,3 @@ TMutationReply TMutationReply::decide(const TClipMutation& mutation, const std::
     }
     return reply;
 }
-
-TTrackMove TTrackMove::plan(const QList<TAudioClip*>& clips, const std::function<TAudioTrack*(TAudioClip*)>& fromOf,
-                            const std::function<TAudioTrack*(TAudioClip*)>& toOf,
-                            const std::function<bool(TAudioClip*)>& scheduled)
-{
-    TTrackMove move;
-    for (TAudioClip* clip : clips) {
-        TAudioTrack* to = toOf(clip);
-        if (to) {
-            TAudioTrack* from = fromOf(clip);
-            move.guiLeave[from].append(clip);
-            move.guiJoin[to].append(clip);
-            // Only what plays now moves along on the schedule side; the rest
-            // joins it in its own answer, on the track that holds it then
-            if (scheduled(clip)) {
-                move.scheduleLeave[from].append(clip);
-                move.scheduleJoin[to].append(clip);
-            }
-        }
-    }
-    return move;
-}

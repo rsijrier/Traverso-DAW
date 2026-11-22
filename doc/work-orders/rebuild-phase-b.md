@@ -68,7 +68,7 @@ The answer decides with `TMutationReply::decide()`, with the GUI as it is now an
 - **Io answers before the audio thread reads** (phase B note 8): the audio thread reaches a stream only through the schedule side, and only the add's answer puts it there.
 - **The clip no longer puts its reader into io:** io leaves `TAudioClip::attach_to_sheet()`; the clip still owns its reader, the mutation command decides when it goes into io. The removal in `~TAudioClip` stays the listed exception until T131. What is left of `attach_to_sheet()` (the waveform and its peak build, the history stack, the plugin session) goes later, not in phase B.
 - **Takes:** the GUI side at their start, the schedule side at `takeWritten`.
-- **A move to another track** is planned by `TTrackMove::plan()` and applied in one transaction, with no io.
+- **A move to another track** is one transaction with no io (`TAudioClipGroup::move_to()`): the GUI side moves, and the schedule side for a clip that is on it; a clip whose answer is pending joins the schedule side of the track that holds it when the answer comes.
 
 ## Principles
 
@@ -83,7 +83,7 @@ Added for phase B:
 
 1. **One place for every clip mutation** (decision 9): split, crop, external processing, import, delete, load, a copy, and their undo and redo are one line each, a `TClipMutation` into `TSheet::apply_clip_mutation()` (through the mutation command `TSheet::create_command_mutate_clips()`, or directly for the load).
 2. **The GUI owns the state; the schedule follows the answers.** No caller puts a clip into a schedule side.
-3. **Pure decisions are pure functions,** tested headless: `TMutationReply::decide()` and `TTrackMove::plan()` take the state as arguments, as `TIOPlanner` does.
+3. **Pure decisions are pure functions,** tested headless: `TMutationReply::decide()` takes the state as arguments, as `TIOPlanner` does.
 4. **The order is enforced by the code, not by a rule the caller keeps** (note 8).
 5. **What needs the real track and is not testable before T140** goes to Remon's runtime list, named in the report; it is not replaced by a stand-in test that tests the stand-in.
 
@@ -95,7 +95,7 @@ Added for phase B:
 
 ## Ask first, with options, advice and consequence
 
-As in phase A (threads, new types beyond `TClipMutation`, `TMutationReply`, `TTrackMove`, public API of a library, behaviour that changes, interim states, mechanism before searching the existing one). In particular:
+As in phase A (threads, new types beyond `TClipMutation`, `TMutationReply`, public API of a library, behaviour that changes, interim states, mechanism before searching the existing one). In particular:
 
 - **A removal in an io transaction** (decided, Remon 2026-11-22): `TIOTransaction::remove_stream()`, sent as a hop with `after_applied(std::move(...))`, one route for everything; the new public API of ioscheduler is accepted for this. It does not by itself close the fast undo of a removal (first question, 2).
 - **`attach_to_sheet()`** (phase B note 7; Remon 2026-11-22, after the inventory): io leaves it; the mutation command adds the readers. The rest of the function stays until later work.
@@ -137,13 +137,11 @@ After Remon's decisions on the first question. One commit per step; each stands 
 5. **The use cases, one line each,** moved one or a few per commit: import, delete, split, crop, external processing, MoveClip's copy (an add), and their undo and redo. Every one of them already reaches the route through the mutation command since step 4; this step makes each caller one `TClipMutation` line.
    - Note (Remon, 2026-11-22): `TAudioTrack::clip_position_changed()` checks `m_clips.contains(clip)` because a clip can point to a track it is not on: a split's halves get their track and placement before the mutation adds them, and a removed clip keeps its `m_track` (a clip on the undo stack; MoveClip's copies between the drop and the push). Once no clip changes its position while it points to a track it is not on, the check becomes an assert (`Q_ASSERT(m_clips.contains(clip))`); the assert on `clip->get_track() == this` does not cover it.
 6. **Takes:** the GUI side at their start, the schedule side at `takeWritten`. **Waits for the AudioClip refactor** (Remon, 2026-11-22, T204). The take's clip holds a reader from its start, with no file to read, because the clip is the only holder of the relation clip→source that the resources manager, its window and the save read back. Every way to build step 6 on that clip patched the legacy: recording checks in the sheet's route, take-only functions in the sheet, a length-0 rule. Built on the clip as it should be (a reader only once there is a file), step 6 needs no such check: no reader, no stream. Until then two interims stay, named in the code: `TSheet::stream_of()` leaves out a take that records or finishes, and `TRecordingSession::finish_take()` adds the reader directly, so a take plays from `take_written()` before io filled it (note 8's gap for takes). The inventory is in T204.
-7. **Move to another track:** `TTrackMove::plan()`, applied in one transaction, no io (Remon, 2026-11-22):
+7. **Move to another track:** one transaction, no io, in `TAudioClipGroup::move_to()` as it is since step 4; no class for it (Remon, 2026-11-22: a move is one transaction already; `TTrackMove` from the PoC is removed, it fixed nothing of the race below). The step is the existing problem (Remon, 2026-11-22):
    1. The race is not the move but `TAudioClip::process()` reading a GUI pointer on the real-time path: `m_track` at `TAudioClip.cpp:437`, `:513`, `:518`. Fixed by design, not by delaying `set_track()`. Then a move is: out of one schedule, into the other, one transaction.
    2. The bus is part of the call graph (decided 2026-11-14): the builder binds each step to its bus, and the step gets it as an explicit argument. Uniform signature, nothing new in `TProcessContext`, no clip context: `int TAudioClip::process(TProcessContext& context, AudioBus* out)`. Until the builder exists, `process_clips()` passes the track's process bus. The return value stays `int`; its meaning is a step 5 question.
    3. Everything else `process()` reads of the clip goes into its `ProcessView` (decided 2026-11-12): the reader, whether it is valid (today the plain bool `m_isReadSourceValid`), its channel count, and the output rate (today `:441`, written by a worker), unless the stream's rate always equals `context.get_sample_rate()` in that cycle; then it comes from the context. Republished where they change: `set_audio_source()`, `take_file_written()`, a seek with a new rate. The rule after step 7: what the audio thread reads of a clip is in its `ProcessView` or comes as an argument.
-   4. Open for Remon, at step 7: the mode (downmix a stereo clip on a mono track). It is routing, not clip state.
-      - a. In the `ProcessView` as an interim field, set where the clip joins a schedule or its track's channels change; its comment says it goes once the builder gives each track a bus with its own channel count. Advice: a.
-      - b. From the bus itself (a mono bus for a mono track): cleanest, but it makes the shared render bus a step 7 choice, which belongs to the step 5 session.
+   4. The mode (downmix a stereo clip on a mono track), routing, not clip state: in the `ProcessView` as an interim field, set where the clip joins a schedule or its track's channels change; its comment says it goes once the builder gives each track a bus with its own channel count (Remon, 2026-11-22: a; b, from the bus itself, would make the shared render bus a step 7 choice, which belongs to the step 5 session).
    5. Before code: every read in `process()` listed with its source (file and line) and where it goes (view, argument, or stays).
 8. **Note 8 enforced:** the audio thread reaches a stream only through the schedule side; `tests/streams/test_stream_rings.cpp` follows the program's route (its audio thread gets the stream from the add's answer).
 9. **Contracts:** thread lines on every public function on the path, the comments for borrowed pointers, "What callers may rely on" for the mutation route (every add of readers is a hop; a direct add brings the race back), the two sides and the pure decisions. New and touched headers in Doxygen-light.
@@ -162,7 +160,7 @@ As ctest cases where they need no real track; the race cases also under TSan.
 | A pure removal | the clip leaves in the caller's transaction; its stream leaves io after applied | ctest |
 | Fast undo of a removal | a pure removal, then its undo before the removal's hop reached io: the clip plays again with a ready stream, and no retired stream is ever read | ctest under TSan (scheduler + messenger) |
 | A removal with a reply, then an add that brings the stream back | the removal (with `after_io()`) retires the stream at once, a forwarded add brings it back new: the reply names it in finished, the stream is in io again and plays from its new fill; the caller deletes only what it did not add again (first real user: T131) | ctest (scheduler + messenger) |
-| Move to another track | one cycle sees it leave the old track and play on the new one; no io request | ctest (pure) |
+| Move to another track | one cycle sees it leave the old track and play on the new one; no io request; `process()` reads no `m_track` | Remon, runtime (T140); the reads by review of `process()` |
 | Note 8 | the audio thread never reads a stream io has not answered | ctest under TSan (`stream_rings` on the program's route) |
 | The seamless split while playing | no gap and no click at the split point | Remon, runtime (T140) |
 | Remove while rolling | the clip stops at once, nothing reads a removed stream | Remon, runtime (T140) |

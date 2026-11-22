@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of TMutationReply::decide(): the decision of a clip
-// mutation's answer, and of TTrackMove::plan(): what a mutation's answer and
-// a move decide, whatever the io scheduler does underneath.
+// mutation's answer, whatever the io scheduler does underneath.
 //
 // What it checks, as a table: the orderings of a mutation, its undo and redo
 // and their answers, each answer deciding on the GUI as it is when it runs
@@ -27,19 +26,12 @@
 //   - split, undo, redo, all before the answers: each answer takes out only
 //     what the GUI let go of when it runs;
 //   - undo of a split after its answer: old enters, left and right leave in
-//     the same answer (no gap).
-//
-// And TTrackMove::plan(), a move to another track:
-//   - a clip on the schedule side moves on both sides, in one plan (the
-//     caller applies it in one transaction: one cycle), with no io part;
-//   - a clip whose add's answer is still pending moves on the GUI side only;
-//     its answer then lets it enter (decide(): the new track holds it);
-//   - a take that records moves on the GUI side only; at takeWritten it joins
-//     the schedule side of the track that holds it then;
-//   - a clip without a target track stays.
+//     the same answer (no gap);
+//   - a clip moved to another track while its add's answer is pending: the
+//     answer lets it enter (the new track holds it).
 //
 // Not checked here: the real track, its schedule side and the transaction
-// (TSheet::create_command_mutate_clips(); T140, the core headless). The clips,
+// (TSheet::apply_clip_mutation(); T140, the core headless). The clips,
 // tracks and streams are opaque pointers: decide() reads none of them.
 
 #include "TClipMutation.h"
@@ -65,7 +57,6 @@ static char s_track[3];
 static TAudioClip* clip(int i) { return reinterpret_cast<TAudioClip*>(&s_clips[i]); }
 static TIOStream* stream(int i) { return reinterpret_cast<TIOStream*>(&s_streams[i]); }
 static TAudioTrack* const Track = reinterpret_cast<TAudioTrack*>(&s_track[0]);
-static TAudioTrack* const Other = reinterpret_cast<TAudioTrack*>(&s_track[1]);
 
 static TAudioClip* const Old = clip(0);
 static TAudioClip* const Left = clip(1);
@@ -200,41 +191,13 @@ int main()
     reply = answer(TClipMutation{{}, {{Track, {Old}}}}, {}, gui);
     check(reply.enter.isEmpty() && reply.leave == Clips{Old}, "a remove alone: the GUI let go, it leaves");
 
-    // Moves to another track (TTrackMove::plan()): from Track to Other. What
-    // is on the schedule side now: Added only
-    {
-        const QSet<TAudioClip*> scheduled{Added};
-        const auto from = [](TAudioClip*) { return Track; };
-        const auto toOther = [](TAudioClip* c) { return c == Old ? nullptr : Other; };
-        const auto isScheduled = [&scheduled](TAudioClip* c) { return scheduled.contains(c); };
-        using PerTrack = TClipsPerTrack;
-
-        // A clip that plays moves on both sides in one plan, no io
-        TTrackMove move = TTrackMove::plan({Added}, from, toOther, isScheduled);
-        check(move.guiLeave == PerTrack{{Track, {Added}}} && move.guiJoin == PerTrack{{Other, {Added}}}
-                  && move.scheduleLeave == PerTrack{{Track, {Added}}} && move.scheduleJoin == PerTrack{{Other, {Added}}},
-              "move a clip that plays: it leaves the old track's schedule side and joins the new one in one plan");
-
-        // A clip whose add's answer is pending: GUI side only; the answer then
-        // finds it in the new track's GUI and lets it enter
-        move = TTrackMove::plan({Left}, from, toOther, isScheduled);
-        check(move.guiJoin == PerTrack{{Other, {Left}}} && move.scheduleLeave.isEmpty() && move.scheduleJoin.isEmpty(),
-              "move a clip whose answer is pending: the GUI side only");
-        gui.holds = {Left};     // the new track holds it now
-        reply = answer(add({Left}), {stream_of(Left)}, gui);
-        check(reply.enter == Clips{Left}, "its pending answer lets it enter, on the track that holds it then");
-
-        // A take that records: on no schedule side; it moves on the GUI side
-        // only, and joins the new track's schedule side at takeWritten
-        move = TTrackMove::plan({Right}, from, toOther, isScheduled);
-        check(move.guiJoin == PerTrack{{Other, {Right}}} && move.scheduleJoin.isEmpty(),
-              "move a take that records: the GUI side only");
-
-        // No target track: it stays
-        move = TTrackMove::plan({Old}, from, toOther, isScheduled);
-        check(move.guiLeave.isEmpty() && move.guiJoin.isEmpty() && move.scheduleLeave.isEmpty() && move.scheduleJoin.isEmpty(),
-              "a clip without a target track stays");
-    }
+    // A clip moved to another track while its add's answer is pending
+    // (TAudioClipGroup::move_to() moves only the GUI side of a clip that is
+    // not on a schedule side): the answer finds the new track holding it and
+    // lets it enter there
+    gui.holds = {Left};
+    reply = answer(add({Left}), {stream_of(Left)}, gui);
+    check(reply.enter == Clips{Left}, "a clip moved while its answer is pending: it enters, on the track that holds it then");
 
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
