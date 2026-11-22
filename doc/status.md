@@ -2594,6 +2594,43 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     `post_rt_task()` asserts on it, so every poster is caught (`commit()`,
     `TSheet.cpp:902`, the JACK driver). Test: a post after the last
     `shutdown()` asserts.
+- **T199 Stall detection on the growing io queues** (low; Remon,
+  2026-11-22: not now, with the headroom indicator). Since every io request
+  and reply goes through the messenger, the growing queues can be watched
+  in one place. Per round of the delivery thread, per growing queue (the
+  requests to io, the replies from io, the scheduler's inbox): the fill
+  rising while its consumer stands still means the consumer stalled (io on
+  a hung NAS); the fill rising while the consumer advances slower than the
+  posts means a producer floods it (a runaway add, a programming error).
+  Log a warning and feed the disk indicator; no intervention. What to do
+  with the outcome, how to tell the user and how to show it come later.
+  - **What exists:** each growing queue counts its posts (`posted()`,
+    `TThreadQueue.h:188`) and has its fill (`size_approx()`, `:170`); what
+    the consumer took is posts minus fill, so no second counter is needed.
+    `high_water()` and the grown capacity are logged only at the stop, in a
+    debug build (`TRealTimeMessenger::log_measurement()`,
+    `TRealTimeMessenger.cpp:112`). The delivery round runs on every post
+    and at least every 50 ms (`:382`): a check there detects that an event
+    did not come, which CLAUDE.md allows. The disk indicator samples the
+    scheduler's meters with a display timer
+    (`SystemResources::update_status()`, `InfoWidgets.cpp:162`).
+  - **What it cannot see yet:**
+    - Two of the three queues have the delivery thread itself as their
+      consumer (`requests_to_io()`, `replies_from_io()`): it cannot see its
+      own stall, only a producer that floods.
+    - The scheduler's inbox is the queue where a stall means something.
+      The messenger knows no scheduler, but holds the inbox's address while
+      it delivers (`TIOAddressedRequest::destination`). Open: who measures
+      the inbox, the messenger in its round or the scheduler itself.
+    - A hung NAS does not grow the inbox: the scheduler thread never waits
+      for io, a hung step blocks one worker. The step load counts finished
+      steps only (`get_step_load()`, `TIOScheduler.h:301`), so it drops to
+      zero, and `lowest_buffer_fill()` reports 100 when no step reported
+      (`:305`): the disk indicator shows full buffers. Catching it needs a
+      new measure, a step in flight too long; the scheduler knows which
+      steps are in flight, not since when.
+  - Look at it during rebuild phase B when a change touches the io queues
+    or the meters, and update this task (Remon, 2026-11-22).
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
