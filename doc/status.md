@@ -2791,6 +2791,44 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     with the time from opening to first play: the load is one set with one
     answer, so nothing plays until every stream of the project is filled.
     If that time is too long, one set per track is the fallback (not now).
+- **T204 A take's clip holds a reader while it records** (Remon,
+  2026-11-22: belongs to the AudioClip refactor, which takes out of the clip
+  what is not its domain: sheet, track, recording, singletons; phase B step
+  6 waits for it).
+  - Why the clip has it: `giveSource` gives the take's clip its source at
+    the start (`TResourcesManager::set_source_for_clip()` ->
+    `TAudioClip::set_audio_source()`, which sets the reader and
+    `m_readSourceId` together, `TAudioClip.cpp:577-578`). The relation
+    clip->source lives only in the clip; the resources manager keeps no
+    table of it and reads it back from the clip. A clip without a source is
+    not counted, not shown and not saved as a clip of a file, so the take got
+    a reader as the carrier of its source id.
+  - No audio is read from it while the take records (`process()` does not
+    run: `is_playable()` is false). What is read of it then:
+    - the channel count, `TAudioClip::get_channel_count()`
+      (`TAudioClip.cpp:609`): the view's waveform rows;
+    - the bit depth and rate (`:709`, `:721`);
+    - the source id: `get_state()` (`:209`, a save while recording),
+      `TResourcesManager::mark_clip_added()` / `mark_clip_removed()` (the
+      count per source, `TResourcesManager.cpp:347`, `:365`), `get_clip()`
+      (`:296`), `ResourcesWidget::add_clip()` (`ResourcesWidget.cpp:315`,
+      returns without a source: the clip is not shown), `:386`;
+    - the file name, `AudioClipEditDialog.cpp:125`;
+    - the placement window, `update_read_source_window()` (`:350`);
+    - the blocking removal at the close, `~TAudioClip` (`:100`, T131).
+  - While it records these belong to the take and its recorder: the
+    channels to the input bus, the rate to the device, the file name to
+    `recorder->file_name()`, the source id to the take (`m_source`).
+  - The direction: the relation clip->source with the resources manager or
+    the take; the clip gets its reader once its file is written. Then the
+    reader joins io as a forward over the route and the take joins the
+    schedule side in io's answer (phase B step 6), with no recording check
+    in the sheet. The interims until then: `TSheet::stream_of()` and the
+    direct `add_stream()` in `TRecordingSession::finish_take()`.
+  - The design that was built and discarded (2026-11-22): a scheduling
+    service per end set, `TSheet::schedule_clips()`, a filter of running
+    takes in the route; every variant patched the clip that should not hold
+    a reader.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`

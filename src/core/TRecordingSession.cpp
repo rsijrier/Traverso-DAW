@@ -225,6 +225,9 @@ void TRecordingSession::finish_take(const TIOStream* writer)
             TLOG_E("recording", "{}: the recorded file cannot be read", finished->name().toStdString());
         }
     } else {
+        // Directly, not as a forward over the route, and the take plays
+        // from take_written() below before io filled its reader: until the
+        // take's clip gets its reader only once its file is written (T204)
         m_services.ioScheduler->add_stream(finished->source(), m_services.ioGroup);
     }
 
