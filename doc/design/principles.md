@@ -118,16 +118,35 @@ carrying the conditions it has handled.
   not hold returns there. The work comes after the last check, at the
   function's own level, and runs only when every condition holds:
 
-      // A track without clips has none to publish
-      if (clipsToAdd.isEmpty()) {
-          return 1;
+      // No clip joined: the schedule stays as it is
+      if (!changed) {
+          return;
       }
-      TRealTimeTransaction transaction;
-      apply_clip_mutation(clipsToAdd, {}, transaction);
+      clips_changed(transaction);
 
-  not the work nested inside `if (!clipsToAdd.isEmpty()) { ... }`.
+  not the work nested inside `if (changed) { ... }`.
 - A check whose failure still leaves something to do (a further check, a
   step that must run either way) does not return: a return there would be
   too early.
 - A precondition that a caller must never break is an assert, not a
   return (CLAUDE.md); the returns are for conditions of normal use.
+
+## Operations on one object take one route (Remon, 2026-11-22)
+
+What it is for: no race that waits for the right moment.
+
+- Operations on the same object take the same route: add and remove,
+  start and stop, open and close. One route is one FIFO from the sender to
+  the receiver, so they arrive in the order they were sent.
+- Different routes can reverse their order on arrival: what was sent
+  later can arrive first. Such a race needs a rare timing, so it shows
+  rarely, under load, and no test finds it by running.
+- The example is the fast undo of a removal in phase B: the removal went
+  as a forward (after the audio thread applied its transaction), the
+  undo's add went direct, and the add could overtake the removal, which
+  then took out the stream the add had just put back. The add as a forward
+  made the two symmetric: both pass the one FIFO from the audio thread to
+  the delivery thread.
+- Where two operations must take different routes, the second is sent
+  only after the first one's reply: then the cause orders them, not the
+  routes (`TIOScheduler::take_requests()`).

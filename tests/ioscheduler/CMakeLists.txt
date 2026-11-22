@@ -58,3 +58,8 @@ target_link_libraries(traverso_measure_idle_builds PRIVATE traverso_compiler_set
 add_executable(traverso_io_queues_test test_io_queues.cpp)
 target_link_libraries(traverso_io_queues_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME io_queues COMMAND traverso_io_queues_test)
+
+# A measurement, not part of ctest (T205): a writer added directly and
+# ended as a forward, the delivery thread held so the forward goes first.
+add_executable(traverso_measure_route_order EXCLUDE_FROM_ALL measure_route_order.cpp)
+target_link_libraries(traverso_measure_route_order PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudioruntime traversodsp traversosupport Qt6::Core)

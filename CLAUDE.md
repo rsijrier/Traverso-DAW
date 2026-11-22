@@ -69,6 +69,10 @@ decision log with a one-line reason.
   entry against the recorded design rules.
 - Every review checks the diff for timers, sleeps and wait loops, and
   names each one.
+- Every review checks that operations on the same object (add and
+  remove, start and stop, open and close) take the same route, or that the
+  second is sent only after the first one's reply
+  (doc/design/principles.md), and names each pair that does not.
 - Before a merge, Remon reads the decision log of the branch. List the
   new entries in the merge report.
 

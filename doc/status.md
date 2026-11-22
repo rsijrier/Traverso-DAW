@@ -2829,6 +2829,55 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     service per end set, `TSheet::schedule_clips()`, a filter of running
     takes in the route; every variant patched the clip that should not hold
     a reader.
+- **T205 A take's writer is added direct and ended as a forward** (found
+  2026-11-22 with the principle "operations on one object take one route",
+  `doc/design/principles.md`).
+  - The add of the takes' writers goes direct, at the end of its block in
+    `TRecordingSession::start()` (`TRecordingSession.cpp:48`); their end set
+    goes as a forward of the stop's transaction (`detach_takes()`). The add
+    has no reply the end waits for.
+  - The delivery thread takes the forwards before the direct requests in
+    each round (`TRealTimeMessenger::release_applied_events()`:
+    `deliver_from_audio_thread()`, then `deliver_to_io()`). If it does not
+    run between the start and the stop's forward, the end set reaches io
+    first: `take_ending()` skips a writer it does not have
+    (`TIOScheduler.cpp:422`), the set answers without it, the take never
+    finishes, and the add then registers the writer.
+  - Unlikely: the post of the add wakes the delivery thread at once, and a
+    stop comes at least one cycle later, at the user's pace. By
+    construction possible under load.
+  - Measured (2026-11-23, `tests/ioscheduler/measure_route_order.cpp`, not
+    in ctest): the delivery thread held in an afterApplied while the add
+    is posted and the end set's transaction is applied. The add direct: the
+    order reversed 10 of 10 runs (the reply names no writer in finished;
+    the writer is registered after it and never ends). The add as a
+    forward: 0 of 10 (the reply names the writer, it ended and left io).
+  - Not the fix: the add as a forward of the start's transaction. It works
+    only while the writers' rings are made on the GUI thread; once io gives
+    them (the memory pool, T152) a recorder would write a cycle before its
+    writer has rings (2026-11-23, discarded).
+  - The design (Remon, 2026-11-23): a take starts only when io is ready,
+    and the transport starts only when every writer is. In order: the
+    request for transport with recording; the takes made and their
+    writers to io as one set with `after_io()`; io gives their rings and
+    answers; in that answer one transaction puts every recorder in the
+    call graph and tells the audio thread it may record; the transport
+    starts right after, at the takes' location. The end set's forward can
+    only come after that answer: the cause orders add and end.
+  - Today (2026-11-23): with JACK as a slave the transport waits in
+    `TransportStarting` for `m_readyToRecord` (`TSheet.cpp:817-832`), but
+    `prepare_recording()` sets it when `TRecordingSession::start()`
+    returns (`TSheet.cpp:1097`): the writers are posted, not answered, and
+    the recorders join their tracks in the start's transaction. The other
+    drivers go to `TransportRolling` at once: `prepare_recording()` runs and
+    the transport rolls right after (`TSheet.cpp:846-850`), waiting for
+    nothing. `m_readyToRecord` and `m_prepareRecording` are plain bools
+    written on the GUI thread and read on the audio thread (`TSheet.h:249-250`).
+  - It belongs with the transport: the transport-state work
+    (`doc/design/transport-state.md`), not phase B.
+  - To check with the same principle: the blocking `remove_stream()` of
+    `~TAudioClip` (T131) and of `TRecordingSession::close()` (T177) against
+    forwards still under way at the close.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
