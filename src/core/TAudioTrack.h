@@ -88,13 +88,30 @@ public :
     // GUI thread. The recording stops: the recorder leaves the call graph,
     // from the cycle that applies the transaction
     void stop_take(TRealTimeTransaction& transaction);
-    // GUI thread. Clips leave and join the track in one transaction (a split,
-    // an undo, a move between tracks): both sides, the GUI side and the
-    // schedule side, and one new clip schedule. Precondition: at least one
-    // clip to add or to remove (an assert). The clips are borrowed: project
-    // lifetime (a clip is freed only when the project closes, until T131)
-    void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
-                             TRealTimeTransaction& transaction);
+    /// Clips leave and join the track's GUI side (a split, an undo, a move
+    /// between tracks). The schedule side follows separately
+    /// (add_to_schedule(), remove_from_schedule()).
+    /// GUI thread.
+    /// @param clipsToAdd borrowed: project lifetime (a clip is freed only
+    ///        when the project closes, until T131).
+    /// @param clipsToRemove borrowed, as clipsToAdd.
+    /// @pre At least one clip to add or to remove (asserts).
+    void apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove);
+    /// Clips join the schedule side: they play from the cycle that applies
+    /// transaction. One new clip schedule in transaction, however many clips
+    /// join; a clip already on it stays once. None joins: nothing changes.
+    /// GUI thread.
+    /// @param clips borrowed: project lifetime.
+    /// @pre The GUI side holds each clip (asserts).
+    void add_to_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction);
+    /// Clips leave the schedule side: none plays from the cycle that applies
+    /// transaction. One new clip schedule in transaction, however many clips
+    /// leave; a clip not on it is ignored. None leaves: nothing changes.
+    /// GUI thread.
+    void remove_from_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction);
+    /// Returns whether clip is on the schedule side.
+    /// GUI thread.
+    bool is_scheduled(const TAudioClip* clip) const;
 
     // GUI thread. Time searches on m_clips:
     //   get_clip_after():       the first clip that starts after pos
@@ -194,10 +211,6 @@ private:
     // in. The order is the order they came in; TClipSchedule::build() sorts.
     // Borrowed: project lifetime
     QList<TAudioClip*>                    m_scheduledClips;
-    // GUI thread. The schedule side changes, with one new clip schedule in
-    // transaction however many clips change; a clip is in it once
-    void add_to_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction);
-    void remove_from_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction);
     // Audio thread. The clip schedule: the clips that can play, made from
     // the schedule side when the transaction commits (build_rt_clip_schedule()). Made
     // once per transaction, however many clips change; the call graph is not

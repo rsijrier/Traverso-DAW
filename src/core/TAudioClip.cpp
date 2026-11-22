@@ -701,8 +701,8 @@ void TAudioClip::attach_to_sheet()
 //      thread, but we use m_track in ::process(). Could this result in an invalid pointer?
 void TAudioClip::set_track( TAudioTrack * track )
 {
-    // Only the pointer. The clip plays once the track has it in m_clips
-    // (TAudioTrack::apply_clip_mutation()). Mute and solo change no list:
+    // Only the pointer. The clip plays once the track has it on its schedule
+    // side (TAudioTrack::add_to_schedule()). Mute and solo change no list:
     // they set the node's gain target.
     m_track = track;
 }

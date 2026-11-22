@@ -1260,8 +1260,11 @@ QUndoCommand* TSheet::create_command_mutate_clips(const QList<TAudioClip*>& clip
             }
         }
 
+        // Both sides at once: io added the readers in attach_to_sheet()
         for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
-            it.key()->apply_clip_mutation(it.value().toAdd, it.value().toRemove, transaction);
+            it.key()->apply_clip_mutation(it.value().toAdd, it.value().toRemove);
+            it.key()->remove_from_schedule(it.value().toRemove, transaction);
+            it.key()->add_to_schedule(it.value().toAdd, transaction);
         }
 
         for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
@@ -1278,8 +1281,11 @@ QUndoCommand* TSheet::create_command_mutate_clips(const QList<TAudioClip*>& clip
             }
         }
 
+        // Both sides at once: io added the readers in attach_to_sheet()
         for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {
-            it.key()->apply_clip_mutation(it.value().toRemove, it.value().toAdd, transaction);
+            it.key()->apply_clip_mutation(it.value().toRemove, it.value().toAdd);
+            it.key()->remove_from_schedule(it.value().toAdd, transaction);
+            it.key()->add_to_schedule(it.value().toRemove, transaction);
         }
 
         for (auto it = mutationsPerTrack.begin(); it != mutationsPerTrack.end(); ++it) {

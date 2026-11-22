@@ -72,8 +72,15 @@ void TAudioClipGroup::move_to(int trackIndex, const TTimeRef &location)
         if (trackIndexDelta != 0) {
             TAudioTrack* track = clip->get_sheet()->get_audio_track_for_index(clip->get_track()->get_sort_index() + trackIndexDelta);
             if (track) {
-                clip->get_track()->apply_clip_mutation({}, {clip}, transaction);
-                track->apply_clip_mutation({clip}, {}, transaction);
+                // The schedule side moves only for a clip that is on it
+                TAudioTrack* from = clip->get_track();
+                const bool scheduled = from->is_scheduled(clip);
+                from->apply_clip_mutation({}, {clip});
+                track->apply_clip_mutation({clip}, {});
+                if (scheduled) {
+                    from->remove_from_schedule({clip}, transaction);
+                    track->add_to_schedule({clip}, transaction);
+                }
             }
         }
 

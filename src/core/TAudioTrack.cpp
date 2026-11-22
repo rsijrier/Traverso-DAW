@@ -175,9 +175,11 @@ int TAudioTrack::set_state( const QDomNode & node )
         return 1;
     }
 
-    // Loading a project, publish all clips of this track as one event
+    // Loading a project, publish all clips of this track as one event: both
+    // sides at once; io added the readers in attach_to_sheet() above
+    apply_clip_mutation(clipsToAdd, {});
     TRealTimeTransaction transaction;
-    apply_clip_mutation(clipsToAdd, {}, transaction);
+    add_to_schedule(clipsToAdd, transaction);
 
     return 1;
 }
@@ -455,8 +457,7 @@ int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
     return result;
 }
 
-void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove,
-                                      TRealTimeTransaction& transaction)
+void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, const QList<TAudioClip*>& clipsToRemove)
 {
     Q_ASSERT_X(!clipsToAdd.isEmpty() || !clipsToRemove.isEmpty(), "TAudioTrack::apply_clip_mutation",
                "a mutation without clips");
@@ -470,11 +471,6 @@ void TAudioTrack::apply_clip_mutation(const QList<TAudioClip*>& clipsToAdd, cons
         m_clips.insert(clip);
         emit audioClipAdded(clip);
     }
-
-    // The schedule side with them, in the same transaction: one new clip
-    // schedule for the whole mutation
-    remove_from_schedule(clipsToRemove, transaction);
-    add_to_schedule(clipsToAdd, transaction);
 }
 
 void TAudioTrack::add_to_schedule(const QList<TAudioClip*>& clips, TRealTimeTransaction& transaction)
@@ -503,6 +499,11 @@ void TAudioTrack::remove_from_schedule(const QList<TAudioClip*>& clips, TRealTim
         return;
     }
     clips_changed(transaction);
+}
+
+bool TAudioTrack::is_scheduled(const TAudioClip* clip) const
+{
+    return m_scheduledClips.contains(clip);
 }
 
 void TAudioTrack::build_process_callbacks(TRealTimeTransaction& transaction)

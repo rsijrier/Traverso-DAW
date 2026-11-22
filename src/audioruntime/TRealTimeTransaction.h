@@ -116,7 +116,7 @@ private:
  *
  *     {
  *         TRealTimeTransaction transaction;
- *         track->apply_clip_mutation(clipsToAdd, clipsToRemove, transaction);
+ *         track->add_to_schedule(clips, transaction);
  *     } // one message posted for everything changed above
  *
  * A transaction created while another one is open joins it, and only the
