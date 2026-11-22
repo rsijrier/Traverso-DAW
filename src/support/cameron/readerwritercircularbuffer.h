@@ -19,7 +19,11 @@
 #include "atomicops.h"
 
 #ifndef MOODYCAMEL_CACHE_LINE_SIZE
-#define MOODYCAMEL_CACHE_LINE_SIZE 64
+#if defined(__powerpc__) || defined(__powerpc64__) || defined(__ppc64__) || defined (__PPC64__) || defined(_ARCH_PPC64) || defined(_M_PPC)
+	#define MOODYCAMEL_CACHE_LINE_SIZE 128
+#else
+	#define MOODYCAMEL_CACHE_LINE_SIZE 64
+#endif
 #endif
 
 namespace moodycamel {
@@ -98,8 +102,8 @@ public:
 	// No exception guarantee (state will be corrupted) if constructor of T throws.
 	bool try_enqueue(T const& item)
 	{
-        if (!slots_->tryWait())
-            return false;
+		if (!slots_->tryWait())
+			return false;
 		inner_enqueue(item);
 		return true;
 	}
@@ -273,7 +277,7 @@ private:
 	{
 		std::size_t i = nextSlot++;
 		new (reinterpret_cast<T*>(data) + (i & mask)) T(std::forward<U>(item));
-        items->signal();
+		items->signal();
 	}
 
 	template<typename U>
