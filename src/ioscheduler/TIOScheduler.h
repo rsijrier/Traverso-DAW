@@ -128,7 +128,10 @@ public:
     // Any thread. Its inbox, for its measurement (TThreadQueue): read only
     const TIORequestQueue& requests_queue() const { return m_requests; }
     // GUI thread.
-    // Stops the scheduler thread and hands back the tasks that are left. The
+    // Stops the scheduler thread, whose last round takes what is in its
+    // inbox, and hands back the tasks that are left. Every request posted to
+    // it was delivered before (the owner waits: wait_until_delivered(),
+    // ~Traverso()); no request after the stop (an assert in post()). The
     // streams and groups must have been removed before (an assert)
     ~TIOScheduler();
 

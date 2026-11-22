@@ -114,31 +114,27 @@ TIOScheduler::~TIOScheduler()
 {
     PENTERDES;
 
-    // No new work: the scheduler thread wakes and ends, the steps that run
-    // end (they use the streams and tasks), then the tasks that are left go
-    // back to their owners
+    // No new work: the scheduler thread wakes, takes what is in its inbox
+    // in a last round (run()) and ends; the steps that run end (they use the
+    // streams and tasks), then the tasks go back to their owners. The owner
+    // waited until every request posted to it was delivered
+    // (wait_until_delivered(), ~Traverso()); a post after this is a broken
+    // precondition (post())
     m_stopRequested.store(true);
     if (m_thread) {
         m_wake.signal();
         m_thread->wait();
+    } else {
+        // No scheduler thread (a test): its last round here
+        take_requests();
     }
     m_pool.waitForDone();
-    // What is left in the inbox: no streams or groups (an assert), the tasks
-    // go back to their owners
-    bool streamsLeft = false;
-    bool groupsLeft = false;
-    TIORequest* left = nullptr;
-    while (m_requests.try_retrieve(left)) {
-        std::unique_ptr<TIORequest> owned(left);
-        streamsLeft = streamsLeft || !owned->request.added.empty();
-        groupsLeft = groupsLeft || owned->request.group;
-        if (owned->request.task) {
-            owned->request.task->retire();
-        }
-    }
-    Q_ASSERT_X(m_streams.empty() && !streamsLeft, "TIOScheduler", "streams are still registered");
+    // The last round took the inbox: nothing came after it
+    Q_ASSERT_X(m_requests.size_approx() == 0, "TIOScheduler", "a request came after the stop");
+    Q_ASSERT_X(m_streams.empty(), "TIOScheduler", "streams are still registered");
     Q_ASSERT_X(m_sets.empty(), "TIOScheduler", "a set still waits for streams");
-    Q_ASSERT_X(m_groups.empty() && !groupsLeft, "TIOScheduler", "groups are still registered");
+    Q_ASSERT_X(m_groups.empty(), "TIOScheduler", "groups are still registered");
+    // The tasks it had, also those its last round took
     for (const std::unique_ptr<TaskWork>& task : m_idleTasks) {
         task->task->retire();
     }
@@ -166,6 +162,13 @@ void TIOScheduler::run()
         // that came meanwhile are taken with it
         m_wake.wait_and_take_all();
         if (m_stopRequested.load()) {
+            // The last round: what is in the inbox is taken through the
+            // normal code, in order, and what the steps reported; no step
+            // starts. A stream added now gets no first seek, so its set is
+            // left (an assert in ~TIOScheduler(): an add at the end is the
+            // caller's error)
+            take_requests();
+            take_reports();
             break;
         }
         dispatch();
@@ -262,6 +265,7 @@ void TIOScheduler::post(TIORequest* request)
 {
     Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::post",
                "a request from another thread than the owner's: the queue to the messenger has one producer");
+    Q_ASSERT_X(!m_stopRequested.load(), "TIOScheduler::post", "a request after the scheduler's stop");
     // With its address: the messenger's delivery thread, io's one producer,
     // puts it into this scheduler's inbox. The queue grows: the GUI never
     // waits on it

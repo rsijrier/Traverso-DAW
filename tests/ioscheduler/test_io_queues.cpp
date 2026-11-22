@@ -69,6 +69,25 @@ private:
     TThreadWake& m_wake;
 };
 
+// A task that counts its steps and its hand-back: retire() comes once, after
+// its last step or when the scheduler goes (TIOIdleTask)
+class CountedTask final : public TIOIdleTask
+{
+public:
+    CountedTask(std::atomic<int>& ran, std::atomic<int>& retired) : m_ran(ran), m_retired(retired) {}
+
+    bool step() override
+    {
+        m_ran.fetch_add(1);
+        return false;
+    }
+    void retire() override { m_retired.fetch_add(1); }
+
+private:
+    std::atomic<int>& m_ran;
+    std::atomic<int>& m_retired;
+};
+
 // The io queues grow: what they grew to and their highest fill
 static void print_queue(const char* name, std::size_t capacity, std::size_t highWater)
 {
@@ -250,6 +269,45 @@ int main(int argc, char** argv)
         print_queue("io to delivery thread", tsmp().io_outbox().capacity(), tsmp().io_outbox().high_water());
         scheduler.remove_stream(&stream);
         scheduler.remove_group(&song);
+    }
+
+    // The end: a direct request posted just before the scheduler goes
+    // reaches it. The task is handed back once, after its step or by the
+    // last round; it is not lost
+    {
+        std::atomic<int> ran{0};
+        std::atomic<int> retired{0};
+        {
+            TestIOScheduler scheduler(2);
+            scheduler.start();
+            scheduler.add_idle_task(std::make_unique<CountedTask>(ran, retired));
+        }
+        check(retired.load() == 1 && ran.load() <= 1, "the end: a task posted just before reaches the scheduler, handed back once");
+    }
+
+    // The last round takes the inbox through the normal code, in order: an
+    // add and then a removal of one stream leave no stream, and the set is
+    // answered with nothing ready (the stream went before the answer). A
+    // scheduler without a thread, so no step runs and nothing takes the two
+    // requests before its destructor, whose last round it is; a writer (no
+    // song), so no group has to go before
+    {
+        FakeStream stream(false, 100);
+        QObject owner;
+        int answers = 0;
+        std::size_t ready = 1;
+        {
+            TestIOScheduler scheduler(2);
+            scheduler.set_output_sample_rate(48000);
+            scheduler.set_buffer_size(256);
+            scheduler.add_streams({&stream}, nullptr, &owner, [&](std::vector<TIOStream*> r) {
+                ++answers;
+                ready = r.size();
+            });
+            scheduler.remove_streams({&stream});
+        }
+        check(stream.m_retired.load() == 1 && stream.m_steps.load() == 0, "the last round: the stream added and removed went, no step");
+        check(wait_for_events([&] { return answers == 1; }) && ready == 0, "the last round: the set is answered, nothing ready");
     }
 
     if (failures > 0) {
