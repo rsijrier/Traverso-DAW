@@ -49,7 +49,7 @@ static void check(bool ok, const char* what)
 }
 
 // What one set's answer brought. The answer comes through the scheduler's
-// outbox, to this thread: it runs in TestIOScheduler::deliver()
+// replies from io, to this thread: it runs in TestIOScheduler::deliver()
 struct Answer
 {
     int count{0};

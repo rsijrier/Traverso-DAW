@@ -53,8 +53,8 @@ static void check(bool ok, const char* what)
     }
 }
 
-static_assert(std::is_convertible_v<TIOTransaction&&, TIOHandOver>, "an io transaction converts as an rvalue");
-static_assert(!std::is_convertible_v<TIOTransaction&, TIOHandOver>, "not as an lvalue: std::move() is written at the call");
+static_assert(std::is_convertible_v<TIOTransaction&&, TIOAddressedRequest>, "an io transaction converts as an rvalue");
+static_assert(!std::is_convertible_v<TIOTransaction&, TIOAddressedRequest>, "not as an lvalue: std::move() is written at the call");
 
 // The tests' way into the closed TRealTimeChange (TRealTimeTransaction.h)
 class TRealTimeChangeTestAccess : public TRealTimeChange
@@ -114,12 +114,12 @@ int main(int argc, char** argv)
     // As the application's owner makes them (Traverso): the messenger, the
     // scheduler on its queues, the audio device
     TRealTimeMessenger messenger;
-    TIOScheduler scheduler(messenger.io_hand_overs(), messenger.io_outbox(), 2);
+    TIOScheduler scheduler(messenger.requests_to_io(), messenger.replies_from_io(), 2);
     scheduler.set_output_sample_rate(48000);
     scheduler.set_buffer_size(256);
     scheduler.start();
     TAudioDevice device;
-    device.set_messenger_callback(messenger.take_cycle_callback());
+    device.set_apply_messages_callback(messenger.apply_messages_callback());
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");
     setup.set_sample_rate(48000);
@@ -136,7 +136,7 @@ int main(int argc, char** argv)
     {
         WatchedStream a;
         int replies = 0;
-        const uint64_t directBefore = messenger.io_hand_overs().posted();
+        const uint64_t directBefore = messenger.requests_to_io().posted();
         const uint64_t requestsBefore = scheduler.requests_queue().posted();
         {
             TRealTimeTransaction transaction;
@@ -149,7 +149,7 @@ int main(int argc, char** argv)
         }
         check(wait_for(app, [&] { return replies == 1; }), "order: the io transaction's reply arrives");
         check(a.appliedAtFirstStep.load() == 1, "order: io took the set only after the real-time transaction was applied");
-        check(messenger.io_hand_overs().posted() == directBefore && scheduler.requests_queue().posted() > requestsBefore,
+        check(messenger.requests_to_io().posted() == directBefore && scheduler.requests_queue().posted() > requestsBefore,
               "order: it came as a hop, not as a direct request");
         scheduler.remove_stream(&a.stream);
     }

@@ -58,12 +58,12 @@ Traverso::Traverso(int &argc, char **argv )
     // GUI and the audio thread, one more that idle work never takes (a
     // refill finds a thread at once), and the two the writers had in a
     // scheduler of their own
-    m_scheduler = std::make_unique<TIOScheduler>(m_messenger->io_hand_overs(), m_messenger->io_outbox(),
+    m_scheduler = std::make_unique<TIOScheduler>(m_messenger->requests_to_io(), m_messenger->replies_from_io(),
                                                  std::max(QThread::idealThreadCount() / 2, 1) + 1 + 2);
     m_audioDevice = std::make_unique<TAudioDevice>();
-    // The messenger's cycle callback, taken once: the device's audio thread
-    // applies what the GUI posted first in every cycle
-    m_audioDevice->set_messenger_callback(m_messenger->take_cycle_callback());
+    // Handed out once: the device's audio thread applies what the GUI posted
+    // first in every cycle
+    m_audioDevice->set_apply_messages_callback(m_messenger->apply_messages_callback());
     config().check_and_load_configuration();
     srand ( time(nullptr) );
 
@@ -96,7 +96,7 @@ Traverso::~Traverso()
     m_messenger->wait_until_applied();
     audiodevice().shutdown();
     // Every request to io is in its inbox before the scheduler goes: the
-    // delivery thread forwards the direct requests and the hops
+    // delivery thread delivers the direct requests and the hops
     m_messenger->wait_until_delivered();
     m_scheduler.reset();
     TLOG_I("app", "the messenger's delivery thread stops");

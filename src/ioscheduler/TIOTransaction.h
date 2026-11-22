@@ -47,7 +47,8 @@ struct TIOResult
 //
 //     transaction.after_applied(std::move(ioTransaction));
 //
-// There it becomes one request at once, on the GUI thread (TIOHandOver), and
+// There it becomes one request at once, on the GUI thread
+// (TIOAddressedRequest), and
 // the moved-from transaction sends nothing. An empty one sends nothing, so
 // the scheduler never gets an empty list, and its after_io() never runs.
 //
@@ -58,15 +59,16 @@ struct TIOResult
 //   so the caller keeps no table of what it asked.
 // - The transaction's life: made and filled on the GUI thread. At the end of
 //   its scope it sends its set there. Moved into after_applied(), it becomes
-//   one request there (TIOScheduler::wrap(), a TIOHandOver: the request and
-//   its scheduler's inbox) and the moved-from one is empty; the request
+//   one request there (TIOScheduler::wrap(), a TIOAddressedRequest: the
+//   request and its destination, the scheduler's inbox) and the moved-from
+//   one is empty; the request
 //   passes the audio thread as a pointer, inside the real-time transaction's
 //   batch; once the audio thread applied that batch, the delivery thread
 //   posts it into the inbox, and the scheduler frees it once it took it.
 // - The set's life and its reply: the scheduler owns the set while it runs
 //   and frees it once it answered. The answer (TIOReply, with the after_io()
-//   closure) goes through the outbox to the delivery thread, which posts it
-//   to the GUI thread as a queued call to the messenger. There the closure
+//   closure) goes through the replies from io to the delivery thread,
+//   which posts it to the GUI thread as a queued call to the messenger. There the closure
 //   runs, after a check that its owner is still there, and is destroyed; if
 //   the owner went, it does not run and is destroyed there too.
 // - A writer's failure closure (on_write_failure()) comes before any reply
@@ -120,7 +122,7 @@ public:
     // as one request here, on the GUI thread (TIOScheduler::wrap()). After it
     // this transaction is empty and sends nothing. An empty one gives no
     // request
-    operator TIOHandOver() &&;
+    operator TIOAddressedRequest() &&;
 
 private:
     TIOScheduler& m_scheduler;

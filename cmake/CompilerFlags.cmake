@@ -44,6 +44,9 @@ endif()
 # audio processing path is being marked; an error once it is clean.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(traverso_compiler_settings INTERFACE -Wfunction-effects)
+    # The /// comments (Doxygen): a @param that names no parameter, or a
+    # command in the wrong place, is a warning
+    target_compile_options(traverso_compiler_settings INTERFACE -Wdocumentation)
 endif()
 
 # RealtimeSanitizer (Clang 20 and later, development only): while a

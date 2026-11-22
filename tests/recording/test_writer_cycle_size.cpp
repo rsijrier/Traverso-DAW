@@ -146,7 +146,7 @@ struct Input
 
 // One take at the device's cycle, its writer's slots at SlotFrames. One
 // device for every case, switched to the case's cycle: the messenger's
-// cycle callback is taken once
+// apply-messages callback is handed out once
 static void record(QCoreApplication& app, TAudioDevice& device, const QString& dir, nframes_t cycle, const char* name)
 {
     std::printf("-- %s: cycles of %u frames, slots of %u\n", name, unsigned(cycle), unsigned(SlotFrames));
@@ -229,7 +229,7 @@ int main(int argc, char** argv)
     // The messenger first, as the application's owner makes it (Traverso)
     TRealTimeMessenger messenger;
     TAudioDevice device;
-    device.set_messenger_callback(messenger.take_cycle_callback());
+    device.set_apply_messages_callback(messenger.apply_messages_callback());
     QTemporaryDir dir;
     if (!dir.isValid()) {
         std::printf("no temporary directory\n");

@@ -147,7 +147,7 @@ int main(int argc, char** argv)
         check(writer.m_written.load() == 5 && writer.m_slots.load() == 0, "no tick: its ring is written to the end");
         // Out already: a removal returns at once and retires nothing more.
         // It returns once the scheduler took it, after every request and
-        // report before it: a second reply would be in the outbox by then
+        // report before it: a second reply would be in the replies from io by then
         scheduler.remove_stream(&writer);
         check(writer.m_retired.load() == 1, "no tick: retired once");
         scheduler.deliver();
@@ -231,14 +231,14 @@ int main(int argc, char** argv)
     // Empty is nothing
     {
         TestIOScheduler scheduler;
-        const uint64_t postsBefore = tsmp().io_hand_overs().posted();
+        const uint64_t postsBefore = tsmp().requests_to_io().posted();
         QObject owner;
         int replies = 0;
         {
             TIOTransaction transaction(scheduler);
             transaction.after_io(&owner, [&replies](const TIOResult&) { ++replies; });
         }
-        check(tsmp().io_hand_overs().posted() == postsBefore, "an empty end transaction sends nothing");
+        check(tsmp().requests_to_io().posted() == postsBefore, "an empty end transaction sends nothing");
         scheduler.dispatch();
         scheduler.deliver();
         check(replies == 0, "an empty end transaction has no reply");

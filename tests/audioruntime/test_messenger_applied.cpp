@@ -28,8 +28,8 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     TRealTimeMessenger messenger;
-    // The callback a device would get (TAudioDevice::set_messenger_callback())
-    const TMessengerCallBack messengerCallBack = messenger.take_cycle_callback();
+    // The callback a device would get (TAudioDevice::set_apply_messages_callback())
+    const TApplyMessagesCallBack applyMessagesCallBack = messenger.apply_messages_callback();
 
     // The watchdog: the deadline only says that the event did not come
     std::mutex mutex;
@@ -49,9 +49,9 @@ int main(int argc, char** argv)
     // first, the wait would return at once and test nothing). A delay in the
     // test only, to order the two threads; it looks for no state
     messenger.post_rt_task([]() T_REALTIME_SAFE { s_ran.fetch_add(1); });
-    std::thread audio([messengerCallBack]() {
+    std::thread audio([applyMessagesCallBack]() {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        messengerCallBack();
+        applyMessagesCallBack();
     });
     messenger.wait_until_applied();
     audio.join();

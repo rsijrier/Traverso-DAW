@@ -51,7 +51,7 @@ std::function<void(std::vector<TIOStream*> ready)> TIOTransaction::add_answer()
     };
 }
 
-TIOTransaction::operator TIOHandOver() &&
+TIOTransaction::operator TIOAddressedRequest() &&
 {
     if (!m_ending.empty()) {
         Q_ASSERT_X(m_afterIO, "TIOTransaction", "an end set without after_io(): its writers are never deleted");
@@ -62,7 +62,7 @@ TIOTransaction::operator TIOHandOver() &&
                                            });
     }
     if (m_streams.empty()) {
-        return TIOHandOver{};
+        return TIOAddressedRequest{};
     }
     std::function<void(std::vector<TIOStream*> ready)> answer = add_answer();
     QObject* owner = std::exchange(m_owner, nullptr);

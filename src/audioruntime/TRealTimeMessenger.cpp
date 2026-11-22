@@ -91,8 +91,8 @@ void TRealTimeMessenger::stop()
     // Every direct request went into its scheduler's inbox: the owner waited
     // for the delivery before the scheduler went (wait_until_delivered(),
     // ~Traverso()), and nobody posts after that
-    Q_ASSERT_X(m_forwardedHandOvers.load() == m_ioHandOvers.posted(), "TRealTimeMessenger::stop",
-               "direct requests to io not forwarded");
+    Q_ASSERT_X(m_deliveredToIO.load() == m_requestsToIO.posted(), "TRealTimeMessenger::stop",
+               "direct requests to io not delivered");
 
 #ifndef QT_NO_DEBUG
     log_measurement();
@@ -121,8 +121,8 @@ void TRealTimeMessenger::log_measurement() const
     const auto growing = [](const char* name, std::size_t grownTo, std::size_t highWater) {
         TLOG_I("mq", "queue {}: grown to {}, high water {}", name, grownTo, highWater);
     };
-    growing("GUI to delivery thread", m_ioHandOvers.capacity(), m_ioHandOvers.high_water());
-    growing("io to delivery thread", m_ioOutbox.capacity(), m_ioOutbox.high_water());
+    growing("GUI to delivery thread", m_requestsToIO.capacity(), m_requestsToIO.high_water());
+    growing("io to delivery thread", m_repliesFromIO.capacity(), m_repliesFromIO.high_water());
     const CycleMaxima maxima = cycle_maxima();
     TLOG_I("mq", "most in one cycle: {} messages, {} transactions, {} changes, {:.1f} us applying", maxima.messages,
            maxima.transactions, maxima.changes, double(maxima.applyNanoseconds) / 1000.0);
@@ -174,7 +174,7 @@ void TRealTimeMessenger::run_last_round()
     // Everything posted was applied before stop() (its precondition), and the
     // audio thread has ended: what it gave back is in the queue
     deliver_from_audio_thread();
-    forward_hand_overs();
+    deliver_to_io();
     deliver_from_io();
 }
 
@@ -320,12 +320,12 @@ void TRealTimeMessenger::wait_until_delivered()
     // posting (a driver that stopped) it would sleep to its 50 ms deadline
     // first
     const uint64_t target = m_pushedByAudioThread.load(std::memory_order_acquire);
-    const uint64_t ioTarget = m_ioOutbox.posted();
-    const uint64_t handOverTarget = m_ioHandOvers.posted();
+    const uint64_t fromIOTarget = m_repliesFromIO.posted();
+    const uint64_t toIOTarget = m_requestsToIO.posted();
     m_deliveryWake.signal();
     while (m_deliveredFromAudioThread.load(std::memory_order_acquire) < target
-           || m_deliveredFromIO.load(std::memory_order_acquire) < ioTarget
-           || m_forwardedHandOvers.load(std::memory_order_acquire) < handOverTarget) {
+           || m_deliveredFromIO.load(std::memory_order_acquire) < fromIOTarget
+           || m_deliveredToIO.load(std::memory_order_acquire) < toIOTarget) {
         m_deliveredWake.wait_and_take_all();
     }
 }
@@ -346,11 +346,11 @@ void TRealTimeMessenger::wait_until_applied()
     }
 }
 
-TMessengerCallBack TRealTimeMessenger::take_cycle_callback()
+TApplyMessagesCallBack TRealTimeMessenger::apply_messages_callback()
 {
-    Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::take_cycle_callback", "not on the GUI thread");
-    Q_ASSERT_X(m_cycleCallBack, "TRealTimeMessenger::take_cycle_callback", "the cycle callback was taken already");
-    return std::exchange(m_cycleCallBack, TMessengerCallBack{});
+    Q_ASSERT_X(TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::apply_messages_callback", "not on the GUI thread");
+    Q_ASSERT_X(m_applyMessagesCallBack, "TRealTimeMessenger::apply_messages_callback", "the apply-messages callback was handed out already");
+    return std::exchange(m_applyMessagesCallBack, TApplyMessagesCallBack{});
 }
 
 // One round of the delivery thread. The contract that makes the drain of the wake
@@ -370,7 +370,7 @@ void TRealTimeMessenger::release_applied_events()
                "TRealTimeMessenger::release_applied_events", "Runs in wrong thread");
 
     deliver_from_audio_thread();
-    forward_hand_overs();
+    deliver_to_io();
     deliver_from_io();
 
     // Sleeps until a post of the audio thread (every cycle: TAudioDevice::
@@ -394,7 +394,7 @@ void TRealTimeMessenger::deliver_from_io()
 {
     TIOReply reply;
     bool delivered = false;
-    while (m_ioOutbox.try_retrieve(reply)) {
+    while (m_repliesFromIO.try_retrieve(reply)) {
         // To the GUI thread, where the messenger lives: the work reads the GUI
         // there, and checks there whether its owner is still there. ready:
         // borrowed: until remove_stream(); finished: borrowed: out of io, the
@@ -414,21 +414,21 @@ void TRealTimeMessenger::deliver_from_io()
     }
 }
 
-void TRealTimeMessenger::forward_hand_overs()
+void TRealTimeMessenger::deliver_to_io()
 {
-    TIOHandOver handOver;
-    bool forwarded = false;
-    while (m_ioHandOvers.try_retrieve(handOver)) {
+    TIOAddressedRequest addressed;
+    bool delivered = false;
+    while (m_requestsToIO.try_retrieve(addressed)) {
         // Into its scheduler's inbox: this thread is its one producer, also of
         // the hops (deliver_from_audio_thread()); the post wakes the scheduler
-        handOver.inbox->post(std::move(handOver.request));
+        addressed.destination->post(std::move(addressed.request));
         // After the post: a wait_until_delivered() that sees the count finds
         // the request in the inbox
-        m_forwardedHandOvers.store(m_forwardedHandOvers.load(std::memory_order_relaxed) + 1, std::memory_order_release);
-        forwarded = true;
+        m_deliveredToIO.store(m_deliveredToIO.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        delivered = true;
     }
     // The waiter of wait_until_delivered(), once after the round
-    if (forwarded) {
+    if (delivered) {
         m_deliveredWake.signal();
     }
 }

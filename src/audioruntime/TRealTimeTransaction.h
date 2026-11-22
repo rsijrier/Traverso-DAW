@@ -194,7 +194,7 @@ public:
     // transaction is one request from here (wrapped on the GUI thread); the
     // delivery thread posts it into its scheduler's inbox, and the scheduler
     // frees it once taken. An empty io transaction is no hop
-    void after_applied(TIOHandOver handOver);
+    void after_applied(TIOAddressedRequest ioRequest);
     // To an owner: closure runs on the GUI thread, once, unless owner is gone
     // by then. owner: watched, not borrowed: a QPointer to it is made here,
     // on the GUI thread, and wraps the closure; the delivery thread posts the
@@ -217,11 +217,11 @@ private:
 
     TRealTimeTransaction* outermost();
 
-    // One hop of after_applied(): to io (handOver), or to an owner (closure,
+    // One hop of after_applied(): to io (ioRequest), or to an owner (closure,
     // wrapped with the owner's QPointer)
     struct AfterApplied
     {
-        TIOHandOver handOver;
+        TIOAddressedRequest ioRequest;
         std::function<void()> closure;
     };
 

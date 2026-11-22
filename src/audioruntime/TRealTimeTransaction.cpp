@@ -60,8 +60,8 @@ struct TRealTimeChangeBatch
     static void deliver(std::vector<TRealTimeTransaction::AfterApplied>& afterApplied)
     {
         for (TRealTimeTransaction::AfterApplied& next : afterApplied) {
-            if (next.handOver.request) {
-                next.handOver.inbox->post(std::move(next.handOver.request));
+            if (next.ioRequest.request) {
+                next.ioRequest.destination->post(std::move(next.ioRequest.request));
             } else {
                 QMetaObject::invokeMethod(&tsmp(), std::move(next.closure), Qt::QueuedConnection);
             }
@@ -161,14 +161,14 @@ void TRealTimeTransaction::withdraw(TRealTimePublishable* publishable)
     }
 }
 
-void TRealTimeTransaction::after_applied(TIOHandOver handOver)
+void TRealTimeTransaction::after_applied(TIOAddressedRequest ioRequest)
 {
     // Empty is nothing: an empty io transaction gives no request
-    if (!handOver.request) {
+    if (!ioRequest.request) {
         return;
     }
-    Q_ASSERT_X(handOver.inbox, "TRealTimeTransaction::after_applied", "a request without its inbox");
-    outermost()->m_afterApplied.push_back(AfterApplied{.handOver = handOver, .closure = {}});
+    Q_ASSERT_X(ioRequest.destination, "TRealTimeTransaction::after_applied", "a request without its inbox");
+    outermost()->m_afterApplied.push_back(AfterApplied{.ioRequest = ioRequest, .closure = {}});
 }
 
 void TRealTimeTransaction::after_applied(QObject* owner, std::function<void()> closure)
@@ -177,7 +177,7 @@ void TRealTimeTransaction::after_applied(QObject* owner, std::function<void()> c
     // The owner's QPointer is made here, on the GUI thread, and read there
     // when the closure runs: the delivery thread never touches the owner
     outermost()->m_afterApplied.push_back(AfterApplied{
-        .handOver = {},
+        .ioRequest = {},
         .closure = [guard = QPointer<QObject>(owner), closure = std::move(closure)]() {
             if (guard) {
                 closure();

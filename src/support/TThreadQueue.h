@@ -42,9 +42,9 @@
 // - try_post() and try_retrieve() never wait. They are real-time safe when moving
 //   a T is (a trivially copyable T, the compiler checks it): in the audio
 //   thread, try_retrieve() overwrites the caller's item, which must free nothing.
-//   On a path that is not real-time a T that owns memory is fine: the io
-//   scheduler's outbox carries TIOReply (a std::function and a vector) from
-//   the io thread to the delivery thread.
+//   On a path that is not real-time a T that owns memory is fine: the
+//   replies from io (TIOReplyQueue) carry TIOReply (a std::function and a
+//   vector) from the io thread to the delivery thread.
 // - A Growing queue may carry its consumer's wake (borrowed: one consumer
 //   sleeps on one wake for several sources); a successful post() signals
 //   it. The real-time queues have none: a Fixed queue cannot be given one.

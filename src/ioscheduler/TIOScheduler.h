@@ -123,12 +123,13 @@ class TIOScheduler : public QObject
 
 public:
     // GUI thread.
-    // handOvers, replies: borrowed: what it talks through (TIOMessages.h),
-    // the messenger's; they outlive the scheduler. Its direct requests go
-    // into handOvers, with its inbox as their address, and the messenger's
-    // delivery thread puts them there; that post wakes its thread. threads:
-    // the worker threads of its pool, at least two
-    TIOScheduler(TIOHandOverQueue& handOvers, TIOReplyQueue& replies, int threads = 2);
+    // requestsToIO, repliesFromIO: borrowed: the messenger's queues
+    // (TIOMessages.h); they outlive the scheduler. Its direct requests go
+    // into requestsToIO, with its inbox as their destination; the
+    // messenger's delivery thread puts them there, and that post wakes its
+    // thread. Its replies go into repliesFromIO. threads: the worker
+    // threads of its pool, at least two
+    TIOScheduler(TIOAddressedRequestQueue& requestsToIO, TIOReplyQueue& repliesFromIO, int threads = 2);
 
     // Any thread. Its inbox, for its measurement (TThreadQueue): read only
     const TIORequestQueue& requests_queue() const { return m_requests; }
@@ -233,7 +234,7 @@ public:
     // delivery thread posts it once the audio thread applied it. The writers'
     // rings and the context's QPointer are made here, on the GUI thread. The
     // request is the caller's until it is posted
-    TIOHandOver wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
+    TIOAddressedRequest wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context = nullptr,
                      std::function<void(std::vector<TIOStream*> ready)> work = {}, QObject* failureOwner = nullptr,
                      std::function<void(TIOStream* writer)> onWriteFailure = {});
 
@@ -260,7 +261,7 @@ public:
                     std::function<void(std::vector<TIOStream*> finished)> work);
     // GUI thread. The same set as end_inputs(), wrapped as a request and not
     // posted, as wrap() does for add_streams()
-    TIOHandOver wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
+    TIOAddressedRequest wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
                                 std::function<void(std::vector<TIOStream*> finished)> work);
 
     // GUI thread (the one producer of the messenger's queue for direct requests).
@@ -370,7 +371,7 @@ private:
         bool ending{false};
         // A writer's: what its owner does at its first write failure, made
         // on the GUI thread (it watches its owner), posted once
-        // (failureSent) through the outbox
+        // (failureSent) into the replies from io
         std::function<void(TIOStream* writer)> onWriteFailure{};
         bool failureSent{false};
         quint64 stepTick{~quint64(0)};  // the tick of its last refill step
@@ -460,14 +461,14 @@ private:
     // the inbox, which signals it
     TThreadWake m_wake;
     // Its inbox, its own: the messenger's delivery thread is the one
-    // producer (TIOHandOver carries its address), the scheduler thread the
-    // one consumer. 1024 before it first grows
+    // producer (TIOAddressedRequest carries it as its destination), the
+    // scheduler thread the one consumer. 1024 before it first grows
     TIORequestQueue m_requests{1024, &m_wake};
-    // What it talks through, borrowed (the constructor): the messenger's
-    // queue for the direct requests, from the GUI thread to its delivery
-    // thread, and the one for the sets' answers, to the delivery thread
-    TIOHandOverQueue& m_handOvers;
-    TIOReplyQueue& m_replies;
+    // The messenger's queues, borrowed (the constructor): the direct
+    // requests on their way to io, and the replies from io, both to the
+    // delivery thread
+    TIOAddressedRequestQueue& m_requestsToIO;
+    TIOReplyQueue& m_repliesFromIO;
     std::unique_ptr<QThread> m_thread;
     // The worker threads, of this scheduler alone
     QThreadPool m_pool;

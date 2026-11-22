@@ -3,7 +3,7 @@
 
 // Headless test of TRealTimeMessenger::wait_until_delivered() for io's
 // answers, without an audio device and without a scheduler: a test thread
-// plays io and posts answers (TIOReply) into the messenger's io outbox. Once
+// plays io and posts answers (TIOReply) into the messenger's replies from io. Once
 // wait_until_delivered() returns, every answer posted before it is a queued
 // call to the GUI thread, so the event processing that follows runs it.
 // - One answer: posted, then at once the wait and the event processing:
@@ -41,7 +41,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     TRealTimeMessenger messenger;
-    TIOReplyQueue& outbox = messenger.io_outbox();
+    TIOReplyQueue& repliesFromIO = messenger.replies_from_io();
 
     std::mutex mutex;
     std::condition_variable done;
@@ -62,7 +62,7 @@ int main(int argc, char** argv)
     };
 
     {
-        std::thread io([&] { outbox.post(answer()); });
+        std::thread io([&] { repliesFromIO.post(answer()); });
         io.join();
         messenger.wait_until_delivered();
         QCoreApplication::processEvents();
@@ -75,20 +75,20 @@ int main(int argc, char** argv)
         // The io thread tells the GUI thread of each batch it posted. The
         // counts before it starts: it posts at once
         TThreadWake batchPosted;
-        const uint64_t before = outbox.posted();
+        const uint64_t before = repliesFromIO.posted();
         const int ranBefore = ran;
         std::thread io([&] {
             for (int batch = 0; batch < Batches; ++batch) {
                 for (int i = 0; i < PerBatch; ++i) {
-                    outbox.post(answer());
+                    repliesFromIO.post(answer());
                 }
                 batchPosted.signal();
             }
         });
         bool always = true;
-        while (outbox.posted() - before < uint64_t(Batches * PerBatch)) {
+        while (repliesFromIO.posted() - before < uint64_t(Batches * PerBatch)) {
             batchPosted.wait_and_take_all();
-            const uint64_t posted = outbox.posted() - before;
+            const uint64_t posted = repliesFromIO.posted() - before;
             messenger.wait_until_delivered();
             QCoreApplication::processEvents();
             always = always && uint64_t(ran - ranBefore) >= posted;

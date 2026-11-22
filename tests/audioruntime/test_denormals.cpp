@@ -78,7 +78,7 @@ int main(int argc, char** argv)
     // The messenger first, as the application's owner makes it (Traverso)
     TRealTimeMessenger messenger;
     TAudioDevice device;
-    device.set_messenger_callback(messenger.take_cycle_callback());
+    device.set_apply_messages_callback(messenger.apply_messages_callback());
 
     std::printf("denormals on the audio threads: %s\n", TDenormals::mode_name());
 #if !defined(TEST_MXCSR)

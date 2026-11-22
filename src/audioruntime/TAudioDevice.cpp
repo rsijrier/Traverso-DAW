@@ -293,7 +293,7 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
     // processing, so the cycle sees the current clients and state. A
     // driver that just started then never processes a client whose removal
     // was posted before it started
-    m_messengerCallBack();
+    m_applyMessagesCallBack();
 
     // The sheets publish their transport position with this time
     m_processCallBackData.set_cycle_start_nanoseconds(TClock::now_nanoseconds());
@@ -349,14 +349,14 @@ void TAudioDevice::delay( float  )
 }
 
 
-void TAudioDevice::set_messenger_callback(TMessengerCallBack messengerCallBack)
+void TAudioDevice::set_apply_messages_callback(TApplyMessagesCallBack applyMessagesCallBack)
 {
-    Q_ASSERT_X(messengerCallBack, "TAudioDevice::set_messenger_callback", "an empty callback");
-    Q_ASSERT_X(!m_messengerCallBack, "TAudioDevice::set_messenger_callback", "set twice");
+    Q_ASSERT_X(applyMessagesCallBack, "TAudioDevice::set_apply_messages_callback", "an empty callback");
+    Q_ASSERT_X(!m_applyMessagesCallBack, "TAudioDevice::set_apply_messages_callback", "set twice");
     // Before the first set_parameters(): the start of every audio thread
     // orders this write before its reads
-    Q_ASSERT_X(!m_driver && !m_audioThread, "TAudioDevice::set_messenger_callback", "an audio thread may run");
-    m_messengerCallBack = messengerCallBack;
+    Q_ASSERT_X(!m_driver && !m_audioThread, "TAudioDevice::set_apply_messages_callback", "an audio thread may run");
+    m_applyMessagesCallBack = applyMessagesCallBack;
 }
 
 /**
@@ -371,7 +371,7 @@ void TAudioDevice::set_messenger_callback(TMessengerCallBack messengerCallBack)
 void TAudioDevice::set_parameters(TAudioDeviceSetup ads)
 {
     PENTER;
-    Q_ASSERT_X(m_messengerCallBack, "TAudioDevice::set_parameters", "no messenger callback (set_messenger_callback())");
+    Q_ASSERT_X(m_applyMessagesCallBack, "TAudioDevice::set_parameters", "no messenger callback (set_apply_messages_callback())");
 
     shutdown();
 

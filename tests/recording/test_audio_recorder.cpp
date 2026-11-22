@@ -258,7 +258,7 @@ int main(int argc, char** argv)
     TPeakCache::set_directory(dir.filePath(QStringLiteral("peaks")));
 
     TAudioDevice device;
-    device.set_messenger_callback(messenger.take_cycle_callback());
+    device.set_apply_messages_callback(messenger.apply_messages_callback());
     device.set_parameters(dummy_setup());
     check(device.get_buffer_size() == BufferSize, "the Dummy driver starts");
 

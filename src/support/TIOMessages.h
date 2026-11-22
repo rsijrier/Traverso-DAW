@@ -18,9 +18,10 @@
 // audioruntime (the messenger) and ioscheduler (the scheduler) see; neither
 // library links to the other. A queue belongs to its consumer, with the
 // consumer's wake: the scheduler owns its inbox (TIORequestQueue); the
-// messenger owns the queues its delivery thread empties, the one from the
-// GUI thread (TIOHandOverQueue) and io's answers (TIOReplyQueue). A request
-// carries its address, the inbox of its scheduler (TIOHandOver).
+// messenger owns the queues its delivery thread empties: the requests to
+// io (TIOAddressedRequestQueue) and the replies from io (TIOReplyQueue). A
+// request carries its destination, the inbox of its scheduler
+// (TIOAddressedRequest).
 
 class TIOStream;
 
@@ -33,7 +34,7 @@ struct TIORequest;
 // which brings it to the GUI thread. work runs there once with ready and
 // finished; it checks itself whether its owner is still there
 // (TIOScheduler::add_streams(), TIOScheduler::end_inputs()). It travels in
-// the messenger's TIOReplyQueue (io_outbox()); its post never waits
+// the messenger's replies from io (TIOReplyQueue); its post never waits
 struct TIOReply
 {
     std::function<void(std::vector<TIOStream*> ready, std::vector<TIOStream*> finished)> work;
@@ -45,8 +46,9 @@ struct TIOReply
 
 // The io scheduler's inbox: one growing queue of requests, owned by the
 // scheduler with the wake its thread sleeps on; a post signals the wake.
-// Its one producer is the messenger's delivery thread (TIOHandOver), the
-// scheduler thread its one consumer. A post never waits: a full queue grows
+// Its one producer is the messenger's delivery thread (TIOAddressedRequest),
+// the scheduler thread its one consumer. A post never waits: a full queue
+// grows
 using TIORequestQueue = TThreadQueue<TIORequest*, TQueueForm::Growing>;
 
 // The io scheduler's answers, from its thread (the one producer) to the
@@ -54,23 +56,25 @@ using TIORequestQueue = TThreadQueue<TIORequest*, TQueueForm::Growing>;
 // thread's wake; owned by the messenger
 using TIOReplyQueue = TThreadQueue<TIOReply, TQueueForm::Growing>;
 
-// A request with its address: the inbox of the scheduler it goes to. The
-// delivery thread posts the request there, the one producer of io's inbox:
+// A request with its destination: the inbox of the scheduler it goes to.
+// The delivery thread posts the request there, the one producer of io's
+// inbox:
 // - a hop of an io transaction handed to a real-time transaction
 //   (TRealTimeTransaction::after_applied(), TIOTransaction), wrapped on the
 //   GUI thread (TIOScheduler::wrap()), once the audio thread applied the
 //   real-time transaction;
 // - a direct request of the scheduler (TIOScheduler::post()), from the
-//   messenger's queue from the GUI thread (TIOHandOverQueue).
+//   messenger's requests to io (TIOAddressedRequestQueue).
 // The scheduler frees the request once it took it, as every request. An
 // empty io transaction gives none: request is nullptr, and it is no hop
-struct TIOHandOver
+struct TIOAddressedRequest
 {
-    TIORequestQueue* inbox{nullptr};  // borrowed: the scheduler's address; it outlives every request to it
-    TIORequest* request{nullptr};     // owned until posted, then the scheduler's
+    TIORequestQueue* destination{nullptr};  // borrowed: the scheduler's inbox; it outlives every request to it
+    TIORequest* request{nullptr};           // owned until posted, then the scheduler's
 };
 
-// The messenger's queue from the GUI thread to its delivery thread: the io
-// scheduler's direct requests, each with its address. It grows, and it
+// The messenger's requests to io, from the GUI thread to its delivery
+// thread: the io scheduler's direct requests, each with its destination. It
+// grows, and it
 // counts its posts (TThreadQueue::posted()) for wait_until_delivered()
-using TIOHandOverQueue = TThreadQueue<TIOHandOver, TQueueForm::Growing>;
+using TIOAddressedRequestQueue = TThreadQueue<TIOAddressedRequest, TQueueForm::Growing>;

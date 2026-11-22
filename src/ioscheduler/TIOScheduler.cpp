@@ -67,9 +67,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 // - owner thread (GUI): the constructor, start(), the destructor, every
 //   request (add_group(), remove_group(), add_stream(), remove_stream(),
 //   add_streams(), remove_streams(), add_idle_task()), the meters. It is the
-//   one producer of the GUI's inbox queue.
-// - delivery thread: the one producer of the
-//   second inbox queue, and the consumer of the answers' queue.
+//   one producer of the messenger's requests to io.
+// - delivery thread: the one producer of the inbox, and the consumer of
+//   the replies from io.
 // - any thread: the setters (atomics).
 // - scheduler thread: dispatch(); it alone has the streams, the tasks, the
 //   sets (a song's seek, an add_streams() call), the planner and what runs,
@@ -77,7 +77,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 // - worker threads: step() of one stream or one task, then the report.
 //
 // Hand-overs, five: the wake (a semaphore, the inbox's), the requests
-// (an inbox queue per producer, and the wake), the answers (their queue,
+// (the inbox, which signals the wake), the answers (the replies from io,
 // and the delivery thread's wake), a step to the pool
 // (QThreadPool::start()), and a step done (a lock, swapped out, and a wake).
 //
@@ -95,16 +95,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 std::atomic<quint64> TIOScheduler::s_handOverFence{0};
 
-// A request as it travels through an inbox queue (TIOMessages.h): allocated by
+// A request as it travels to the inbox (TIOMessages.h): allocated by
 // its producer (post()), deleted by the scheduler once taken
 struct TIORequest
 {
     TIOScheduler::Request request;
 };
 
-TIOScheduler::TIOScheduler(TIOHandOverQueue& handOvers, TIOReplyQueue& replies, int threads)
-    : m_handOvers(handOvers)
-    , m_replies(replies)
+TIOScheduler::TIOScheduler(TIOAddressedRequestQueue& requestsToIO, TIOReplyQueue& repliesFromIO, int threads)
+    : m_requestsToIO(requestsToIO)
+    , m_repliesFromIO(repliesFromIO)
     , m_lastStepLoadTime(TTimeRef::get_nanoseconds_since_epoch())
 {
     m_pool.setMaxThreadCount(std::max(threads, 2));
@@ -269,7 +269,7 @@ void TIOScheduler::post(TIORequest* request)
     // With its address: the messenger's delivery thread, io's one producer,
     // puts it into this scheduler's inbox. The queue grows: the GUI never
     // waits on it
-    m_handOvers.post(TIOHandOver{&m_requests, request});
+    m_requestsToIO.post(TIOAddressedRequest{&m_requests, request});
 }
 
 void TIOScheduler::take_added(Request& request)
@@ -429,8 +429,8 @@ void TIOScheduler::finish_sets()
             // To the delivery thread, which brings it to the GUI thread: it
             // reads the GUI when it runs. ready: borrowed: until
             // remove_stream(); finished: out of io, borrowed until their
-            // owner deletes them. The outbox grows: io never waits on it
-            m_replies.post(TIOReply{std::move(set->work), std::move(set->ready), std::move(set->finished)});
+            // owner deletes them. The queue grows: io never waits on it
+            m_repliesFromIO.post(TIOReply{std::move(set->work), std::move(set->ready), std::move(set->finished)});
         }
         // An add set without an answer (TIOTransaction without after_io):
         // done, nothing to send
@@ -515,11 +515,11 @@ void TIOScheduler::take_reports()
         // A writer's first write failure, to its owner: posted here, before
         // finish_sets() below posts an answer that names the writer in
         // finished (also when the failure is in its last step), so the
-        // writer is still there when the owner's closure runs (the outbox
-        // and the delivery keep the order)
+        // writer is still there when the owner's closure runs (the replies
+        // from io and the delivery keep the order)
         if (report.writeFailed && !work->failureSent && work->onWriteFailure) {
             work->failureSent = true;
-            m_replies.post(TIOReply{[failed = work->onWriteFailure, writer = work->stream](std::vector<TIOStream*>,
+            m_repliesFromIO.post(TIOReply{[failed = work->onWriteFailure, writer = work->stream](std::vector<TIOStream*>,
                                                                                           std::vector<TIOStream*>) {
                                        failed(writer);
                                    },
@@ -889,7 +889,7 @@ void TIOScheduler::add_streams(std::vector<TIOStream*> streams, TIOGroup* group,
     post(wrap(std::move(streams), group, context, std::move(work), failureOwner, std::move(onWriteFailure)).request);
 }
 
-TIOHandOver TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
+TIOAddressedRequest TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup* group, QObject* context,
                                std::function<void(std::vector<TIOStream*> ready)> work, QObject* failureOwner,
                                std::function<void(TIOStream* writer)> onWriteFailure)
 {
@@ -943,7 +943,7 @@ TIOHandOver TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup* group,
         request.added.push_back(added);
     }
     request.set = std::move(set);
-    return TIOHandOver{&m_requests, new TIORequest{std::move(request)}};
+    return TIOAddressedRequest{&m_requests, new TIORequest{std::move(request)}};
 }
 
 void TIOScheduler::end_inputs(std::vector<TIOStream*> writers, QObject* context,
@@ -954,7 +954,7 @@ void TIOScheduler::end_inputs(std::vector<TIOStream*> writers, QObject* context,
     post(wrap_end_inputs(std::move(writers), context, std::move(work)).request);
 }
 
-TIOHandOver TIOScheduler::wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
+TIOAddressedRequest TIOScheduler::wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
                                           std::function<void(std::vector<TIOStream*> finished)> work)
 {
     Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::wrap_end_inputs",
@@ -974,7 +974,7 @@ TIOHandOver TIOScheduler::wrap_end_inputs(std::vector<TIOStream*> writers, QObje
     Request request;
     request.ending = std::move(writers);
     request.set = std::move(set);
-    return TIOHandOver{&m_requests, new TIORequest{std::move(request)}};
+    return TIOAddressedRequest{&m_requests, new TIORequest{std::move(request)}};
 }
 
 void TIOScheduler::remove_stream(TIOStream* stream)

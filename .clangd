@@ -1,0 +1,5 @@
+# clangd (Qt Creator's code model): show the /// comments of a declaration
+# with their Doxygen commands (@param, @return, @pre) as sections in the
+# hover tooltip
+Documentation:
+  CommentFormat: Doxygen

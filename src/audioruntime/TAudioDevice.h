@@ -86,13 +86,13 @@ public:
     };
 
     // GUI thread, once, before the first set_parameters(), never while an
-    // audio thread runs: the messenger's callback
-    // (TRealTimeMessenger::take_cycle_callback()). run_cycle() calls it once
-    // per cycle, in the audio thread, first: after the cycle's flush-to-zero
-    // and number, before anything of the cycle is processed. It applies what
-    // the GUI posted
-    void set_messenger_callback(TMessengerCallBack messengerCallBack);
-    // GUI thread. The messenger's callback is set (set_messenger_callback()):
+    // audio thread runs: the callback that applies the messages the GUI
+    // posted to the audio thread (TRealTimeMessenger::apply_messages_callback()).
+    // run_cycle() calls it once per cycle, in the audio thread, first: after
+    // the cycle's flush-to-zero and number, before anything of the cycle is
+    // processed
+    void set_apply_messages_callback(TApplyMessagesCallBack applyMessagesCallBack);
+    // GUI thread. The apply-messages callback is set (set_apply_messages_callback()):
     // an assert
     void set_parameters(TAudioDeviceSetup ads);
     void set_free_wheeling(bool freeWheeling);
@@ -196,8 +196,8 @@ private:
 
     TProcessContext    m_processCallBackData;
     TTransportControl   m_transportControl;
-    // Set once, before the first audio thread starts (set_messenger_callback())
-    TMessengerCallBack m_messengerCallBack;
+    // Set once, before the first audio thread starts (set_apply_messages_callback())
+    TApplyMessagesCallBack m_applyMessagesCallBack;
 
     TAudioDeviceSetup   m_setup;
     TAudioDeviceSetup   m_fallBackSetup;

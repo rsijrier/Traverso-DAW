@@ -104,7 +104,7 @@ public:
 };
 
 // What one set's answer brought, read in the test's thread. The answer
-// comes through the scheduler's outbox: scheduler.deliver() runs it
+// comes through the replies from io: scheduler.deliver() runs it
 struct Answer
 {
     int count{0};

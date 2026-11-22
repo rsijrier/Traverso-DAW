@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// What it is for: the io scheduler's inbox and outbox, with real threads;
+// What it is for: the io scheduler's inbox and the replies from io, with real threads;
 // run it under TSan too.
 //   - Through the messenger's queues, as the application uses them: io is
 //     woken by a request without any audio tick; a set's answer reaches the
@@ -186,13 +186,13 @@ int main(int argc, char** argv)
             stream.m_wake = &stepped;
             auto owner = std::make_unique<QObject>();
             int count = 0;
-            const uint64_t answersBefore = tsmp().io_outbox().posted();
+            const uint64_t answersBefore = tsmp().replies_from_io().posted();
             scheduler.add_streams({&stream}, &song, owner.get(), [&count](std::vector<TIOStream*>) { ++count; });
             owner.reset();
             wait_until(scheduler, stepped, [&] { return stream.m_seeks.load() >= 1; });
             // The set is answered all the same: its queued call is the event
             // that ends this wait, and it runs and drops the answer
-            check(wait_for_events([&] { return tsmp().io_outbox().posted() > answersBefore; }),
+            check(wait_for_events([&] { return tsmp().replies_from_io().posted() > answersBefore; }),
                   "messenger: the set of a context that went is answered");
             scheduler.deliver();
             check(stream.m_seeks.load() >= 1, "messenger: the set of a context that went still fills");
@@ -201,12 +201,12 @@ int main(int argc, char** argv)
         }
 
         scheduler.remove_group(&song);
-        print_queue("GUI to delivery thread", messenger.io_hand_overs().capacity(), messenger.io_hand_overs().high_water());
+        print_queue("GUI to delivery thread", messenger.requests_to_io().capacity(), messenger.requests_to_io().high_water());
         print_queue("delivery thread to io", scheduler.requests_queue().capacity(), scheduler.requests_queue().high_water());
-        print_queue("io to delivery thread", messenger.io_outbox().capacity(), messenger.io_outbox().high_water());
+        print_queue("io to delivery thread", messenger.replies_from_io().capacity(), messenger.replies_from_io().high_water());
     }
 
-    // 1000 requests in a row through the messenger's inbox, in order, none
+    // 1000 requests in a row through the messenger to the inbox, in order, none
     // lost; the GUI never waits (the queue grows; its growth is tested in
     // test_thread_queue). Idle tasks: no answers, so no delivery needed
     {
@@ -266,7 +266,7 @@ int main(int argc, char** argv)
             inOrder = inOrder && answered[size_t(i)] == i;
         }
         check(inOrder, "finding 14: the answers in the order of the sets");
-        print_queue("io to delivery thread", tsmp().io_outbox().capacity(), tsmp().io_outbox().high_water());
+        print_queue("io to delivery thread", tsmp().replies_from_io().capacity(), tsmp().replies_from_io().high_water());
         scheduler.remove_stream(&stream);
         scheduler.remove_group(&song);
     }
