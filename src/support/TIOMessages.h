@@ -68,14 +68,14 @@ public:
     // GUI thread, the one producer of its queue. request: handed over
     void post_from_gui_thread(TIORequest* request) T_BLOCKING
     {
-        m_fromGuiThread.push_waiting(std::move(request));
+        m_fromGuiThread.post_waiting(std::move(request));
         m_wake.signal();
     }
     // The delivery thread, the one producer of its queue. request: handed
     // over
     void post_from_delivery_thread(TIORequest* request) T_BLOCKING
     {
-        m_fromDeliveryThread.push_waiting(std::move(request));
+        m_fromDeliveryThread.post_waiting(std::move(request));
         m_wake.signal();
     }
 
@@ -86,7 +86,7 @@ public:
     TIORequest* try_pop()
     {
         TIORequest* request = nullptr;
-        if (m_fromGuiThread.try_pop(request) || m_fromDeliveryThread.try_pop(request)) {
+        if (m_fromGuiThread.try_retrieve(request) || m_fromDeliveryThread.try_retrieve(request)) {
             return request;
         }
         return nullptr;
@@ -157,13 +157,13 @@ public:
     // The scheduler thread
     void post_reply(TIOReply&& reply) T_BLOCKING
     {
-        m_replies.push_waiting(std::move(reply));
+        m_replies.post_waiting(std::move(reply));
         m_deliveryWake.signal();
     }
 
     // The delivery thread. False when there is no answer: reply is left as
     // it was
-    bool retrieve_reply(TIOReply& reply) { return m_replies.try_pop(reply); }
+    bool retrieve_reply(TIOReply& reply) { return m_replies.try_retrieve(reply); }
 
     // Any thread. The measurement of the queue (TThreadQueue)
     std::size_t capacity() const { return m_replies.capacity(); }

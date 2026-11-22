@@ -35,10 +35,10 @@ struct Pair
 };
 
 // Real-time safe for a trivially copyable item, not for one that frees
-static_assert(noexcept(std::declval<TThreadQueue<int>&>().try_push(0)));
-static_assert(noexcept(std::declval<TThreadQueue<int>&>().try_pop(std::declval<int&>())));
-static_assert(!noexcept(std::declval<TThreadQueue<std::unique_ptr<int>>&>().try_push(std::unique_ptr<int>())));
-static_assert(!noexcept(std::declval<TThreadQueue<std::unique_ptr<int>>&>().try_pop(std::declval<std::unique_ptr<int>&>())));
+static_assert(noexcept(std::declval<TThreadQueue<int>&>().try_post(0)));
+static_assert(noexcept(std::declval<TThreadQueue<int>&>().try_retrieve(std::declval<int&>())));
+static_assert(!noexcept(std::declval<TThreadQueue<std::unique_ptr<int>>&>().try_post(std::unique_ptr<int>())));
+static_assert(!noexcept(std::declval<TThreadQueue<std::unique_ptr<int>>&>().try_retrieve(std::declval<std::unique_ptr<int>&>())));
 
 int main()
 {
@@ -47,27 +47,27 @@ int main()
     {
         TThreadQueue<int> queue(4);
         int item = 7;
-        check(!queue.try_pop(item) && item == 7, "empty: try_pop() takes nothing and leaves the item");
+        check(!queue.try_retrieve(item) && item == 7, "empty: try_retrieve() takes nothing and leaves the item");
         const auto start = std::chrono::steady_clock::now();
         check(!queue.pop_waiting_for(item, std::chrono::milliseconds(5)) && item == 7, "empty: the wait ends without an item");
         check(std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(4), "empty: the wait lasted until its deadline");
     }
 
-    // Full: try_push() says so, the item stays the caller's; one taken
+    // Full: try_post() says so, the item stays the caller's; one taken
     // makes room for one
     {
         TThreadQueue<std::unique_ptr<int>> queue(3);
         check(queue.capacity() >= 3, "full: the capacity holds at least what was asked");
         int pushed = 0;
-        while (queue.try_push(std::make_unique<int>(pushed))) {
+        while (queue.try_post(std::make_unique<int>(pushed))) {
             ++pushed;
         }
         check(pushed == int(queue.capacity()) && queue.size_approx() == queue.capacity(), "full: as many as its capacity");
         std::unique_ptr<int> refused = std::make_unique<int>(99);
-        check(!queue.try_push(std::move(refused)) && refused && *refused == 99, "full: try_push() refuses, the item stays the caller's");
+        check(!queue.try_post(std::move(refused)) && refused && *refused == 99, "full: try_post() refuses, the item stays the caller's");
         std::unique_ptr<int> first;
-        check(queue.try_pop(first) && first && *first == 0, "full: the first in comes out first");
-        check(queue.try_push(std::move(refused)), "full: one taken makes room for one");
+        check(queue.try_retrieve(first) && first && *first == 0, "full: the first in comes out first");
+        check(queue.try_post(std::move(refused)), "full: one taken makes room for one");
     }
 
     // Two threads, 200000 items: in the order pushed, none lost, none twice.
@@ -79,7 +79,7 @@ int main()
         std::atomic<std::int64_t> refusals{0};
         std::thread producer([&queue, &refusals] {
             for (std::int64_t i = 0; i < count; ++i) {
-                while (!queue.try_push(Pair{i, 2 * i})) {
+                while (!queue.try_post(Pair{i, 2 * i})) {
                     refusals.fetch_add(1, std::memory_order_relaxed);
                     std::this_thread::yield();
                 }
@@ -104,34 +104,34 @@ int main()
         check(expected == count, "two threads: every item came");
         check(inOrder, "two threads: in the order pushed");
         check(whole, "two threads: each item whole");
-        check(!queue.try_pop(extra), "two threads: none twice, none left");
+        check(!queue.try_retrieve(extra), "two threads: none twice, none left");
         std::printf("two threads: the producer found the queue full %lld times\n", static_cast<long long>(refusals.load()));
     }
 
-    // push_waiting(): the producer waits while the queue is full, until the
+    // post_waiting(): the producer waits while the queue is full, until the
     // consumer takes one
     {
         TThreadQueue<int> queue(1);
         int filled = 0;
-        while (queue.try_push(int(filled))) {
+        while (queue.try_post(int(filled))) {
             ++filled;
         }
         std::atomic<bool> pushed{false};
         std::thread producer([&queue, &pushed] {
-            queue.push_waiting(42);
+            queue.post_waiting(42);
             pushed.store(true);
         });
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        check(!pushed.load(), "push_waiting(): waits while full");
+        check(!pushed.load(), "post_waiting(): waits while full");
         int item = -1;
-        check(queue.try_pop(item) && item == 0, "push_waiting(): the consumer takes the first");
+        check(queue.try_retrieve(item) && item == 0, "post_waiting(): the consumer takes the first");
         producer.join();
-        check(pushed.load(), "push_waiting(): then the waiting push goes in");
+        check(pushed.load(), "post_waiting(): then the waiting push goes in");
         bool last = false;
-        while (queue.try_pop(item)) {
+        while (queue.try_retrieve(item)) {
             last = item == 42;
         }
-        check(last, "push_waiting(): its item comes last");
+        check(last, "post_waiting(): its item comes last");
     }
 
     // The measurement: the highest fill after a push, the failed and the
@@ -140,18 +140,18 @@ int main()
         TThreadQueue<int> queue(2);
         check(queue.high_water() == 0 && queue.failed_pushes() == 0 && queue.waited_pushes() == 0,
               "measurement: a new queue has none");
-        check(queue.try_push(1) && queue.high_water() == 1, "measurement: one pushed, the mark is 1");
-        check(queue.try_push(2) && queue.high_water() == 2, "measurement: two pushed, the mark is 2");
-        check(!queue.try_push(3) && queue.failed_pushes() == 1, "measurement: a push on a full queue counts as failed");
+        check(queue.try_post(1) && queue.high_water() == 1, "measurement: one pushed, the mark is 1");
+        check(queue.try_post(2) && queue.high_water() == 2, "measurement: two pushed, the mark is 2");
+        check(!queue.try_post(3) && queue.failed_pushes() == 1, "measurement: a push on a full queue counts as failed");
         int item = 0;
-        check(queue.try_pop(item) && queue.try_pop(item) && queue.high_water() == 2, "measurement: pops keep the mark");
-        check(queue.try_push(4) && queue.high_water() == 2 && queue.failed_pushes() == 1,
+        check(queue.try_retrieve(item) && queue.try_retrieve(item) && queue.high_water() == 2, "measurement: pops keep the mark");
+        check(queue.try_post(4) && queue.high_water() == 2 && queue.failed_pushes() == 1,
               "measurement: a later lower fill keeps the mark");
-        queue.push_waiting(5);
-        check(queue.waited_pushes() == 0, "measurement: a push_waiting() with room does not count as waiting");
-        std::thread producer([&queue] { queue.push_waiting(6); });
+        queue.post_waiting(5);
+        check(queue.waited_pushes() == 0, "measurement: a post_waiting() with room does not count as waiting");
+        std::thread producer([&queue] { queue.post_waiting(6); });
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        check(queue.try_pop(item), "measurement: the consumer makes room");
+        check(queue.try_retrieve(item), "measurement: the consumer makes room");
         producer.join();
         check(queue.waited_pushes() == 1 && queue.failed_pushes() == 1, "measurement: the push that waited counts once");
     }

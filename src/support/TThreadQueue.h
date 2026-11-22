@@ -27,13 +27,13 @@
 //   queue of its own. "The producer" is a role: the thread may change (a new
 //   audio driver brings a new audio thread), never two at a time.
 // - Fixed capacity, allocated in the constructor; nothing allocates after.
-// - try_push() and try_pop() never wait. They are real-time safe when moving
+// - try_post() and try_retrieve() never wait. They are real-time safe when moving
 //   a T is (a trivially copyable T, the compiler checks it): in the audio
-//   thread, try_pop() overwrites the caller's item, which must free nothing.
+//   thread, try_retrieve() overwrites the caller's item, which must free nothing.
 //   On a path that is not real-time a T that owns memory is fine: the io
 //   scheduler's outbox carries TIOReply (a std::function and a vector) from
 //   the io thread to the delivery thread.
-// - push_waiting() and pop_waiting_for() wait: never in the audio thread.
+// - post_waiting() and pop_waiting_for() wait: never in the audio thread.
 //
 // The measurement, its only logic of its own: the
 // highest fill seen after a push (high_water()), the pushes that found the
@@ -45,7 +45,12 @@
 // a queue whose consumer always waits on it).
 //
 // Not Qt: it builds and is tested without Qt.
-template <class T>
+//
+// The form of a queue (its template parameter): Fixed, the capacity given
+// at construction, allocated once
+enum class TQueueForm { Fixed };
+
+template <class T, TQueueForm Form = TQueueForm::Fixed>
 class TThreadQueue
 {
 public:
@@ -62,7 +67,7 @@ public:
     // caller's. Real-time safe by contract (no allocation, no wait; it wakes
     // the consumer's semaphore when that one sleeps) for a trivially
     // copyable T
-    bool try_push(T&& item) T_REALTIME_SAFE_IF(std::is_trivially_copyable_v<T>)
+    bool try_post(T&& item) T_REALTIME_SAFE_IF(std::is_trivially_copyable_v<T>)
     {
         bool pushed = false;
         T_REALTIME_SAFE_BY_CONTRACT(pushed = m_queue.try_enqueue(std::move(item));)
@@ -76,7 +81,7 @@ public:
 
     // The producer, never the audio thread. Waits while the queue is full
     // (counted once per push that had to wait)
-    void push_waiting(T&& item) T_BLOCKING
+    void post_waiting(T&& item) T_BLOCKING
     {
         // A failed try leaves the item as it was
         if (!m_queue.try_enqueue(std::move(item))) {
@@ -88,7 +93,7 @@ public:
 
     // The consumer. False when the queue is empty: item is left as it was.
     // Real-time safe by contract for a trivially copyable T
-    bool try_pop(T& item) T_REALTIME_SAFE_IF(std::is_trivially_copyable_v<T>)
+    bool try_retrieve(T& item) T_REALTIME_SAFE_IF(std::is_trivially_copyable_v<T>)
     {
         bool popped = false;
         T_REALTIME_SAFE_BY_CONTRACT(popped = m_queue.try_dequeue(item);)

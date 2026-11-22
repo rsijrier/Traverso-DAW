@@ -154,13 +154,13 @@ void TRealTimeMessenger::post_from_gui_thread(TRealTimeMessage &&message)
     Q_ASSERT_X(this->thread() == QThread::currentThread(), "TRealTimeMessenger::post_from_gui_thread",
                "a post from another thread than the GUI thread");
 
-    if (!m_postedFromGuiThreadQueue.try_push(std::move(message))) {
+    if (!m_postedFromGuiThreadQueue.try_post(std::move(message))) {
         // Producers should never wait: a full queue means too many messages are
         // posted, which should be made visible and optimized (counted:
         // failed_pushes() of the queue)
         TLOG_W("mq", "the queue to the audio thread is full ({} of {} messages), the GUI thread waits for the audio thread",
                m_postedFromGuiThreadQueue.size_approx(), m_postedFromGuiThreadQueue.capacity());
-        m_postedFromGuiThreadQueue.push_waiting(std::move(message));
+        m_postedFromGuiThreadQueue.post_waiting(std::move(message));
     }
     // The GUI thread is its only writer
     m_postedToAudioThread.store(m_postedToAudioThread.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
@@ -188,12 +188,12 @@ void TRealTimeMessenger::post_from_audio_thread(TRealTimeMessage &&message) T_RE
     Q_ASSERT_X(!TRealTimePublishable::is_gui_thread(), "TRealTimeMessenger::post_from_audio_thread",
                "a post from the GUI thread");
 
-    // Never a wait: a full queue drops the message and counts it. try_push()
+    // Never a wait: a full queue drops the message and counts it. try_post()
     // is real-time safe for a message (TThreadQueue): it moves the inline
     // closures; its own semaphore has no waiter (the delivery thread waits on
     // m_deliveryWake), so it is an atomic add
     // Its own posts may use the reserve; only a full queue drops one
-    if (m_fromAudioThreadQueue.try_push(std::move(message))) {
+    if (m_fromAudioThreadQueue.try_post(std::move(message))) {
         m_pushedByAudioThread.store(m_pushedByAudioThread.load(std::memory_order_relaxed) + 1, std::memory_order_release);
     } else {
         m_droppedMessages.fetch_add(1, std::memory_order_relaxed);
@@ -229,14 +229,14 @@ void TRealTimeMessenger::apply_posted_messages() T_REALTIME_SAFE
         T_REALTIME_SAFE_BY_CONTRACT(used = m_fromAudioThreadQueue.size_approx();)
         return m_fromAudioThreadQueue.capacity() - used > OwnPostsReserve;
     };
-    while (roomForReply() && m_postedFromGuiThreadQueue.try_pop(message)) {
+    while (roomForReply() && m_postedFromGuiThreadQueue.try_retrieve(message)) {
         ++messages;
         if (message.rtTask) {
             message.rtTask();
         }
 
         if (message.afterApplied) {
-            [[maybe_unused]] const bool pushed = m_fromAudioThreadQueue.try_push(std::move(message));
+            [[maybe_unused]] const bool pushed = m_fromAudioThreadQueue.try_post(std::move(message));
             Q_ASSERT_X(pushed, "TRealTimeMessenger::apply_posted_messages", "no room for a reply: it was looked for");
             m_pushedByAudioThread.store(m_pushedByAudioThread.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         }
@@ -284,7 +284,7 @@ void TRealTimeMessenger::deliver_from_audio_thread()
     // wait_until_delivered() that sees it sees the delivery done; its waiter
     // is woken once, after the round
     bool delivered = false;
-    while (m_fromAudioThreadQueue.try_pop(message)) {
+    while (m_fromAudioThreadQueue.try_retrieve(message)) {
         if (message.afterApplied) {
             if (message.context) {
                 QMetaObject::invokeMethod(message.context, [afterApplied = message.afterApplied]() mutable { afterApplied(); },
