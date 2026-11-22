@@ -4,10 +4,12 @@
 #pragma once
 
 #include "TRealTime.h"
+#include "TThreadWake.h"
 #include "cameron/readerwritercircularbuffer.h"
 #include "cameron/readerwriterqueue.h"
 
 #include <atomic>
+#include <cassert>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -43,6 +45,9 @@
 //   On a path that is not real-time a T that owns memory is fine: the io
 //   scheduler's outbox carries TIOReply (a std::function and a vector) from
 //   the io thread to the delivery thread.
+// - A Growing queue may carry its consumer's wake (borrowed: one consumer
+//   sleeps on one wake for several sources); a successful post() signals
+//   it. The real-time queues have none: a Fixed queue cannot be given one.
 // - post_waiting() and pop_waiting_for() wait: never in the audio thread.
 //   They, try_post(), failed_pushes() and waited_pushes() exist on Fixed
 //   only; post() on Growing only.
@@ -73,6 +78,16 @@ public:
     explicit TThreadQueue(std::size_t capacity)
         : m_queue(capacity)
     {
+    }
+
+    // Any thread, once. A Growing queue whose post() signals consumerWake.
+    // consumerWake: borrowed, not null; it outlives the queue
+    TThreadQueue(std::size_t capacity, TThreadWake* consumerWake)
+        requires(!IsFixed)
+        : m_queue(capacity)
+        , m_consumerWake(consumerWake)
+    {
+        assert(consumerWake && "TThreadQueue: a wake to signal");
     }
 
     TThreadQueue(const TThreadQueue&) = delete;
@@ -119,6 +134,10 @@ public:
             std::abort();
         }
         note_fill();
+        // After the post, so a woken consumer finds the item
+        if (m_consumerWake) {
+            m_consumerWake->signal();
+        }
     }
 
     // The consumer. False when the queue is empty: item is left as it was.
@@ -173,6 +192,8 @@ private:
     std::conditional_t<IsFixed, moodycamel::BlockingReaderWriterCircularBuffer<T>, moodycamel::ReaderWriterQueue<T>>
         m_queue;
     std::atomic<std::size_t> m_highWater{0};
+    // Growing only: the consumer's wake, nullptr when it has none
+    TThreadWake* m_consumerWake{nullptr};
     // Fixed only (the Growing form neither fails nor waits)
     std::atomic<std::uint64_t> m_failedPushes{0};
     std::atomic<std::uint64_t> m_waitedPushes{0};

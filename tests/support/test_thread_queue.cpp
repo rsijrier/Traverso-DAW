@@ -8,6 +8,7 @@
 // full, and each form has only its own names. No Qt. Run it under TSan too.
 
 #include "TThreadQueue.h"
+#include "TThreadWake.h"
 
 #include <atomic>
 #include <chrono>
@@ -55,6 +56,9 @@ static_assert(CanTryPost<FixedQueue> && !CanTryPost<GrowingQueue>);
 static_assert(CanPostWaiting<FixedQueue> && !CanPostWaiting<GrowingQueue>);
 static_assert(CountsFailedPushes<FixedQueue> && !CountsFailedPushes<GrowingQueue>);
 static_assert(CountsWaitedPushes<FixedQueue> && !CountsWaitedPushes<GrowingQueue>);
+// The consumer's wake: on the Growing form only
+static_assert(std::is_constructible_v<GrowingQueue, std::size_t, TThreadWake*>);
+static_assert(!std::is_constructible_v<FixedQueue, std::size_t, TThreadWake*>);
 
 int main()
 {
@@ -209,6 +213,53 @@ int main()
             inOrder = inOrder && queue.try_retrieve(item) && item && *item == i;
         }
         check(inOrder, "growing: items that own memory, from another thread, in order");
+    }
+
+    // The wake in the queue: a consumer that sleeps on its wake is woken by
+    // a post alone. The deadline only says that the wake did not come
+    {
+        TThreadWake wake;
+        GrowingQueue queue(4, &wake);
+        std::atomic<bool> woken{false};
+        int item = -1;
+        std::thread consumer([&] {
+            woken = wake.wait_for(std::chrono::seconds(5));
+            queue.try_retrieve(item);
+        });
+        // A delay in the test only, so the consumer sleeps before the post;
+        // it looks for no state
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        queue.post(7);
+        consumer.join();
+        check(woken.load(), "wake: a post alone wakes the consumer");
+        check(item == 7, "wake: the woken consumer finds the item");
+    }
+
+    // Growing, two threads at once: every post signals the wake, the consumer
+    // sleeps on it and takes what came, in order, none lost
+    {
+        TThreadWake wake;
+        GrowingQueue queue(4, &wake);
+        constexpr int Count = 20000;
+        std::thread producer([&queue] {
+            for (int i = 0; i < Count; ++i) {
+                queue.post(int(i));
+            }
+        });
+        int next = 0;
+        bool inOrder = true;
+        while (next < Count) {
+            if (wake.wait_and_take_all_for(std::chrono::seconds(5)) == 0) {
+                break;
+            }
+            int item = -1;
+            while (queue.try_retrieve(item)) {
+                inOrder = inOrder && item == next;
+                ++next;
+            }
+        }
+        producer.join();
+        check(next == Count && inOrder, "wake: two threads, every item in order, woken by the posts");
     }
 
     if (failures > 0) {
