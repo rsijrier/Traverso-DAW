@@ -1,0 +1,150 @@
+# Work order: rebuild phase B, the atomic add
+
+Nov 22, 2026 · concept by the agent; Remon's answers of 2026-11-22 are in.
+
+## Before you start
+
+Read first: `CLAUDE.md`, `doc/decisions.md`, `doc/design/principles.md`, the work orders `rebuild-decisions.md` (design decisions 1–10, phase B, research questions), `rebuild-phase-a.md`, `io-queues.md` and `io-route.md`, and the contracts phase A left in `TIOScheduler.h`, `TIOTransaction.h`, `TRealTimeTransaction.h` and `TRealTimeMessenger.h`.
+
+- **Branch:** phase A goes into `audio-recorder` first, as `rebuild-decisions.md` says; `rebuild/phase-b` branches from `audio-recorder` after that merge, in its own worktree (Remon, 2026-11-22).
+- **What phase B is:** the atomic add on the foundation of phase A. A clip that joins a track plays from the cycle its stream is ready, never earlier, and every clip mutation goes through one place. T140 (the real track and clip headless in a test) comes after phase B (Remon, 2026-11-22): the cases that need the real track are runtime tests for Remon until then.
+- **The reference:** the PoC `poc/atomic-add` at `071b6138`: `TClipMutation.h/.cpp` (`TClipMutation`, `TMutationReply::decide`, `TTrackMove::plan`), `TSheet::apply_clip_mutation()` and its answer, the two sides of `TAudioTrack`, `tests/core/test_clip_mutation.cpp`. Its core diff against 88cec204 is about 680 lines added in 20 files. Read it for the rules and the pure decisions; do not copy its route: the PoC calls `add_streams()` with a closure, phase B uses `TIOTransaction`, `after_applied()` and `after_io()`.
+- **Commits:** one per step, each built with Clang, ctest green. A commit needs Remon's "akkoord diff" on that step's diff.
+- **One heavy job at a time. No push.**
+- **When it is done:** every step below is committed, the tests of the last section pass, the race cases also under TSan (only `race:queued_activate`), and Remon's runtime list is done.
+
+## End design
+
+Every clip mutation is one line at its caller; the route is written once, in `TSheet::apply_clip_mutation()`. The example is a split:
+
+```cpp
+// GUI thread. The split: one clip leaves, two join, as one mutation
+TClipMutation split;
+split.toRemove[track] = {original};
+split.toAdd[track] = {left, right};
+TRealTimeTransaction transaction;
+sheet->apply_clip_mutation(split, transaction);
+```
+
+and inside:
+
+```cpp
+// gui -> io -> gui -> rt (an add); gui -> rt -> io (a pure removal)
+void TSheet::apply_clip_mutation(const TClipMutation& mutation, TRealTimeTransaction& transaction)
+{
+    apply_to_gui(mutation);                                   // gui: the truth changes now
+    const TClipMutation scheduled = schedulable(mutation);    // a running take joins at takeWritten
+    if (scheduled.toAdd.isEmpty()) {
+        leave_schedule(not_in_gui(mutation.toRemove), transaction);   // rt now, io after applied
+        return;
+    }
+    TIOTransaction fill(*m_ioScheduler, &m_ioGroup);
+    for (TIOStream* stream : streams_of(scheduled.toAdd)) {
+        fill.add_stream(stream);
+    }
+    fill.after_io(this, [this, scheduled](const TIOResult& result) {   // io -> gui, one reply
+        answer_clip_mutation(scheduled, result.ready);                 // a named function
+    });
+}   // fill sends its set here, at the end of its scope
+```
+
+- **Two sides per track:** `m_clips` is the GUI's truth; `m_scheduledClips` is what the clip schedule is made from. A clip enters the schedule side only in the answer of its stream's add (rule 1), or by a move of a clip that is on a schedule side already.
+- **The answer reads the GUI as it is when it runs** (rule 3): `TMutationReply::decide()` lets a clip enter only if the GUI still holds it, and lets a clip leave only if the GUI no longer holds it.
+- **One transaction per answer:** the clips that enter and those that leave change in one cycle; a split sounds seamless.
+- **A pure removal** leaves the schedule in the caller's transaction; its streams leave io after the audio thread let go of them.
+- **Io answers before the audio thread reads** (phase B note 8): the audio thread reaches a stream only through the schedule side, and only the add's answer puts it there.
+- **Takes:** the GUI side at their start, the schedule side at `takeWritten`.
+- **A move to another track** is planned by `TTrackMove::plan()` and applied in one transaction, with no io.
+
+## Principles
+
+Phase A's principles hold (the route at the caller, one destination per hop, the reply brings the request back, every crossing through the messenger, one SPSC queue per pair, one level of nesting, empty is nothing, a precondition is an assert). "Every crossing through the messenger", sharpened (Remon, 2026-11-22):
+
+- **A letter** (it has content, each one counts, its order matters, it passes ownership) goes through the messenger.
+- **A wake** (a `TThreadWake`, for example `tick()`) may be rung directly.
+- **A notice board** (atomics where the latest value counts, for example `TIOGroup`'s transport and seek) may be read directly.
+- Do not reroute wakes or atomics through the messenger.
+
+Added for phase B:
+
+1. **One place for every clip mutation** (decision 9): split, crop, external processing, import, delete, load and their undo and redo are one line each, a `TClipMutation` into `apply_clip_mutation()`.
+2. **The GUI owns the state; the schedule follows the answers.** No caller puts a clip into a schedule side.
+3. **Pure decisions are pure functions,** tested headless: `TMutationReply::decide()` and `TTrackMove::plan()` take the state as arguments, as `TIOPlanner` does.
+4. **The order is enforced by the code, not by a rule the caller keeps** (note 8).
+5. **What needs the real track and is not testable before T140** goes to Remon's runtime list, named in the report; it is not replaced by a stand-in test that tests the stand-in.
+
+## Mechanical: do it yourself
+
+- Moving each caller of the old add and remove paths to a `TClipMutation`, once the inventory (first question) puts it in a class Remon accepted.
+- Includes, forward declarations, compiler-guided call-site changes.
+- Each choice of yours in `doc/decisions.md`, one line with its reason.
+
+## Ask first, with options, advice and consequence
+
+As in phase A (threads, new types beyond `TClipMutation`, `TMutationReply`, `TTrackMove`, public API of a library, behaviour that changes, interim states, mechanism before searching the existing one). In particular:
+
+- **A removal in an io transaction** (decided, Remon 2026-11-22): `TIOTransaction::remove_stream()`, sent as a hop with `after_applied(std::move(...))`, one route for everything; the new public API of ioscheduler is accepted for this. It does not by itself close the fast undo of a removal (first question, 2).
+- **`attach_to_sheet()`** (phase B note 7; Remon 2026-11-22: decided after the inventory): today the clip puts its own reader into io there (`TAudioClip.cpp:683`). In the end design the clip does not know the sheet or io. The inventory says whether the design removes it, or it is a leftover to name.
+- **A clip without a valid reader** (decided, Remon 2026-11-22): the PoC's rule stays: it has no stream and enters the schedule at once. A missing file is normal use, not an assert. Confirm it against the inventory and record it in `doc/decisions.md`.
+
+## First question: research only, no code
+
+Report at most five lines on top, details in `reports/rebuild-phase-b-<date>.md`.
+
+1. **Every place a clip joins or leaves a track** on `rebuild/phase-a`: file and line, what it does to the GUI side, the schedule and io today. Classes: (a) becomes one `TClipMutation` line; (b) a take (GUI side at start, schedule at `takeWritten`); (c) a move (`TTrackMove`); (d) fits none: Remon decides each.
+2. **The research questions of `rebuild-decisions.md`,** each answered with a test or a list: rule 2 in io through the add generation; is `after_io` optional, per use case; one reply per set or per writer when takes stop; macro commands (a real CommandGroup or hold that removes clips in two children, or none).
+   - **Rule 2 starts from the fast undo of a removal** (Remon, 2026-11-22): a pure removal, then its undo before the removal's hop reached io. The undo's add is a direct request and can overtake the remove hop, which waits for the audio thread to apply its transaction. `take_added()` covers remove-then-add only (it cancels a removal that waits); `take_leaving()` then retires the stream of a pending set. Say whether `decide()` must also require the stream in `result.ready`, and whether the add generation in io closes it. Option (a) of the removal route does not close this by itself.
+   - **Research first the third way** (Remon, 2026-11-22): the add of an undo also sent as a hop (`after_applied()` on its transaction), so it follows the remove hop through the one FIFO from the audio thread to the delivery thread. Compare the three: `ready` alone, the add generation, the add as a hop. The hop is preferred if it covers the cases (it adds no state); the generation is the fallback. Report its cost: the extra cycle per add, measured on a project load.
+3. **What the audio thread reads of a clip today** before io answered its add (the cases note 8 closes), as a list with file and line.
+4. **The PoC's findings** (uninitialised members in `TBufferedAudioStream`, `TAudioClipManager` with lists, the N² cases): still there on `rebuild/phase-a`, file and line, or gone.
+5. **Which cases need T140,** and which can be tested now with the scheduler, the messenger and pure functions.
+6. **Anything that contradicts the end design.** List it, do not resolve it.
+
+## Steps
+
+After Remon's decisions on the first question. One commit per step; each stands on a tested layer below.
+
+1. **The clip-level tests that run without the real track:** the pure decisions (`TMutationReply::decide`, `TTrackMove::plan`) with the PoC's cases (fast undo, undo then redo, a split undone before the reply, a removal of the new clips before the answer). Marked expected to fail until the step that builds them.
+2. **`TClipMutation`, `TMutationReply`, `TTrackMove`,** rebuilt from the PoC as pure types in core, with their tests green.
+3. **Two sides per track:** `m_scheduledClips` next to `m_clips`; the clip schedule is built from the schedule side. An empty list becomes an assert once every caller is checked.
+4. **`apply_clip_mutation()`** on the phase A route (`TIOTransaction`, `after_io()`, one transaction per answer), and the removal route as Remon decides it (ask first, above).
+5. **The use cases, one line each,** moved one or a few per commit: load, import, delete, split, crop, external processing, and their undo and redo.
+6. **Takes:** the GUI side at their start, the schedule side at `takeWritten`.
+7. **Move to another track:** `TTrackMove::plan()`, applied in one transaction, no io.
+8. **Note 8 enforced:** the audio thread reaches a stream only through the schedule side; `tests/streams/test_stream_rings.cpp` follows the program's route (its audio thread gets the stream from the add's answer).
+9. **Contracts:** thread lines on every public function on the path, the comments for borrowed pointers, "What callers may rely on" for `apply_clip_mutation()`, the two sides and the pure decisions. New and touched headers in Doxygen-light.
+10. **The PoC's findings** that the first question confirms, each its own commit or a T task, as Remon decides.
+
+## Tests
+
+As ctest cases where they need no real track; the race cases also under TSan.
+
+| Case | Passes when | Where |
+| --- | --- | --- |
+| Fast undo of an add | the clip never enters the schedule; its stream leaves io | ctest (pure + scheduler) |
+| Undo then redo before the answer | the clip enters once, when its stream is ready | ctest |
+| A split undone before the answer | the original stays; the two halves never enter | ctest |
+| One set in one cycle | every clip of one mutation enters in the same cycle | ctest (scheduler + messenger) |
+| A pure removal | the clip leaves in the caller's transaction; its stream leaves io after applied | ctest |
+| Fast undo of a removal | a pure removal, then its undo before the removal's hop reached io: the clip plays again with a ready stream, and no retired stream is ever read | ctest under TSan (scheduler + messenger) |
+| Move to another track | one cycle sees it leave the old track and play on the new one; no io request | ctest (pure) |
+| Note 8 | the audio thread never reads a stream io has not answered | ctest under TSan (`stream_rings` on the program's route) |
+| The seamless split while playing | no gap and no click at the split point | Remon, runtime (T140) |
+| Remove while rolling | the clip stops at once, nothing reads a removed stream | Remon, runtime (T140) |
+| A take during playback | the take plays after its stop, from `takeWritten` on | Remon, runtime |
+| 1000 splits | memory and time per split stay flat | after T131 |
+
+## Not in phase B
+
+- T140 (the real track headless), T131 (freeing clips for good), T177 (the close while a take finishes).
+- Seek and `seekFinished` (the transport refactor), the call graph and the RT buffer allocator, the split of branch 3, playing while dragging.
+- T199 (stall detection): looked at when a step touches the io queues or the meters, the task updated (Remon, 2026-11-22).
+
+## Report
+
+- At most five lines on top: commits, what needs Remon's decision, what went wrong or is uncertain. Details in `reports/`, linked.
+- The commits, one line each.
+- The inventory of the first question, with each place's class as it ended up.
+- The contracts as written; the new rows in `doc/decisions.md`.
+- Remon's runtime list, with what each case checks.
+- Small findings as a list; not fixed in phase B.

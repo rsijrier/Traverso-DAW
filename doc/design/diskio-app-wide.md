@@ -26,7 +26,7 @@ stays visible: the old text struck through, with the date and the reason.
 
 | # | Requirement | Kind | Proven by | Status |
 |---|---|---|---|---|
-| R1 | Recorded audio never waits behind a read, also when a read is slow or a disk spins up | hard | two schedulers with pools of their own (§10); no test yet | concept |
+| R1 | Recorded audio never waits behind a read, also when a read is slow or a disk spins up | hard | one scheduler (2026-11-20): the writers' refills go first in `TIOPlanner`, and while a writer is registered only a writer takes the last free thread; `io_planner`: the writer cases; no test with a slow read yet | concept |
 | R2 | The audio thread never waits for a scheduler without a timeout: when it waits (a late buffer, freewheeling) a timeout lets it go on. On an architecture without lock-free atomics it may block on an atomic (accepted) | hard | review: atomics and the wake only (`diskio-rounds.md` §2); the freewheel wait has a limit of 1 s | decided 2026-10-23 |
 | R3 | A song that plays never runs dry because of idle work, also when every idle task wants all threads | hard | `io_scheduler`: idle work on two of three threads, a stream gets its steps; `io_planner`: hysteresis | concept |
 | R4 | A seek of a song that plays never waits behind refills or idle work, also when long idle steps run | hard | `io_planner`: order; `io_scheduler`: a seek next to 100 ms idle steps under 1 ms | concept |
@@ -37,7 +37,7 @@ stays visible: the old text struck through, with the date and the reason.
 | R9 | A new rate or buffer size never reaches a stream outside its own seek, and a new resampler never takes a rate the stream does not read at yet | hard | `io_scheduler`: rate per stream, resampler at the stream's rate | concept |
 | R10 | At most one seek per song at a time, also for a JACK relocation | hard | debug assert in `TIOGroup::request_seek()` | concept |
 | R11 | The GUI never writes what a step or the scheduler reads at the same time | hard | **violated**: a reader's position and range (§13, point 1) | concept |
-| R12 | The schedulers' threads and pools never end in a static destructor, and never before the last project went | hard | the smoke run's exit; no test | concept |
+| R12 | The scheduler's threads and pool never end in a static destructor, and never before the last project went | hard | `Traverso` owns it and ends it in `~Traverso()`, after the device and before the messenger; the smoke run's exit; no test | concept |
 | R13 | No step waits for a slower step: the work goes at about all work ÷ threads | pref | `io_scheduler`: a fast task before a slow one; `traverso_measure_idle_builds` | concept |
 | R14 | A removal waits only for its own stream | pref | `io_scheduler`: 200 removals next to 50 ms steps | concept |
 | R15 | On a disk that seeks at most one idle read at a time; on an SSD as many as there are idle threads; the setting overrides | pref | `io_planner`: idle limit; `idle_limit_for()` by hand | concept |
@@ -69,9 +69,11 @@ Before (until 2026-10-22):
 
 The threads that did the work were shared, but nobody decided which stream
 came first across them: every DiskIO planned only its own streams. One
-scheduler for the whole application that reads and one that writes, each
-with a pool of its own, lets one planner decide. Recorded audio still never
-waits behind a slow read (R1): writing keeps a scheduler of its own.
+scheduler for the whole application, with one pool, lets one planner
+decide (since 2026-11-20; before that one that read and one that wrote,
+section 10, step 4). Recorded audio still never waits behind a slow read
+(R1): the writers' refills go first, and while a writer is registered only
+a writer takes the last free thread.
 
 ## 2. The concept: an album of songs
 
@@ -118,7 +120,7 @@ seeks"):
 (built 2026-10-22; parked follows with section 4). It stays pure and tested
 headless.
 
-The audio thread wakes the schedulers once per cycle, from the project, not
+The audio thread wakes the scheduler once per cycle, from the project, not
 once per sheet (built 2026-10-22).
 
 ## 4. Parked songs
@@ -231,7 +233,10 @@ The work order, "Werkopdracht: van DiskIO naar TIOScheduler" (version 2,
    write: two; at least two), a group per sheet (`TIOGroup`:
    transport, seek, plays, records, idle limit), the order above, one wake
    per cycle from the project, idle work off while any song records, the
-   idle limit the lowest of the songs', the meters one number;
+   idle limit the lowest of the songs', the meters one number. Replaced on
+   2026-11-20 (rebuild/phase-a): one instance, made and ended by
+   `Traverso`, with one pool of the two's threads (half the cores plus one,
+   plus two), the writers first (R1);
 5. a dispatcher without the round's barrier (step B): every step goes to
    the pool on its own as soon as a thread is free, and reports back when it
    is done; the next one starts at once.
@@ -296,7 +301,9 @@ replaces phases 3 and 4 of the work order):
   replaces "the round keeps its barrier for now".
 - **A seek of a song that plays goes before all refills; the seek of a
   song that does not play is idle work** (section 3).
-- **`TProjectManager` owns the two schedulers.**
+- **`TProjectManager` owns the two schedulers.** (Replaced 2026-11-20:
+  one scheduler, owned by `Traverso` and handed to the projects, R1 and
+  R12.)
 
 Decided by the user on 2026-10-23, after measuring on "Minidisk opname"
 (52 builds, one of them 22 minutes, built last and alone):

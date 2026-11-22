@@ -3,7 +3,7 @@
 
 // Headless test of TAudioRecorder (doc/design/audio-recorder.md): a take
 // recorded by the Dummy driver's cycles into a file in a temporary
-// directory, its writer on the real write scheduler. The input is a ramp,
+// directory, its writer on a real io scheduler. The input is a ramp,
 // every sample the number of its frame, so the file shows which frames it
 // holds. Checked: the length while it records (the count past the latency
 // compensation), the frames in the file and the first of them (the
@@ -12,6 +12,7 @@
 // debug build (the precondition of ringbuffer_write(), in a child process
 // of this test). The session around it (TSheet) is runtime-tested.
 
+#include "TRealTimeMessenger.h"
 #include "AudioBus.h"
 #include "TAudioBusConfiguration.h"
 #include "TAudioBuffer.h"
@@ -23,6 +24,7 @@
 #include "TBufferedAudioStreamWriter.h"
 #include "TInformUser.h"
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TPeakCache.h"
 #include "TProcessContext.h"
 #include "TProject.h"
@@ -120,10 +122,8 @@ struct Input
     std::atomic<int> cyclesLeft{0};
     // Set by the GUI thread before recorder, read by the audio thread after it
     qint64 nextFrame{0};
-    // The writer's input ends in the audio thread, right after the last
-    // cycle's slot went in: the end comes while that slot may not be
-    // written yet, also while a step of the writer runs
-    bool endInputAfterLast{false};
+    // Signalled after each cycle that recorded
+    TThreadWake cycleWake{};
 
     int process(TProcessContext& context) T_REALTIME_SAFE
     {
@@ -141,41 +141,24 @@ struct Input
         }
         take->process(context);
         nextFrame += nframes;
-        if (cyclesLeft.fetch_sub(1) == 1 && endInputAfterLast) {
-            take->writer()->end_input();
-        }
+        cyclesLeft.fetch_sub(1);
+        // The test's thread waits on it for the cycles (wait_until())
+        cycleWake.signal();
         return 0;
     }
 };
-
-// Lets the device, the scheduler and the queued signals run until done() or
-// 5 seconds
-template <typename Done>
-static bool wait_for(QCoreApplication& app, Done done)
-{
-    QElapsedTimer timer;
-    timer.start();
-    while (!done() && timer.elapsed() < 5000) {
-        app.processEvents();
-        QThread::msleep(2);
-    }
-    return done();
-}
 
 struct Take
 {
     const char* name;
     bool hardwareInput;
     int cycles;
-    // The input ends in the audio thread right after the last slot
-    // (Input::endInputAfterLast), not by the test after the cycles ran
-    bool endInputInLastCycle{false};
 };
 
-// One take as the session runs it: create, into the write scheduler, cycles,
-// detached, set_finishing(), the input's end, fileFinished(), out of the
-// scheduler, the file
-static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input, const QString& dir, const Take& take)
+// One take as the session runs it: create, into the io scheduler, cycles,
+// detached, set_finishing(), the end set, its reply (the writer out of the
+// scheduler), the file
+static void record(QCoreApplication& app, TestIOScheduler& scheduler, Input& input, const QString& dir, const Take& take)
 {
     std::printf("-- %s\n", take.name);
     const TRecordingSettings settings;   // WAV (float), latency compensated
@@ -192,43 +175,38 @@ static void record(QCoreApplication& app, TIOScheduler& scheduler, Input& input,
     const qint64 expected = TRecordingLatency::visible_frames(captured, compensation);
 
     TBufferedAudioStreamWriter* writer = recorder->writer();
-    bool fileFinished = false;
-    qint64 writtenFrames = -1;
-    QObject::connect(writer, &TBufferedAudioStreamWriter::fileFinished, &app, [&fileFinished, &writtenFrames](qint64 frames) {
-        fileFinished = true;
-        writtenFrames = frames;
-    });
     int finished = 0;
     QObject::connect(recorder.get(), &TAudioRecorder::finished, &app, [&finished]() { ++finished; });
     scheduler.add_stream(writer);
 
     check(recorder->captured_length() == TTimeRef(), "nothing captured before the first cycle");
     input.nextFrame = 0;
-    input.endInputAfterLast = take.endInputInLastCycle;
     input.cyclesLeft.store(take.cycles);
     input.recorder.store(recorder.get(), std::memory_order_release);
-    check(wait_for(app, [&] { return input.cyclesLeft.load() <= 0; }), "the cycles ran");
+    check(wait_until(scheduler, input.cycleWake, [&] { return input.cyclesLeft.load() <= 0; }), "the cycles ran");
     // Detached: the audio thread checks cyclesLeft before it calls process()
     input.recorder.store(nullptr);
     check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length is what was captured past the compensation");
 
     check(!recorder->is_finishing(), "not finishing while it records");
     // As the session: finishing at the detach, the writer's input ends once
-    // the audio thread let go (after real-time; here at once, the test has
-    // no recorder in a call graph)
+    // the audio thread let go (after applied; here at once, the test has no
+    // recorder in a call graph), as an end set with its reply
     recorder->set_finishing();
     check(recorder->is_finishing(), "finishing after set_finishing()");
-    if (!take.endInputInLastCycle) {
-        writer->end_input();
-    }
-    check(wait_for(app, [&] { return fileFinished; }), "the writer finishes the file");
-    check(writtenFrames == expected, "fileFinished() carries the file's frames: the length's frames");
+    bool fileFinished = false;
+    scheduler.end_inputs({writer}, &app, [&fileFinished, writer](std::vector<TIOStream*> done) {
+        fileFinished = done.size() == 1 && done.front() == writer;
+    });
+    check(wait_for_events([&] { return fileFinished; }), "the writer finishes the file and leaves io: the reply names it");
+    check(writer->written_frames() == expected, "the writer's frames at the reply: the length's frames");
     const QString fileName = recorder->file_name();
     check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length stays after the file is finished");
 
-    // As TSheet::finish_take(): out of the scheduler (the writer goes with
-    // the recorder), the clip opens the file, then file_opened()
-    scheduler.remove_stream(writer);
+    // As TRecordingSession::finish_take(): the writer is out of the
+    // scheduler by itself (it goes with the recorder; the scheduler's
+    // destructor asserts that no stream is left), the clip opens the file,
+    // then file_opened()
     recorder->file_opened();
     check(finished == 1, "finished() once, at file_opened()");
 
@@ -267,6 +245,8 @@ static TAudioDeviceSetup dummy_setup()
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     // The child of the death test: its recorder writes after its input ended
     const bool writeAfterEnd = argc == 2 && std::strcmp(argv[1], "--write-after-end") == 0;
     QTemporaryDir dir;
@@ -278,10 +258,11 @@ int main(int argc, char** argv)
     TPeakCache::set_directory(dir.filePath(QStringLiteral("peaks")));
 
     TAudioDevice device;
+    device.set_apply_messages_callback(messenger.apply_messages_callback());
     device.set_parameters(dummy_setup());
     check(device.get_buffer_size() == BufferSize, "the Dummy driver starts");
 
-    TIOScheduler scheduler;
+    TestIOScheduler scheduler;
     scheduler.set_output_sample_rate(Rate);
     scheduler.set_buffer_size(BufferSize);
     scheduler.start();
@@ -311,19 +292,22 @@ int main(int argc, char** argv)
                 std::printf("the recorder does not prepare its file\n");
                 return 2;
             }
-            // As record(): on the scheduler, which prepares its ring buffers
-            scheduler.add_stream(recorder->writer());
-            recorder->writer()->end_input();
+            // As record(): on the scheduler, which prepares its ring buffers;
+            // then its end set, and its reply (the input ended)
+            TBufferedAudioStreamWriter* writer = recorder->writer();
+            scheduler.add_stream(writer);
+            bool ended = false;
+            scheduler.end_inputs({writer}, &app, [&ended](std::vector<TIOStream*>) { ended = true; });
+            if (!wait_for_events([&ended] { return ended; })) {
+                std::printf("the input does not end\n");
+                return 2;
+            }
             input.cyclesLeft.store(3);
             input.recorder.store(recorder.get(), std::memory_order_release);
-            QElapsedTimer timer;
-            timer.start();
-            while (input.cyclesLeft.load() > 0 && timer.elapsed() < 2000) {
-                QThread::msleep(2);
-            }
+            wait_until(scheduler, input.cycleWake, [&input] { return input.cyclesLeft.load() <= 0; }, [] {},
+                       std::chrono::milliseconds(2000));
             // Not aborted: the assert is off (a release build) or missing
             input.recorder.store(nullptr);
-            scheduler.remove_stream(recorder->writer());
             device.remove_client(&client);
             std::printf("wrote after the input's end without an abort\n");
             return 0;
@@ -354,16 +338,16 @@ int main(int argc, char** argv)
         // Stopped within the compensation, and stopped at once
         record(app, scheduler, input, takeDir, {"within the compensation", true, 2});
         record(app, scheduler, input, takeDir, {"stopped at once", true, 0});
-        // The last slot arrives just before end_input(): it is in the file.
-        // The writer's step reads the end before it drains its queue
+        // The end set comes right after the last cycle: the last slot may
+        // still be in the ring, and a step of the writer may run when the
+        // scheduler ends the input; the slot is in the file. The writer's
+        // step reads the end before it drains its queue
         // (TBufferedAudioStreamWriter::process_realtime_buffers()); read
         // after the drain, a step running at that moment could finish the
         // file without the slot. What this shows: the slot is written. What
-        // it does not: that the old order fails. The window is a few
-        // microseconds, and a mutation back to the old order passed five
-        // runs of these 100 takes (2026-11-17)
+        // it does not: that the old order fails
         for (int run = 0; run < 100; ++run) {
-            record(app, scheduler, input, takeDir, {"end in the last cycle", false, 1 + run % 3, true});
+            record(app, scheduler, input, takeDir, {"end after the last cycle", false, 1 + run % 3});
         }
 
         device.remove_client(&client);

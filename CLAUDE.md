@@ -36,6 +36,14 @@ Ask before deciding, however small the change looks, when it touches:
   it;
 - the recorded design rules, the scope of the task or the release
   planning.
+
+No polling for a change of state. A change is an event, carried by the
+existing routes (the messenger, the io outbox). A timer is allowed only
+to sample a display (a meter) or to detect that an event did not come (a
+watchdog, a deadline); never to find an event the code can signal. When
+no route exists for an event, that is a design question for Remon: ask,
+do not add a timer, a sleep or a loop that looks.
+
 When in doubt whether something belongs on this list: ask.
 
 ### Questions
@@ -59,6 +67,8 @@ decision log with a one-line reason.
   date, branch, the choice, the reason, the files.
 - Every Fable review reads the decision log of the branch and checks each
   entry against the recorded design rules.
+- Every review checks the diff for timers, sleeps and wait loops, and
+  names each one.
 - Before a merge, Remon reads the decision log of the branch. List the
   new entries in the merge report.
 

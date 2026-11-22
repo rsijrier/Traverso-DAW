@@ -24,7 +24,7 @@
  * the RT side the one the audio thread uses.
  *
  * The audio thread never releases a snapshot: the one it swaps out is released
- * by the messenger's worker thread, together with the change that carried the
+ * by the messenger's delivery thread, together with the change that carried the
  * new one.
  *
  * A pending change shares the RT side with this object, so this object (and its
@@ -106,7 +106,7 @@ private:
         SwapChange(std::shared_ptr<RtSide> rtSide, std::shared_ptr<const T> snapshot)
             : m_rtSide(std::move(rtSide)), m_snapshot(std::move(snapshot)) {}
 
-        // Releases the snapshot the audio thread swapped out, in the worker
+        // Releases the snapshot the audio thread swapped out, in the delivery
         // thread, and the RT side if its TRealTimeSnapshot is gone
         ~SwapChange() override = default;
 

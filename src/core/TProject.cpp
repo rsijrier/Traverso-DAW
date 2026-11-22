@@ -83,8 +83,9 @@ static_assert(objects_fit<CurveTag, FadeInCurveTag, FadeOutCurveTag>());
  */
 
 
-TProject::TProject(TAudioDevice& device, const QString& title)
+TProject::TProject(TAudioDevice& device, TIOScheduler& scheduler, const QString& title)
     : TSession(device)
+    , m_ioScheduler(scheduler)
 {
     PENTERCONS;
     m_name = title;
@@ -108,9 +109,6 @@ TProject::TProject(TAudioDevice& device, const QString& title)
     create_history_stack();
 
     m_audiodeviceClient = new TAudioDeviceClient(QString::fromStdString(object_id().to_string()));
-    // Made here, on the GUI thread, if not yet: process() only wakes them
-    m_readScheduler = pm().get_read_scheduler();
-    m_writeScheduler = pm().get_write_scheduler();
     m_audiodeviceClient->set_process_callback(
         TProcessCallBack::from_method<TProject, &TProject::process>(this)
         );
@@ -821,7 +819,10 @@ void TProject::set_project_closed()
     // so definitely don't want to act on this signal anymore!
     disconnect(&audio_device(), &TAudioDevice::driverParamsChanged, this, &TProject::audiodevice_params_changed);
 
-    disconnect_from_audio_device();
+    // Returns once the audio thread let go of the project's client and what
+    // it made before is delivered; its signal deletes the project later
+    // (audio_device_removed_client())
+    audio_device().remove_client(m_audiodeviceClient);
 }
 
 void TProject::connect_to_audio_device()
@@ -831,30 +832,6 @@ void TProject::connect_to_audio_device()
 }
 
 // 'Blocking' call till we are disconnected from the AudioDevice
-int TProject::disconnect_from_audio_device()
-{
-    PENTER;
-    audio_device().remove_client(m_audiodeviceClient);
-
-    // Wait maximum 1 second
-    int counter = 200;
-
-    while (m_audiodeviceClient->is_connected() && counter > 0) {
-        QThread::msleep(5);
-        counter--;
-    }
-
-    if (counter == 0) {
-        QMessageBox::critical( nullptr,
-                                 tr("Traverso DAW - Malfunction"),
-                                 tr("Unable to disconnect from Audio Device.\nClosing the application to free the Audio Device"),
-                                 QMessageBox::Ok);
-        qFatal("Could not disconnected AudioDeviceClient from AudioDevice. Closing the application");
-    }
-
-    return 1;
-}
-
 void TProject::add_meter(TAudioPlugin *meter)
 {
     SpectralMeter* sm = qobject_cast<SpectralMeter*>(meter);
@@ -1735,11 +1712,10 @@ int TProject::process(TProcessContext &context) T_REALTIME_SAFE
     // Mix the result into the AudioDevice "physical" buffers
     m_masterOutBusTrack->process(context);
 
-    // The schedulers are woken once per cycle, after the sheets took from
+    // The io scheduler is woken once per cycle, after the sheets took from
     // the rings and asked for their seeks; also with the transport stopped
     // (a seek, a writer that finishes its file after recording)
-    m_readScheduler->tick();
-    m_writeScheduler->tick();
+    m_ioScheduler.tick();
 
     return result;
 }

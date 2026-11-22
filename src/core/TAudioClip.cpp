@@ -677,7 +677,11 @@ void TAudioClip::attach_to_sheet()
     TSheet* sheet = m_track->get_sheet();
 
     if (m_readSource && m_isReadSourceValid) {
-        sheet->add_audio_source_to_diskio(m_readSource);
+        // A reader without channels (the project's silent reader, Insert
+        // Silence) has nothing to fill: it never enters the io scheduler
+        if (m_readSource->get_channel_count() > 0) {
+            sheet->add_audio_source_to_diskio(m_readSource);
+        }
     } else {
         PWARN("AudioClip::attach_to_sheet() : no ReadSource available!!");
     }

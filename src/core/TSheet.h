@@ -37,7 +37,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 class TProject;
 class TAudioTrack;
 class TBufferedAudioStreamReader;
-class TBufferedAudioStreamWriter;
 class TAudioClip;
 class TRecordingSession;
 struct TRecordingServices;
@@ -99,13 +98,12 @@ public:
     void post_process_peaks(std::shared_ptr<TPeakStream> recorded);
     void add_audio_source_to_diskio(TBufferedAudioStreamReader *source) const;
     void remove_audio_source_from_diskio(TBufferedAudioStreamReader *source) const;
-    void add_audio_source_to_diskio(TBufferedAudioStreamWriter *source) const;
-    void remove_audio_source_from_diskio(TBufferedAudioStreamWriter *source) const;
 
+    // GUI thread, one caller (the meters, SystemResources). Each read
+    // starts the next measurement: read each once per refresh
     int get_read_lowest_buffer_fill();
     int get_write_lowest_buffer_fill();
-    bool get_read_step_load(float &time);
-    bool get_write_step_load(float &time);
+    bool get_step_load(float &time);
 
     TAudioClipManager* get_audioclip_manager() const;
     TSelectionService* get_selection_service() const { return m_selectionService; }
@@ -179,9 +177,9 @@ private:
     TAudioDeviceClient*	m_audiodeviceClient{};
     AudioBus*           m_renderBus{};
     AudioBus*           m_clipRenderBus{};
-    TIOScheduler*             m_readScheduler;
-    TIOScheduler*             m_writeScheduler;
-    // This song in the read scheduler: its transport, seek, whether it plays
+    // The application's io scheduler, from the project (borrowed)
+    TIOScheduler*       m_ioScheduler{nullptr};
+    // This song in the io scheduler: its transport, seek, whether it plays
     // or records. mutable: the audio thread and the scheduler write it, it is
     // not the sheet's state.
     mutable TIOGroup    m_ioGroup;

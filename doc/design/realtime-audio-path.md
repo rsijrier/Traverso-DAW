@@ -151,10 +151,10 @@ TRealTimeValue<ProcessView> m_processView;
 
 What it is for: doing something once the audio thread applied a change or
 let go of something. For example: taking a removed clip's stream out of the
-read scheduler, ending a writer's input, freeing what the audio thread used.
+io scheduler, ending a writer's input, freeing what the audio thread used.
 
 The mechanism exists; use it. Do not build a second one. Pattern name:
-Hoppy (the round trip GUI, audio thread, worker, and back to the GUI or on
+Hoppy (the round trip GUI, audio thread, delivery thread, and back to the GUI or on
 to an io-scheduler). Versions that went because of this:
 `TRealTimeTransaction::after_applied()` (T138, built 2026-11-14, removed
 2026-11-15), a `when_applied()` (proposed 2026-11-16), a member box per
@@ -171,31 +171,19 @@ A message goes one of two ways:
 Until 2026-11-17 `afterApplied` was named `guiCallback` (and
 `post_from_audio_thread()` `post_to_gui_thread()`), which misled readers and
 agents: it does not run in the GUI thread. Which thread runs it, an
-implementation fact: the queue's worker thread.
+implementation fact: the messenger's delivery thread.
 
-Why "after" holds: the queues are first in, first out. The worker gets a
+Why "after" holds: the queues are first in, first out. The delivery thread gets a
 message only after the audio thread ran it, in the order of posting.
 
-Inside a `TRealTimeTransaction`: the box, `TRtAfterRealTime` (two static
-functions, `TRtAfterRealTime.h`).
-- `TRtAfterRealTime::add(transaction, owner, work)`: work runs in the
-  owner's thread (the GUI), as a queued call to the owner, once the
-  real-time thread applied the batch.
-- `TRtAfterRealTime::add_io(transaction, items, &Item::function)`: the
-  worker calls the function of each item, once the real-time thread applied
-  the batch. Only for functions documented as "any thread". No stop in the
-  GUI: such work does not wait for the GUI event loop. A member function,
-  not a free lambda, so no GUI code ends up in the worker.
-- Each call makes a small publishable on the heap that joins the
-  transaction; at the commit it hands its work to its change and deletes
-  itself. The change does nothing in the real-time thread and runs the work
-  when the worker deletes it.
-- User: `TRecordingSession::detach_running_takes()` ends the writers'
-  input with `add_io(..., &TBufferedAudioStreamWriter::end_input)`.
+Inside a `TRealTimeTransaction`: `after_applied()`, one hop per call, to io
+(an io transaction, moved in) or to an owner (a closure, run on the GUI
+thread unless the owner is gone). The batch's changes only free what the
+audio thread let go of; none runs a continuation. The box that did this
+before, `TRtAfterRealTime`, went in step 7b of rebuild phase A.
 
 `TRealTimeChange` is closed: its constructor is private, and only `TRealTimeSnapshot`
-(`SwapChange`), `TRealTimeAtomic` (`StoreChange`) and the box's change
-(`TRtAfterRealTimeStep`) may make one. A new change class does not compile;
+(`SwapChange`) and `TRealTimeAtomic` (`StoreChange`) may make one. A new change class does not compile;
 adding one is Remon's decision. The tests reach it through
 `TRealTimeChangeTestAccess`, declared in `TRealTimeTransaction.h` and defined in the
 tests only.
@@ -203,7 +191,7 @@ tests only.
 After the transaction closed: a plain message whose `afterApplied` does the
 work (request, signal, continue, as `TSheet`'s `transportStopped`).
 
-What the worker may do: free plain memory, emit a signal or make a queued
+What the delivery thread may do: free plain memory, emit a signal or make a queued
 call to a GUI object, and call a function documented as "any thread". It never calls GUI or model functions itself, and never deletes a
 QObject of the GUI thread.
 
@@ -217,12 +205,12 @@ object on its own gets an assert.
 The rules:
 - Never post a message of your own while a `TRealTimeTransaction` is open: only
   the outermost commit posts, later, so the message would overtake the batch.
-- `afterApplied` can be dropped, in theory: when the worker's queue is
+- `afterApplied` can be dropped, in theory: when the delivery thread's queue is
   full, the audio thread drops it rather than wait, and counts it
   (`messengerOverflowDetected()`). Then the batch's changes are not deleted and
-  their work does not run. In practice not: the worker would have to stall
+  their work does not run. In practice not: the delivery thread would have to stall
   for seconds. Waiting instead would make the audio thread wait for the
-  worker.
+  delivery thread.
 
 Tested in `tests/audioruntime/test_message_order.cpp` and
 `tests/audioruntime/test_after_real_time.cpp`.

@@ -119,7 +119,6 @@ void TBufferedAudioStreamWriter::finish_file()
     }
 
     m_fileFinished = true;
-    emit fileFinished(m_writtenFrames);
 }
 
 int TBufferedAudioStreamWriter::rb_file_write(TQueueBufferSlot* slot, TAudioBuffer& fileIOBuffer)
@@ -169,6 +168,7 @@ int TBufferedAudioStreamWriter::rb_file_write(TQueueBufferSlot* slot, TAudioBuff
 
     if (error) {
         TLOG_E("diskio", "{}: writing failed, {} of {} frames taken ({})", m_fileName.toStdString(), taken, nframes, error->detail.toStdString());
+        m_writeFailed = true;
         return 0;
     }
 
@@ -177,14 +177,15 @@ int TBufferedAudioStreamWriter::rb_file_write(TQueueBufferSlot* slot, TAudioBuff
 
 nframes_t TBufferedAudioStreamWriter::ringbuffer_write(TProcessContext &context) T_REALTIME_SAFE
 {
-    // Precondition: the input has not ended. The route: end_input() comes
-    // only through TRtAfterRealTime::add_io() (TRecordingSession), after the
-    // audio thread applied the batch that detached the recorder, so no
-    // write follows it. A write after it would be lost without a word, and
-    // the take is deleted at fileFinished() while the audio thread still
-    // writes into it
+    // Precondition: the input has not ended. It holds from the first step
+    // that carries the end of input: that step comes only through the end
+    // set (TIOTransaction::end_input() moved into after_applied(),
+    // TRecordingSession), after the audio thread applied the batch that
+    // detached the recorder, so no write follows it. A write after it would
+    // be lost without a word, and the take is deleted at the end set's reply
+    // while the audio thread still writes into it
     Q_ASSERT_X(m_isRecording.load(std::memory_order_relaxed), "TBufferedAudioStreamWriter::ringbuffer_write",
-               "a write after end_input()");
+               "a write after the end of input");
     Q_ASSERT(m_rtBufferSlotsQueue);
     Q_ASSERT(m_freeBufferSlotsQueue);
 
@@ -241,14 +242,18 @@ void TBufferedAudioStreamWriter::process_realtime_buffers(TAudioBuffer &fileIOBu
     }
     Q_ASSERT(m_audioWriter);
 
-    // Read before the queue is drained: what the recorder put in before its
-    // input ended is in the queue once the end is seen (end_input() comes
-    // after real-time), so this step writes it all before it finishes
-    const bool inputEnded = !m_isRecording.load(std::memory_order_acquire);
+    // The end is set by this step (step(), StepInfo::endOfInput), after the
+    // audio thread let go of the recorder: what it put in is in the queue,
+    // so this step writes it all before it finishes
+    const bool inputEnded = !m_isRecording.load(std::memory_order_relaxed);
 
+    // After a failed write nothing more goes to the file; the ring is still
+    // emptied, so the recorder goes on until its take is ended
     TQueueBufferSlot* slot = nullptr;
     while (m_rtBufferSlotsQueue->try_dequeue(slot)) {
-        rb_file_write(slot, fileIOBuffer);
+        if (!m_writeFailed) {
+            rb_file_write(slot, fileIOBuffer);
+        }
         m_freeBufferSlotsQueue->try_enqueue(slot);
     }
 
@@ -257,11 +262,26 @@ void TBufferedAudioStreamWriter::process_realtime_buffers(TAudioBuffer &fileIOBu
     }
 }
 
+TIOStream::Progress TBufferedAudioStreamWriter::step(const StepInfo& info)
+{
+    // The end of input: what the recorder put in before it is in the ring
+    // (the audio thread let go of the recorder before the end set was sent,
+    // and the set reached this step through the scheduler's queues), so this
+    // step writes it all, then finishes the file
+    if (info.endOfInput) {
+        m_isRecording.store(false, std::memory_order_relaxed);
+    }
+    Progress progress = TBufferedAudioStream::step(info);
+    progress.finished = m_fileFinished;
+    progress.writeFailed = m_writeFailed;
+    return progress;
+}
+
 TIOStream::State TBufferedAudioStreamWriter::disk_state(const TTimeRef& /*transportLocation*/)
 {
-    // The fill is the free part: the fullest queue goes first
-    const bool inputEnded = !m_isRecording.load(std::memory_order_acquire);
-    const bool work = m_rtBufferSlotsQueue->size_approx() > 0 || (inputEnded && !m_fileFinished);
+    // The fill is the free part: the fullest queue goes first. The last
+    // step, the end of input, the scheduler makes due itself (end_inputs())
+    const bool work = m_rtBufferSlotsQueue->size_approx() > 0;
     return TIOStream::State{.needsWork = work, .countsForFill = false, .fill = get_buffer_status().get_fill_status()};
 }
 
@@ -290,18 +310,13 @@ void TBufferedAudioStreamWriter::start_recording()
     m_peaksAreRead = true;
 }
 
-void TBufferedAudioStreamWriter::end_input() T_REALTIME_SAFE
-{
-    // Release: what came in before is seen by the step that sees the end.
-    // The next tick's dispatch finds the work (disk_state()); the audio
-    // thread ticks every cycle
-    m_isRecording.store(false, std::memory_order_release);
-}
-
 TBufferedAudioStreamStatus& TBufferedAudioStreamWriter::get_buffer_status()
 {
     m_bufferstatus.set_fill_status((m_freeBufferSlotsQueue->size_approx() * 100) / m_slotcount);
 
+    // 0: the state after the end of input, seen only inside the step that
+    // carries it; the planner and the meter read the fill before that step
+    // (disk_state()), while it still records
     if (!m_isRecording.load(std::memory_order_acquire)) {
         m_bufferstatus.set_fill_status(0);
     }

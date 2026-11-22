@@ -30,3 +30,18 @@ add_test(NAME object_id COMMAND traverso_object_id_test)
 add_executable(traverso_audio_cycle_test test_audio_cycle.cpp)
 target_link_libraries(traverso_audio_cycle_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME audio_cycle COMMAND traverso_audio_cycle_test)
+
+# Headless test of the queue between two threads (TThreadQueue.h): order,
+# nothing lost with a producer and a consumer thread, full and empty, the
+# real-time safety by item type. The queue and the test use no Qt; Qt Core
+# only for the platform header every target includes (TPlatform.h)
+add_executable(traverso_thread_queue_test test_thread_queue.cpp)
+target_link_libraries(traverso_thread_queue_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME thread_queue COMMAND traverso_thread_queue_test)
+
+# TThreadWake with one waiter and three signalling threads, as the
+# worker's wake and an io scheduler's wake have them; it counts (TSan does not
+# look inside moodycamel). Qt6::Core only for TPlatform.h
+add_executable(traverso_thread_wake_test test_thread_wake.cpp)
+target_link_libraries(traverso_thread_wake_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME thread_wake COMMAND traverso_thread_wake_test)

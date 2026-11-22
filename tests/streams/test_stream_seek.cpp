@@ -13,6 +13,7 @@
 #include "TBufferedAudioStreamReader.h"
 #include "TIOGroup.h"
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TProject.h"
 #include "TProjectManager.h"
 #include "TQueueBufferSlot.h"
@@ -114,7 +115,7 @@ static void test_stale_refill(Stream& stream)
     seek.seek = true;
     seek.seekLocation = seek.transportLocation = at_frame(10 * BufferSize);
     seek.generation = io.next_generation();
-    check(io.step(seek) >= 0, "a seek step");
+    check(io.step(seek).fill >= 0, "a seek step");
     check(stream.take_slots(10 * BufferSize) > 0, "the seek fills the ring with its own frames");
 
     // A seek to the very frame the reader is at: a full reset all the same
@@ -123,25 +124,25 @@ static void test_stale_refill(Stream& stream)
     const quint64 seeks = stream.io_stats().seek.calls;
     seek.seekLocation = seek.transportLocation = at_frame(20 * BufferSize);
     seek.generation = io.next_generation();
-    check(io.step(seek) >= 0, "a seek step to where the reader is");
+    check(io.step(seek).fill >= 0, "a seek step to where the reader is");
     check(stream.io_stats().seek.calls == seeks + 1, "it resets the decoder");
     check(stream.take_slots(20 * BufferSize) > 0, "and fills the ring");
 
     TIOStream::StepInfo refill;
     refill.generation = io.generation();
     io.next_generation();
-    check(io.step(refill) == -1, "a refill of an older generation says nothing");
+    check(io.step(refill).fill == -1, "a refill of an older generation says nothing");
     check(stream.take_slots(0) == 0, "and puts nothing in the ring");
 
     refill.generation = io.generation();
-    check(io.step(refill) >= 0 && stream.take_slots(0) > 0, "a refill of this generation reads");
+    check(io.step(refill).fill >= 0 && stream.take_slots(0) > 0, "a refill of this generation reads");
 }
 
 // Seeks one after the other on the scheduler, the audio thread's side taking
 // slots between them so refills run while the next seek comes
 static void test_seeks_while_refilling(Stream& stream)
 {
-    TIOScheduler scheduler;
+    TestIOScheduler scheduler;
     scheduler.set_output_sample_rate(Rate);
     scheduler.set_buffer_size(BufferSize);
     TIOGroup group;
@@ -191,6 +192,9 @@ static void test_seeks_while_refilling(Stream& stream)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
     QTemporaryDir dir;
     if (!dir.isValid()) {
         std::printf("no temporary directory\n");

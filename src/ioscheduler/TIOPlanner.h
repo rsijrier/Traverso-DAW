@@ -17,8 +17,12 @@
  *
  * No time is measured and nothing is weighed: the kernel schedules, the scheduler
  * only knows the order:
+ * 0. the writers' refills, the fullest first (a writer's fill is its free
+ *    part): what was recorded must not wait; while a writer is registered,
+ *    nothing else takes the last free thread, so a slow read never holds up
+ *    a writer's next step;
  * 1. the seeks of songs that play (or play once the seek is done);
- * 2. refills, the emptiest first;
+ * 2. the readers' refills, the emptiest first;
  * 3. idle work on the threads that are left, never more than the idle
  *    limit: first the seeks of songs that do not play (a preparation to
  *    play), then the idle tasks: the heaviest of all never waits, the
@@ -63,8 +67,10 @@ public:
     // (-1: none). idleAllowed: false while a song records.
     // freeThreads: how many steps may start now (the threads that are
     // free). idleBudget: how many idle steps may start now.
+    // writerRegistered: a writer is in the scheduler (its step may run now):
+    // only a writer may take the last free thread.
     Plan plan(const std::vector<TIOStream::State>& streams, bool playingSeek, const std::vector<qint64>& idleTasks,
-              qint64 heaviestRunning, bool idleAllowed, int freeThreads, int idleBudget);
+              qint64 heaviestRunning, bool idleAllowed, int freeThreads, int idleBudget, bool writerRegistered = false);
 
     // Whether idle work may run as far as the readers' fill goes
     bool idle_running() const { return m_idleRunning; }

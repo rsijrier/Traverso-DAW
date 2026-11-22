@@ -74,9 +74,14 @@ protected:
 
     TBufferedAudioStreamStatus		m_bufferstatus;
 
+    // Owned, not borrowed (raw: made in prepare_ring_buffers(), freed in
+    // delete_queue_buffers() with their slots)
     moodycamel::BlockingReaderWriterCircularBuffer<TQueueBufferSlot*> *m_rtBufferSlotsQueue;
     moodycamel::BlockingReaderWriterCircularBuffer<TQueueBufferSlot*> *m_freeBufferSlotsQueue;
-    TQueueBufferSlot*    m_lastQueuedRTBufferSlot;
+    // The slot the IO side queued last; none without rings (before the
+    // first prepare_ring_buffers(), after retire()). borrowed: one of the
+    // queues' slots, until delete_queue_buffers()
+    TQueueBufferSlot*    m_lastQueuedRTBufferSlot{nullptr};
 
     TTimeRef            m_bufferSlotDuration;
     // A slot's frames at the output rate (prepare_ring_buffers()); the IO
@@ -98,7 +103,7 @@ protected:
 
 public:
     // TIOStream: the scheduler's step, and the ring buffers it makes and frees
-    int step(const StepInfo& info) override;
+    Progress step(const StepInfo& info) override;
     void prepare_ring_buffers(nframes_t bufferSize) override;
     void retire() override;
 

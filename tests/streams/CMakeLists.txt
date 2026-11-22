@@ -16,5 +16,19 @@ add_executable(traverso_stream_seek_test test_stream_seek.cpp
                ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamReader.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamReader.cpp)
 get_target_property(TRAVERSO_CORE_INCLUDES traversocore INCLUDE_DIRECTORIES)
 target_include_directories(traverso_stream_seek_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
-target_link_libraries(traverso_stream_seek_test PRIVATE traverso_compiler_settings traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
+target_link_libraries(traverso_stream_seek_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
 add_test(NAME stream_seek COMMAND traverso_stream_seek_test)
+
+# Headless test of the contract of a reader's rings: freed and made again
+# only in the song's seek step, read by nobody while the song seeks. The
+# stream's own sources, as stream_seek. The control mode ("through") is run
+# by hand under ASan or TSan: there a sanitizer must report
+add_executable(traverso_stream_rings_test test_stream_rings.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStream.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamReader.h ${CMAKE_SOURCE_DIR}/src/core/TBufferedAudioStreamReader.cpp)
+target_include_directories(traverso_stream_rings_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+target_link_libraries(traverso_stream_rings_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudiofileio traversobyteio traversoaudioruntime traversowaveform traversodsp traversosupport Qt6::Core Qt6::Gui Qt6::Xml)
+add_test(NAME stream_rings COMMAND traverso_stream_rings_test)
+# A crash under TSan can hang in its report: the timeout ends the run, so
+# the tests after it still run
+set_tests_properties(stream_rings PROPERTIES TIMEOUT 120)

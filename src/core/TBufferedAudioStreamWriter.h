@@ -41,8 +41,8 @@ public :
     TBufferedAudioStreamWriter(const QString& exportDir, const QString &exportFileName);
     ~TBufferedAudioStreamWriter();
 
-    // Audio thread. Precondition (an assert): the input has not ended
-    // (end_input())
+    // Audio thread. Precondition (an assert): the input has not ended (no
+    // step carried the end of input yet)
     nframes_t ringbuffer_write(TProcessContext &context) T_REALTIME_SAFE;
     int rb_file_write(TQueueBufferSlot* slot, TAudioBuffer& fileIOBuffer);
 
@@ -57,20 +57,17 @@ public :
     // recording); the file is written at the specification's rate
     int prepare_file(TExportSpecification* specification, uint inputRate);
     // All written: the file closed (the resampler's rest, the final header),
-    // its peaks finished; fileFinished() follows
+    // its peaks finished
     void finish_file();
 
     void set_process_peaks(bool process);
     // The owner's thread, before add_stream(): it records until its input
-    // ends (end_input()); its peaks are read while they are written
+    // ends (its end set); its peaks are read while they are written
     void start_recording();
-    // Any thread. The recording stopped: nothing more comes in. Its next
-    // steps write what is left and finish the file; only the io-scheduler's
-    // side acts on it. Called after real-time (TRtAfterRealTime::add_io(),
-    // TRecordingSession), when no recorder writes into it any more.
-    // Real-time safe: one atomic store (a test ends the input from its
-    // audio thread)
-    void end_input() T_REALTIME_SAFE;
+    // The frames in the file, after the dropped ones. Read it on the owner's
+    // thread once the writer is in its end set's finished
+    // (TIOResult::finished): its steps wrote it before
+    qint64 written_frames() const { return m_writtenFrames; }
     // Before add_stream(): the first frames are not written
     // (latency compensation, TRecordingLatency)
     void set_frames_to_drop(qint64 frames) { m_framesToDrop = frames; }
@@ -84,10 +81,17 @@ private:
     nframes_t       m_sampleRate;
     bool            m_processPeaks;
     // It records: set before add_stream() (start_recording()), cleared by
-    // end_input() from any thread. Only its steps act on it. An atomic: the
-    // writer's own state, later its state machine (writing, finishing,
-    // closed)
+    // its first step that carries the end of input (StepInfo::endOfInput,
+    // its end set: TIOScheduler::end_inputs()). Only its steps act on it;
+    // the audio thread reads it for the precondition of ringbuffer_write().
+    // An atomic: the writer's own state, later its state machine (writing,
+    // finishing, closed)
     std::atomic<bool> m_isRecording{false};
+    // Set by its step at the first failed write; its steps report it
+    // (Progress::writeFailed), the scheduler tells the owner once. After it
+    // the writer writes nothing more to the file but still empties its
+    // ring, so the recorder goes on until its take is ended
+    bool            m_writeFailed{false};
     // A recording: its peaks are read while they are written, and
     // post-processed in DiskIO's idle time (an import does it at once)
     bool            m_peaksAreRead{false};
@@ -98,16 +102,12 @@ private:
     TQueueBufferSlot* dequeue_from_free_queue(TProcessContext &context) T_REALTIME_SAFE;
 
     void process_realtime_buffers(TAudioBuffer &fileIOBuffer) final;
+    // The end of input when the step carries it, then the base's step, and
+    // finished once the file is finished
+    Progress step(const StepInfo& info) final;
     void rb_seek_to_transport_location(TAudioBuffer&, const TTimeRef &/*transportLocation*/) final {}
     void set_output_rate_and_resampler(int /*outputRate*/, const Resampler& /*resampler*/) final {}
-    // Something to write (it is recorded audio: as soon as it is there), or
-    // the recording stopped and the file is not finished yet
+    // Something to write (it is recorded audio: as soon as it is there); the
+    // last step, after the input ended, the scheduler makes due itself
     TIOStream::State disk_state(const TTimeRef& transportLocation) final;
-
-signals:
-    // From the writer's own thread (DiskIO), once: the file is complete.
-    // writtenFrames: the frames in the file, after the dropped ones. An
-    // argument, not a getter: it travels with the queued signal, so a
-    // receiver in another thread reads no field the writer's steps write
-    void fileFinished(qint64 writtenFrames);
 };

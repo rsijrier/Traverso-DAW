@@ -85,21 +85,27 @@ public:
         DRIVER_SETUP_WARNING
     };
 
+    // GUI thread, once, before the first set_parameters(), never while an
+    // audio thread runs: the callback that applies the messages the GUI
+    // posted to the audio thread (TRealTimeMessenger::apply_messages_callback()).
+    // run_cycle() calls it once per cycle, in the audio thread, first: after
+    // the cycle's flush-to-zero and number, before anything of the cycle is
+    // processed
+    void set_apply_messages_callback(TApplyMessagesCallBack applyMessagesCallBack);
+    // GUI thread. The apply-messages callback is set (set_apply_messages_callback()):
+    // an assert
     void set_parameters(TAudioDeviceSetup ads);
     void set_free_wheeling(bool freeWheeling);
     // Any thread; a cycle uses the value it copied at its start
     bool running_real_time() const {return m_isRealTime.load(std::memory_order_relaxed);}
 
     void add_client(TAudioDeviceClient* client);
-    // Returns once the audio thread no longer uses client, so its owner may
-    // delete it (is_connected() is false then); after a second without that,
-    // client stays connected
+    // GUI thread, outside a TRealTimeTransaction. Returns once the audio
+    // thread applied the removal and the delivery thread delivered what the
+    // audio thread made before it (is_connected() is false then), so the
+    // owner may delete client. No timeout: the audio thread always runs (the
+    // Dummy driver, or the next driver during a switch)
     void remove_client(TAudioDeviceClient* client);
-
-    // GUI thread: waits until the audio thread applied every change posted so
-    // far, e.g. before deleting what it no longer reaches. False when that did
-    // not happen within timeoutMilliseconds.
-    bool wait_until_changes_applied(int timeoutMilliseconds);
 
     void transport_start(TAudioDeviceClient* client);
     void transport_stop(TAudioDeviceClient* client, const TTimeRef& location);
@@ -190,6 +196,8 @@ private:
 
     TProcessContext    m_processCallBackData;
     TTransportControl   m_transportControl;
+    // Set once, before the first audio thread starts (set_apply_messages_callback())
+    TApplyMessagesCallBack m_applyMessagesCallBack;
 
     TAudioDeviceSetup   m_setup;
     TAudioDeviceSetup   m_fallBackSetup;
@@ -317,8 +325,6 @@ signals:
     // The audio thread of driverType stopped completing its cycles, the
     // device switched to the Dummy driver so the user can save their work
     void audioThreadStalled(const QString& driverType);
-    // The audio thread of the Dummy driver stalled too
-    void audioThreadDead();
 
     void newDriverSetupMessage();
 

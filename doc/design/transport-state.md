@@ -16,7 +16,7 @@ and the interim locate fix 9f6cf22c): "commit 3", "the interim fix" and
 the line numbers below are of that branch, which T134 starts from. Threads: **GUI**; **RT** (the audio thread,
 including tasks the GUI posts, which run there); **JACK** (JACK's process
 or sync callback: the audio thread too, but its own entry); **IO** (the
-read scheduler thread); **worker** (the messenger's worker thread).
+io scheduler thread); **worker** (the messenger's worker thread).
 
 ### TSession (`TSession.h:147-150`)
 

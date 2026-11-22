@@ -98,49 +98,31 @@ void TProjectManager::apply_peak_cache_settings()
     TPeakCache::set_limit(std::min<qint64>(megabytes, qint64(1) << 40) << 20);
 }
 
+void TProjectManager::set_scheduler(TIOScheduler* scheduler)
+{
+    Q_ASSERT_X(!m_ioScheduler && scheduler, "TProjectManager::set_scheduler", "set once, with a scheduler");
+    m_ioScheduler = scheduler;
+}
+
+TIOScheduler& TProjectManager::started_io_scheduler()
+{
+    Q_ASSERT_X(QThread::currentThread() == thread(), "TProjectManager::started_io_scheduler", "not on the GUI thread");
+    Q_ASSERT_X(m_ioScheduler, "TProjectManager::started_io_scheduler", "no scheduler handed over (Traverso)");
+    if (!m_schedulerStarted) {
+        // For the first project: the device runs by now
+        m_ioScheduler->set_output_sample_rate(audiodevice().get_sample_rate());
+        m_ioScheduler->set_buffer_size(audiodevice().get_buffer_size());
+        m_ioScheduler->set_resampler(configured_resampler());
+        m_ioScheduler->start();
+        m_schedulerStarted = true;
+    }
+    return *m_ioScheduler;
+}
+
 /**
  * 	Used to get a reference to the TProjectManager
  * @return A reference to the TProjectManager singleton 
  */
-TIOScheduler* TProjectManager::get_read_scheduler()
-{
-    Q_ASSERT_X(QThread::currentThread() == thread(), "TProjectManager::get_read_scheduler", "not on the GUI thread");
-    if (!m_readScheduler) {
-        // Half the cores for the idle work (peak builds), as the global pool
-        // had before, the rest free for the GUI and the audio thread; and one
-        // more, which idle work never takes: a refill finds a thread at once
-        // (in rounds the scheduler thread took part, the dispatcher's never
-        // runs a step)
-        m_readScheduler = new TIOScheduler(std::max(QThread::idealThreadCount() / 2, 1) + 1);
-        m_readScheduler->set_output_sample_rate(audiodevice().get_sample_rate());
-        m_readScheduler->set_buffer_size(audiodevice().get_buffer_size());
-        m_readScheduler->set_resampler(configured_resampler());
-        m_readScheduler->start();
-    }
-    return m_readScheduler;
-}
-
-TIOScheduler* TProjectManager::get_write_scheduler()
-{
-    Q_ASSERT_X(QThread::currentThread() == thread(), "TProjectManager::get_write_scheduler", "not on the GUI thread");
-    if (!m_writeScheduler) {
-        // Two: one slow encoding step (WavPack) does not hold up the other
-        // writers. A measurement of 32 tracks decides (dispatcher-conclusie.md).
-        m_writeScheduler = new TIOScheduler(2);
-        m_writeScheduler->set_buffer_size(audiodevice().get_buffer_size());
-        m_writeScheduler->start();
-    }
-    return m_writeScheduler;
-}
-
-void TProjectManager::stop_schedulers()
-{
-    delete m_readScheduler;
-    m_readScheduler = nullptr;
-    delete m_writeScheduler;
-    m_writeScheduler = nullptr;
-}
-
 TProjectManager& pm()
 {
 	static TProjectManager projMan;
@@ -238,7 +220,7 @@ TProject* TProjectManager::create_new_project(int numSheets, int numTracks, cons
 		// The whole new project reaches the audio thread as one change
 		TRealTimeTransaction transaction;
 
-		newProject = new TProject(audiodevice(), projectName);
+		newProject = new TProject(audiodevice(), started_io_scheduler(), projectName);
 		result = newProject->create(numSheets, numTracks);
 	}
 
@@ -270,7 +252,7 @@ TProject* TProjectManager::create_new_project(const QString& templatefile, const
 		// The whole new project reaches the audio thread as one change
 		TRealTimeTransaction transaction;
 
-		newProject = new TProject(audiodevice(), projectName);
+		newProject = new TProject(audiodevice(), started_io_scheduler(), projectName);
 		result = newProject->create(0, 0);
 	}
 
@@ -300,7 +282,7 @@ int TProjectManager::load_project(const QString& projectName)
 
 	int err = 0;
 
-	TProject* newProject = new TProject(audiodevice(), projectName);
+	TProject* newProject = new TProject(audiodevice(), started_io_scheduler(), projectName);
 
 	// Outside the transaction: closing the current project removes its
 	// client from the audio device, which must be applied by the audio
@@ -450,24 +432,6 @@ void TProjectManager::exit_without_questions()
 {
     m_closeWithoutQuestions = true;
     exit();
-}
-
-void TProjectManager::scheduled_for_deletion( TSheet * sheet )
-{
-	PENTER;
-	m_deletionSheetList.append(sheet);
-}
-
-void TProjectManager::delete_sheet( TSheet * sheet )
-{
-	PENTER;
-	m_deletionSheetList.removeAll(sheet);
-	delete sheet;
-	
-	if (m_deletionSheetList.isEmpty() && m_exitInProgress) {
-		QApplication::exit();
-	}
-		
 }
 
 int TProjectManager::rename_project_dir(const QString & olddir, const QString & newdir)

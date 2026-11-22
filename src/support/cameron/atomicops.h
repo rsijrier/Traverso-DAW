@@ -13,7 +13,6 @@
 
 #include <cerrno>
 #include <cassert>
-#include <cstdio>
 #include <type_traits>
 #include <cerrno>
 #include <cstdint>
@@ -45,8 +44,18 @@
 #define AE_UNUSED(x) ((void)x)
 
 // AE_NO_TSAN/AE_TSAN_ANNOTATE_*
+// For GCC
+#if defined(__SANITIZE_THREAD__)
+#define AE_TSAN_IS_ENABLED
+#endif
+// For clang
 #if defined(__has_feature)
-#if __has_feature(thread_sanitizer)
+#if __has_feature(thread_sanitizer) && !defined(AE_TSAN_IS_ENABLED)
+#define AE_TSAN_IS_ENABLED
+#endif
+#endif
+
+#ifdef AE_TSAN_IS_ENABLED
 #if __cplusplus >= 201703L  // inline variables require C++17
 namespace moodycamel { inline int ae_tsan_global; }
 #define AE_TSAN_ANNOTATE_RELEASE() AnnotateHappensBefore(__FILE__, __LINE__, (void *)(&::moodycamel::ae_tsan_global))
@@ -57,10 +66,11 @@ extern "C" void AnnotateHappensAfter(const char*, int, void*);
 #define AE_NO_TSAN __attribute__((no_sanitize("thread")))
 #endif
 #endif
-#endif
+
 #ifndef AE_NO_TSAN
 #define AE_NO_TSAN
 #endif
+
 #ifndef AE_TSAN_ANNOTATE_RELEASE
 #define AE_TSAN_ANNOTATE_RELEASE()
 #define AE_TSAN_ANNOTATE_ACQUIRE()
@@ -660,18 +670,19 @@ namespace moodycamel
 		{
 		public:
 			typedef std::make_signed<std::size_t>::type ssize_t;
-			
+			static const int DEFAULT_SPIN_COUNT = 1024;
+
 		private:
 		    weak_atomic<ssize_t> m_count;
 		    Semaphore m_sema;
+		    const int m_spinCount;
 
 		    bool waitWithPartialSpinning(std::int64_t timeout_usecs = -1) AE_NO_TSAN
 		    {
 		        ssize_t oldCount;
-		        // Is there a better way to set the initial spin count?
-		        // If we lower it to 1000, testBenaphore becomes 15x slower on my Core i7-5930K Windows PC,
-		        // as threads start hitting the kernel semaphore.
-		        int spin = 1024;
+		        // The default was tuned on an x86 desktop; slow or power-constrained
+		        // devices may prefer a lower value (0 blocks immediately).
+		        int spin = m_spinCount;
 		        while (--spin >= 0)
 		        {
 		            if (m_count.load() > 0)
@@ -709,16 +720,18 @@ namespace moodycamel
 		    }
 
 		public:
-		    AE_NO_TSAN LightweightSemaphore(ssize_t initialCount = 0) : m_count(initialCount), m_sema()
+		    AE_NO_TSAN LightweightSemaphore(ssize_t initialCount = 0, int spinCount = DEFAULT_SPIN_COUNT)
+		        : m_count(initialCount), m_sema(), m_spinCount(spinCount)
 		    {
 		        assert(initialCount >= 0);
+		        assert(spinCount >= 0);
 		    }
 
 		    bool tryWait() AE_NO_TSAN
 		    {
 		        if (m_count.load() > 0)
 		        {
-                    m_count.fetch_add_acquire(-1);
+		        	m_count.fetch_add_acquire(-1);
 		        	return true;
 		        }
 		        return false;

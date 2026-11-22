@@ -54,3 +54,7 @@ using TProcessCallBack              = TRealTimeCallBack<int(TProcessContext&)>;
 // safe; the path starts at TAudioDevice::run_cycle()
 using TRunCycleCallBack             = TRealTimeCallBack<int(), false>;
 using TTransportControlCallBack      = TRealTimeCallBack<int(TTransportControl*)>;
+// Applies the messages the GUI posted to the audio thread, first in every
+// cycle (TAudioDevice::set_apply_messages_callback(),
+// TRealTimeMessenger::apply_messages_callback())
+using TApplyMessagesCallBack        = TRealTimeCallBack<void()>;

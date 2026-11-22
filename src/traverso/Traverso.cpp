@@ -13,6 +13,7 @@ This file is part of Traverso
 
 #include "Traverso.h"
 #include "TBufferOperations.h"
+#include "TIOScheduler.h"
 #include "TRealTimeMessenger.h"
 #include "TInformUser.h"
 #include "TProjectManager.h"
@@ -31,7 +32,9 @@ This file is part of Traverso
 #include "TDenormals.h"
 #include "TObjectIdTags.h"
 
+#include <QThread>
 #include <QTimer>
+#include <algorithm>
 
 #include <csignal>
 
@@ -48,8 +51,19 @@ Traverso::Traverso(int &argc, char **argv )
     qRegisterMetaType<QList<QObject*>>("QList<QObject*>");
     register_object_id_names();
 
-    tsmp();
+    // The messenger, the io scheduler on its queues, the audio device: the
+    // order of the flow (Traverso.h)
+    m_messenger = std::make_unique<TRealTimeMessenger>();
+    // Half the cores for the idle work (peak builds), the rest free for the
+    // GUI and the audio thread, one more that idle work never takes (a
+    // refill finds a thread at once), and the two the writers had in a
+    // scheduler of their own
+    m_scheduler = std::make_unique<TIOScheduler>(m_messenger->requests_to_io(), m_messenger->replies_from_io(),
+                                                 std::max(QThread::idealThreadCount() / 2, 1) + 1 + 2);
     m_audioDevice = std::make_unique<TAudioDevice>();
+    // Handed out once: the device's audio thread applies what the GUI posted
+    // first in every cycle
+    m_audioDevice->set_apply_messages_callback(m_messenger->apply_messages_callback());
     config().check_and_load_configuration();
     srand ( time(nullptr) );
 
@@ -66,15 +80,29 @@ Traverso::Traverso(int &argc, char **argv )
     audiodevice().set_parameters(dummySetup);
 
     connect(this, &QApplication::lastWindowClosed, &pm(), &TProjectManager::exit);
+    pm().set_scheduler(m_scheduler.get());
 }
 
 Traverso::~Traverso()
 {
     PENTERDES;
-    // The last project went when exec() returned (its deleteLater()): the
-    // application's schedulers end now
-    pm().stop_schedulers();
+    // The last project went when exec() returned (its deleteLater()). The
+    // shutdown in the order of the flow: the audio device (no audio thread
+    // runs after it), the io scheduler, the messenger; the main window after
+    // the device, whose audio thread reads the VU monitors the window's
+    // meters added. Before the device's shutdown its audio thread applies
+    // everything posted to it: the messenger's stop() finds nothing left
+    // unapplied
+    m_messenger->wait_until_applied();
     audiodevice().shutdown();
+    // Every request to io is in its inbox before the scheduler goes: the
+    // delivery thread delivers the direct requests and the hops
+    m_messenger->wait_until_delivered();
+    m_scheduler.reset();
+    TLOG_I("app", "the messenger's delivery thread stops");
+    m_messenger->stop();
+    // Before the log stops (main())
+    TLOG_I("mq", "dropped real time events in this session: {}", m_messenger->dropped_messages_in_session());
     if (TMainWindow::has_instance()) {
         delete TMainWindow::instance();
     }

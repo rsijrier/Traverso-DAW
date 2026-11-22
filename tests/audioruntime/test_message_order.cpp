@@ -123,10 +123,10 @@ static bool wait_for(QCoreApplication& app, Done done)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    // The messenger first, in the GUI thread, as the application makes
-    // it (Traverso.cpp): the first call decides its thread
-    tsmp();
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     TAudioDevice device;
+    device.set_apply_messages_callback(messenger.apply_messages_callback());
     TAudioDeviceSetup setup;
     setup.set_driver_type("Dummy");
     setup.set_sample_rate(48000);

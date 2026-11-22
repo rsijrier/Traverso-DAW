@@ -57,6 +57,7 @@ target_link_libraries(traverso
     PRIVATE
         traversocore
         traversoaudioruntime
+        traversoioscheduler
         traversoaudiofileio
         traversobyteio
         traversosupport

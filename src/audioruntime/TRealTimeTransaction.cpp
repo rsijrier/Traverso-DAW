@@ -10,6 +10,9 @@
 #include "TLog.h"
 
 #include <QCoreApplication>
+#include <QMetaObject>
+#include <QObject>
+#include <QPointer>
 #include <QThread>
 #include <chrono>
 #include <vector>
@@ -17,25 +20,17 @@
 static TRealTimeTransaction* s_current = nullptr;
 
 // All changes of one transaction. Applied in the audio thread, deleted in the
-// messenger's worker thread, which frees what the changes own.
+// delivery thread once the audio thread applied them: the changes free what
+// the audio thread let go of, and none runs a continuation (that is what
+// after_applied() is for)
 struct TRealTimeChangeBatch
 {
     std::vector<std::unique_ptr<TRealTimeChange>> changes;
+    // The hops of after_applied(), in the order of the calls; carried by the
+    // delivery thread once the batch is applied (deliver())
+    std::vector<TRealTimeTransaction::AfterApplied> afterApplied;
     std::chrono::nanoseconds              applyDuration{0};
     cycle_t                               cycle{0};
-
-    // Messenger worker thread, after real-time. Front to back, in the
-    // order the publishables joined the transaction: a change's destructor
-    // runs its after real-time work (TRtAfterRealTimeStep), and that work
-    // runs in the order it was added. Not left to std::vector: the standard
-    // leaves the order in which it destroys its elements open (libc++
-    // destroys back to front)
-    ~TRealTimeChangeBatch()
-    {
-        for (std::unique_ptr<TRealTimeChange>& change : changes) {
-            change.reset();
-        }
-    }
 
     void apply_in_audio_thread() T_REALTIME_SAFE
     {
@@ -53,9 +48,27 @@ struct TRealTimeChangeBatch
         applyDuration = end - start;
         // The cycle the audio thread's own records carry
         cycle = TLog::audio_cycle();
+        // The messenger's measurement of the cycle
+        tsmp().count_applied_batch(changes.size());
     }
 
-    // Messenger worker thread: how long the audio thread spent on the batch,
+    // Delivery thread, after the audio thread applied the batch: each hop to
+    // its one destination. An io hop's request goes into its scheduler's
+    // inbox, its address (this thread is the inbox's one producer). An owner's
+    // closure goes to the messenger, on the GUI thread, as the io answers do
+    // (deliver_from_io()): it checks its owner's QPointer there
+    static void deliver(std::vector<TRealTimeTransaction::AfterApplied>& afterApplied)
+    {
+        for (TRealTimeTransaction::AfterApplied& next : afterApplied) {
+            if (next.ioRequest.request) {
+                next.ioRequest.destination->post(std::move(next.ioRequest.request));
+            } else {
+                QMetaObject::invokeMethod(&tsmp(), std::move(next.closure), Qt::QueuedConnection);
+            }
+        }
+    }
+
+    // Delivery thread: how long the audio thread spent on the batch,
     // in which cycle, in the session log, a metric for every build. Written
     // later than the batch was applied, so the cycle tells when it was.
     void report() const
@@ -148,19 +161,44 @@ void TRealTimeTransaction::withdraw(TRealTimePublishable* publishable)
     }
 }
 
+void TRealTimeTransaction::after_applied(TIOAddressedRequest ioRequest)
+{
+    // Empty is nothing: an empty io transaction gives no request
+    if (!ioRequest.request) {
+        return;
+    }
+    Q_ASSERT_X(ioRequest.destination, "TRealTimeTransaction::after_applied", "a request without its inbox");
+    outermost()->m_afterApplied.push_back(AfterApplied{.ioRequest = ioRequest, .closure = {}});
+}
+
+void TRealTimeTransaction::after_applied(QObject* owner, std::function<void()> closure)
+{
+    Q_ASSERT_X(owner && closure, "TRealTimeTransaction::after_applied", "a hop to an owner needs its owner and its closure");
+    // The owner's QPointer is made here, on the GUI thread, and read there
+    // when the closure runs: the delivery thread never touches the owner
+    outermost()->m_afterApplied.push_back(AfterApplied{
+        .ioRequest = {},
+        .closure = [guard = QPointer<QObject>(owner), closure = std::move(closure)]() {
+            if (guard) {
+                closure();
+            }
+        }});
+}
+
 void TRealTimeTransaction::commit()
 {
-    if (m_toPublish.isEmpty()) {
+    // Empty is nothing: no change and no hop
+    if (m_toPublish.isEmpty() && m_afterApplied.empty()) {
         return;
     }
 
     auto* batch = new TRealTimeChangeBatch;
+    batch->afterApplied = std::move(m_afterApplied);
     batch->changes.reserve(m_toPublish.size());
 
-    // Once per publishable, and its pointer is not touched after: a
-    // publishable may delete itself in create_change()
-    // (TRtAfterRealTimeWork). Its withdraw() leaves this list alone, because
-    // ~TRealTimeTransaction() reset the open transaction before it commits
+    // Once per publishable. A publishable destroyed meanwhile left the list
+    // (withdraw()); ~TRealTimeTransaction() reset the open transaction before
+    // it commits, so a withdraw() now leaves this list alone
     for (TRealTimePublishable* publishable : std::as_const(m_toPublish)) {
         batch->changes.push_back(publishable->create_change());
     }
@@ -175,8 +213,14 @@ void TRealTimeTransaction::commit()
     tsmp().post_rt_task(
         [batch]() T_REALTIME_SAFE { batch->apply_in_audio_thread(); },
         [batch]() {
-            // Worker thread, after the audio thread applied the changes
-            batch->report();
+            // Delivery thread, after the audio thread applied the changes. The
+            // batch's changes are freed first, then the hops of
+            // after_applied() are carried
+            if (!batch->changes.empty()) {
+                batch->report();
+            }
+            std::vector<AfterApplied> afterApplied = std::move(batch->afterApplied);
             delete batch;
+            TRealTimeChangeBatch::deliver(afterApplied);
         });
 }

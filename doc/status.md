@@ -562,6 +562,7 @@ Other open tasks:
   allocations, so for the load time; not for the amount of memory in
   use, which stays as it is. Done when a stream's buffers come from the
   pool and the load at 64 frames no longer scales with the slot count.
+  - Replaces an interim of rebuild phase A (Remon, 2026-11-21): a stream's rings are made in its first seek on a pool thread (`TBufferedAudioStream::step()`; the contract of `TIOStream::prepare_ring_buffers()` says so); with the pool that place is designed again.
 - **T153 `-ffp-contract=off` project-wide** (Remon, 2026-11-14; rank: Remon
   to place). Same bits on every platform; needed once reference renders are
   compared across platforms. Costs a little speed on ARM, nothing on x86-64
@@ -1933,7 +1934,9 @@ From the GPU waveform test program, clip edges in variant A (branch
   takes the writers out before their files are finished, and the last part
   of the takes is lost. Only the signal path (SIGTERM, SIGHUP) waits, with a
   20 ms poll in `Traverso::close_without_questions()`.
-  - Solved in phase A of the atomic add rebuild (writer leaves io by itself; the close waits for the write scheduler to hold no writers; close() goes). Until then, do not close a project while a take is still finishing.
+  - Not solved in phase A (Remon, 2026-11-21, scope audit): phase A built the parts below it (a writer leaves io by itself, step 9; `remove_client()` waits on an event, step 10), but the asynchronous close is the project manager's lifecycle, its own work order, designed as a whole. Until then, do not close a project while a take is still finishing.
+  - Designed and decided for it on 2026-11-21 (the input for its work order): a close the user starts asks first while a recording rolls ("Recording is running. Stop recording and close?"); one close path that never refuses: it ends the takes as at a stop and returns to the event loop, each end set's reply finishes its take, and at "no takes left" the close goes on with its own save; the main window is disabled while takes finish (`closingTakesLeft(count)`); a quit, SIGTERM, SIGHUP or a logout joins the close and replaces what follows it; `commitData()` asks when the session manager allows interaction and otherwise not, and cancels the logout while takes finish; core opens no dialogs (`TInformUser` is its route to the user, its GUI side gives the main window as parent); dialogs with their own event loop get the main window as parent and check a `QPointer` to the project after it.
+  - Built on rebuild/phase-a and not committed: step 10d (`TProjectClose`, the manager's close path). It repeated the approach taken out on 2026-11-18 (a deferred close with continuations at every caller of the project manager), and it needed the callers that chain work after a close (`NewProjectDialog`: remove, then create and load) to change as well. Kept as a reference: `~/Development/Traverso/builds/rebuild-phase-a-step10d-async-close-PARKED-2026-11-21.diff`.
   - Tried and taken out (review 2026-11-18): `TProjectManager::when_takes_written(then)`,
     a deferred close on `TProject::recordingTakesChanged`, at six callers
     with 0 = "later" as a return value. Too much code in the project
@@ -2599,6 +2602,10 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     with it.
   - Not seen: `audio-recorder` 52e9d755, the night of 2026-11-20 (that Qt,
     with `tests/tsan.supp`): the full `ctest -j2` and 5 of 5 alone passed.
+  - Seen again: 2026-11-21 14:36 on `rebuild/phase-a` 85f70988 with the
+    uncommitted step 9 (that Qt, with `tests/tsan.supp`), once in the full
+    `ctest -j2`, with no output; passed alone. Log:
+    `~/Development/Traverso/builds/rebuild-phase-a-step9-tsan.2026-11-21.ctest.log`.
   - Proposal: first keep the app's output (into the script's temp
     directory, printed when the app fails), so the next failure shows the
     report; then fix what it shows.
@@ -2608,8 +2615,8 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   fails now and then becomes a task).
   - What it tests: a take started and stopped at once reaches
     `finish_take()` with 0 frames, as after a JACK relocate right after the
-    start (`test_recording_session.cpp:492-503`, the check "empty:
-    fileFinished() carries 0 frames").
+    start (`test_recording_session.cpp`, the check "empty: the writer
+    wrote 0 frames").
   - Why it fails now and then: `start()` and `end_takes()` each publish
     their own transaction (`TRecordingSession.cpp:40`, `:113`), so the
     audio thread gets two messages. The test's audio side is the Dummy
@@ -2629,9 +2636,82 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - Built: the test cannot run a cycle itself (`TAudioDevice::run_cycle()`
     is private). It holds the Dummy driver's audio thread at the end of its
     own process callback and lets one cycle through at a time (`CycleGate`,
-    `test_recording_session.cpp`). Both paths are checked: "empty:
-    fileFinished() carries 0 frames" and "one cycle: fileFinished() carries
-    one buffer" (`:505-515`).
+    `test_recording_session.cpp`). Both paths are checked: "empty: the
+    writer wrote 0 frames" and "one cycle: the writer wrote one buffer".
+- **T196 The test `shortcut_parity` fails under ASan: the application leaks
+  at exit** (low; Remon, 2026-11-21). The application that check.sh runs
+  (`--dump-shortcut-table`) leaks 992 bytes in 5 allocations: the
+  TraversoCommands plugin object, made in `TConfig::load_configuration()`
+  (`TraversoCommands.cpp:74`), and its `QHash<TActionId, int>`, never
+  deleted. LeakSanitizer's exit code stops check.sh, which sends the app's
+  output to /dev/null (T185), so ctest shows nothing.
+  - Seen: under ASan on 2026-11-15 and 2026-11-16 (rs-asan, night-rs-asan,
+    night-slim-asan) and the night of 2026-11-21 on `rebuild/phase-a`
+    8ca4b6ab. The leak report, from one run by hand:
+    `~/Development/Traverso/builds/rebuild-phase-a-asan.shortcut-parity.manual-2026-11-21.log`.
+  - No list of known failures in the night run: a new leak in this test
+    must still show.
+- **T197 The test `derived_ids` fails under ASan: it does not free the
+  QObjects it makes** (low; Remon, 2026-11-21). 7432 bytes in 90
+  allocations, the objects made with `TObjectFactory::make_derived()`
+  (`test_derived_ids.cpp:157`) and their connection data.
+  - Seen: under ASan on 2026-11-15 and 2026-11-16 and the night of
+    2026-11-21 on `rebuild/phase-a` 8ca4b6ab. Log:
+    `~/Development/Traverso/builds/saved-night-2026-11-21/rebuild-phase-a-asan.night-2026-11-21.ctest.log`.
+  - No list of known failures in the night run: a new leak in this test
+    must still show.
+- **T198 A post after the audio device's last shutdown is not caught at the
+  poster** (low; Remon, 2026-11-21, from rebuild phase A step 7b). Since 7b
+  nothing is left unapplied at the messenger's stop: `~Traverso()` waits
+  until the audio thread applied everything, and `stop()` asserts
+  `messages_not_applied() == 0`. A post after `audiodevice().shutdown()`
+  trips that assert at the stop, not where it was posted.
+  - The obstacle: `shutdown()` is also the first step of every driver
+    switch (`set_parameters()`) and of `~TAudioDevice()`, and a post during
+    a switch is legitimate (the next driver applies it).
+  - Proposal: `shutdown()` keeps only the last stop and marks it; the
+    current body becomes a private stop that `set_parameters()` and
+    `~TAudioDevice()` call. The messenger holds the mark, and
+    `post_rt_task()` asserts on it, so every poster is caught (`commit()`,
+    `TSheet.cpp:902`, the JACK driver). Test: a post after the last
+    `shutdown()` asserts.
+- **T199 Stall detection on the growing io queues** (low; Remon,
+  2026-11-22: not now, with the headroom indicator). Since every io request
+  and reply goes through the messenger, the growing queues can be watched
+  in one place. Per round of the delivery thread, per growing queue (the
+  requests to io, the replies from io, the scheduler's inbox): the fill
+  rising while its consumer stands still means the consumer stalled (io on
+  a hung NAS); the fill rising while the consumer advances slower than the
+  posts means a producer floods it (a runaway add, a programming error).
+  Log a warning and feed the disk indicator; no intervention. What to do
+  with the outcome, how to tell the user and how to show it come later.
+  - **What exists:** each growing queue counts its posts (`posted()`,
+    `TThreadQueue.h:188`) and has its fill (`size_approx()`, `:170`); what
+    the consumer took is posts minus fill, so no second counter is needed.
+    `high_water()` and the grown capacity are logged only at the stop, in a
+    debug build (`TRealTimeMessenger::log_measurement()`,
+    `TRealTimeMessenger.cpp:112`). The delivery round runs on every post
+    and at least every 50 ms (`:382`): a check there detects that an event
+    did not come, which CLAUDE.md allows. The disk indicator samples the
+    scheduler's meters with a display timer
+    (`SystemResources::update_status()`, `InfoWidgets.cpp:162`).
+  - **What it cannot see yet:**
+    - Two of the three queues have the delivery thread itself as their
+      consumer (`requests_to_io()`, `replies_from_io()`): it cannot see its
+      own stall, only a producer that floods.
+    - The scheduler's inbox is the queue where a stall means something.
+      The messenger knows no scheduler, but holds the inbox's address while
+      it delivers (`TIOAddressedRequest::destination`). Open: who measures
+      the inbox, the messenger in its round or the scheduler itself.
+    - A hung NAS does not grow the inbox: the scheduler thread never waits
+      for io, a hung step blocks one worker. The step load counts finished
+      steps only (`get_step_load()`, `TIOScheduler.h:301`), so it drops to
+      zero, and `lowest_buffer_fill()` reports 100 when no step reported
+      (`:305`): the disk indicator shows full buffers. Catching it needs a
+      new measure, a step in flight too long; the scheduler knows which
+      steps are in flight, not since when.
+  - Look at it during rebuild phase B when a change touches the io queues
+    or the meters, and update this task (Remon, 2026-11-22).
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`

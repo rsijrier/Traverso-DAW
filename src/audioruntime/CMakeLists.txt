@@ -24,7 +24,6 @@ set(TRAVERSO_AUDIORUNTIME_SOURCES
     TTransportControl.h TTransportControl.cpp
     TProcessContext.h
     TRealTimeTransaction.h TRealTimeTransaction.cpp
-    TRtAfterRealTime.h TRtAfterRealTime.cpp
     TRealTimeSnapshot.h
     TRealTimeValue.h
     TRealTimeList.h

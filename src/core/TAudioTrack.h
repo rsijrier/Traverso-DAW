@@ -198,8 +198,9 @@ private:
     // GUI thread. The take's recorder while one is attached
     TAudioRecorder*      m_recorder{nullptr};
     // Audio thread. The call graph, built by build_process_callbacks(). The
-    // audio thread calls those of the last applied transaction; the message
-    // queue worker frees the old vector. Starts with process_clips() alone
+    // audio thread calls those of the last applied transaction; the
+    // messenger's delivery thread frees the old vector. Starts with
+    // process_clips() alone
     TRealTimeValue<std::vector<TProcessCallBack>> m_processCallbacks{
         {TProcessCallBack::from_method<TAudioTrack, &TAudioTrack::process_clips>(this)}};
 

@@ -33,10 +33,9 @@ class TPeakBuildService;
 // functions give way to the objects (doc/decisions.md, 2026-11-14).
 struct TRecordingServices
 {
-    // The song's read scheduler and the application's write scheduler
-    TIOScheduler*      readScheduler{nullptr};
-    TIOScheduler*      writeScheduler{nullptr};
-    // The song in the read scheduler: no idle work while it records
+    // The application's io scheduler: the takes' writers and sources
+    TIOScheduler*      ioScheduler{nullptr};
+    // The song in the io scheduler: no idle work while it records
     TIOGroup*          ioGroup{nullptr};
     // The project's peak builds: a recording's levels above level 0
     TPeakBuildService* peakBuilds{nullptr};
@@ -71,12 +70,11 @@ struct TRecordingServices
 // every armed track's take starts in the same cycle, the session is one
 // undo step, the disk records meanwhile.
 //
-// What is in it: the takes that record or finish (TAudioTake, owned), the
-// writers whose input ends with the open transaction.
+// What is in it: the takes that record or finish (TAudioTake, owned).
 //
-// Who calls it: TSheet, its owner, on the GUI thread; the writers'
-// fileFinished comes queued from the DiskIO thread. The audio thread only
-// calls the recorders, through the tracks' call graphs.
+// Who calls it: TSheet, its owner, on the GUI thread; the end sets' replies
+// come there from the messenger (TIOTransaction::after_io()). The audio
+// thread only calls the recorders, through the tracks' call graphs.
 class TRecordingSession : public QObject
 {
     Q_OBJECT
@@ -111,13 +109,20 @@ signals:
     void takesChanged();
 
 private:
-    // The running takes not ended before leave their tracks in transaction,
-    // and their writers' inputs end once the audio thread applied it
-    void detach_running_takes(TRealTimeTransaction& transaction);
+    // takes leave their tracks in transaction, and their writers' inputs end
+    // once the audio thread applied it (one end set); finish_take() follows
+    // for each at the set's reply. takes: running, not ended; not empty
+    void detach_takes(TRealTimeTransaction& transaction, const std::vector<TAudioTake*>& takes);
+    // A writer's first failed write (the scheduler's event, on_write_failure()
+    // in start()): its take ends through the stop route, the others go on,
+    // and the user is told which file is incomplete. A take ended already
+    // only gets the message
+    void end_failed_take(const TIOStream* writer);
     // Why target's track does not record, to the user (not for NotArmed)
     void tell_failure(const TTakeTarget& target, TAudioTake::Failure failure);
-    // At the writer's fileFinished(writtenFrames), queued
-    void finish_take(TAudioTake* take, qint64 writtenFrames);
+    // The end set named writer in finished: its file is written and it is
+    // out of io
+    void finish_take(const TIOStream* writer);
 
     TRecordingServices                       m_services;
     // Recording or finishing their files; a take goes once its file is

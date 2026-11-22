@@ -7,6 +7,7 @@
 // audio thread, and when something on that thread clears them (a plugin),
 // the next cycle sets them again.
 
+#include "TRealTimeMessenger.h"
 #include "TAudioDevice.h"
 #include "TAudioDeviceClient.h"
 #include "TAudioDeviceSetup.h"
@@ -74,7 +75,10 @@ static bool wait_for(QCoreApplication& app, Done done)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The messenger first, as the application's owner makes it (Traverso)
+    TRealTimeMessenger messenger;
     TAudioDevice device;
+    device.set_apply_messages_callback(messenger.apply_messages_callback());
 
     std::printf("denormals on the audio threads: %s\n", TDenormals::mode_name());
 #if !defined(TEST_MXCSR)

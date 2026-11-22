@@ -12,6 +12,7 @@
 
 #include "TAudioReader.h"
 #include "TIOScheduler.h"
+#include "test_io_scheduler.h"
 #include "TIOIdleTask.h"
 #include "TPeakBuildTask.h"
 #include "TPeakStream.h"
@@ -28,7 +29,7 @@
 #include <memory>
 #include <thread>
 
-// A build as the read scheduler runs it, timed per step
+// A build as the io scheduler runs it, timed per step
 class MeasuredBuild final : public TIOIdleTask
 {
 public:
@@ -65,6 +66,9 @@ private:
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
     if (argc < 2) {
         std::printf("usage: %s <directory> [threads] [idle limit]\n", argv[0]);
         return 2;
@@ -79,7 +83,7 @@ int main(int argc, char** argv)
     std::atomic<qint64> stepNanoseconds{0};
     const QStringList files = directory.entryList(QDir::Files, QDir::Name);
 
-    TIOScheduler scheduler(threads);
+    TestIOScheduler scheduler(threads);
     scheduler.set_idle_limit(idleLimit);
     scheduler.start();
 

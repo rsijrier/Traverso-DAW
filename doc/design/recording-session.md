@@ -51,7 +51,7 @@ takes that are kept, and undo of everything else.
 
 A change of the device's rate restarts the device, and
 `TSheet::audiodevice_params_changed()` then seeks one buffer ahead so
-the read scheduler refills its buffers at the new rate. While recording,
+the io scheduler refills its buffers at the new rate. While recording,
 that seek (not refused: it is the sheet's own, `locate_transport()`)
 stops the recording (decision 2), so no take holds audio of two rates.
 Follows from the code; not tested at runtime yet.

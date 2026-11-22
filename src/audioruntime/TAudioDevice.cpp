@@ -289,10 +289,11 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
         TLOG_RT_W("audio", "late driver wakeup: {} frames to process instead of {}", nframes, m_bufferSize);
     }
 
-    // Apply what the GUI posted before processing, so the cycle sees the
-    // current clients and state. A driver that just started then never
-    // processes a client whose removal was posted before it started
-    tsmp().apply_posted_messages();
+    // The messenger's turn, first: what the GUI posted is applied before
+    // processing, so the cycle sees the current clients and state. A
+    // driver that just started then never processes a client whose removal
+    // was posted before it started
+    m_applyMessagesCallBack();
 
     // The sheets publish their transport position with this time
     m_processCallBackData.set_cycle_start_nanoseconds(TClock::now_nanoseconds());
@@ -305,7 +306,7 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
         }
     }
 
-    // Wakes the messenger's worker thread, which runs the callbacks of
+    // Wakes the messenger's delivery thread, which runs the callbacks of
     // the changes applied this cycle. The GUI follows the transport with
     // TFrameClock, not with an event per cycle
     tsmp().post_from_audio_thread(TRealTimeMessage{});
@@ -348,6 +349,16 @@ void TAudioDevice::delay( float  )
 }
 
 
+void TAudioDevice::set_apply_messages_callback(TApplyMessagesCallBack applyMessagesCallBack)
+{
+    Q_ASSERT_X(applyMessagesCallBack, "TAudioDevice::set_apply_messages_callback", "an empty callback");
+    Q_ASSERT_X(!m_applyMessagesCallBack, "TAudioDevice::set_apply_messages_callback", "set twice");
+    // Before the first set_parameters(): the start of every audio thread
+    // orders this write before its reads
+    Q_ASSERT_X(!m_driver && !m_audioThread, "TAudioDevice::set_apply_messages_callback", "an audio thread may run");
+    m_applyMessagesCallBack = applyMessagesCallBack;
+}
+
 /**
  * This function is used to initialize the TAudioDevice's audioThread with the supplied
  * rate, bufferSize, channel/bus config, and driver type. In case the TAudioDevice allready was configured,
@@ -360,6 +371,7 @@ void TAudioDevice::delay( float  )
 void TAudioDevice::set_parameters(TAudioDeviceSetup ads)
 {
     PENTER;
+    Q_ASSERT_X(m_applyMessagesCallBack, "TAudioDevice::set_parameters", "no messenger callback (set_apply_messages_callback())");
 
     shutdown();
 
@@ -676,6 +688,10 @@ int TAudioDevice::shutdown( )
             m_audioChannels.removeAll(chan);
         }
 
+        // The driver's thread has stopped: what it posted (a driver posts to
+        // itself, TPipeWireDriver, TJackDriver) is delivered before the driver
+        // goes, so the delivery thread never reads a deleted driver
+        tsmp().wait_until_delivered();
         delete m_driver;
         m_driver = nullptr;
     }
@@ -917,40 +933,17 @@ void TAudioDevice::remove_client( TAudioDeviceClient * client )
     }
 
     // The owner deletes the client after this (a closed project deletes
-    // itself), so the audio thread must be done with it
-    if (!wait_until_changes_applied(1000)) {
-        PERROR(QString("AudioDevice: the audio thread did not apply the removal of client %1").arg(client->m_name));
-        return;
-    }
+    // itself), so the audio thread must be done with it: the messenger's
+    // count of what it applied reaches the removal, an event, no timeout
+    tsmp().wait_until_applied();
+    // And the delivery thread: what the audio thread made for the client's
+    // objects before it let go of them (a sheet's posts) is delivered first,
+    // in the order it was made, so it never reads an object that is gone
+    tsmp().wait_until_delivered();
 
     client->set_connected(false);
     emit audioDeviceClientRemoved(client);
 }
-
-bool TAudioDevice::wait_until_changes_applied(int timeoutMilliseconds)
-{
-    // The audio thread applies posted changes at the start of a cycle, then
-    // processes that cycle with the new state and counts it. A change posted
-    // after a cycle started waits for the next one, so two counts later the
-    // old state is certainly no longer in use.
-    const cycle_t start = m_cycleCount.load(std::memory_order_acquire);
-
-    // Check once per audio period, the time between two cycles
-    const unsigned long periodMicroseconds = (m_rate > 0) ? (1000000UL * m_bufferSize) / m_rate : 1000;
-
-    QElapsedTimer timer;
-    timer.start();
-
-    while (m_cycleCount.load(std::memory_order_acquire) < start + 2) {
-        if (timer.elapsed() > timeoutMilliseconds) {
-            return false;
-        }
-        QThread::usleep(periodMicroseconds);
-    }
-
-    return true;
-}
-
 
 void TAudioDevice::audiothread_finished()
 {
@@ -967,10 +960,7 @@ void TAudioDevice::xrun( )
 {
     const uint count = m_xrunCount.fetch_add(1, std::memory_order_relaxed) + 1;
     TLOG_RT_W("audio", "xrun {}", count);
-    tsmp().post_from_audio_thread(TRealTimeMessage{
-        .rtTask = nullptr,
-        .afterApplied = [this]() { emit bufferUnderRun(); }
-    });
+    tsmp().emit_from_audio_thread<&TAudioDevice::bufferUnderRun>(this);
 
     // A storm: the GUI's watchdog timer sees the flag within half a second
     // and switches to the Dummy driver (check_audio_thread_progress());
@@ -1012,8 +1002,9 @@ void TAudioDevice::check_audio_thread_progress()
         set_parameters(fallback_setup());
         emit audioThreadStalled(driverType);
     } else {
-        PERROR(QString("AudioDevice: the Dummy driver audio thread stopped processing too"));
-        emit audioThreadDead();
+        // Then memory corruption is the most likely cause: the application
+        // ends at once, it does not wait for a clean stop
+        qFatal("AudioDevice: the Dummy driver's audio thread stopped processing too, the application ends");
     }
 }
 
