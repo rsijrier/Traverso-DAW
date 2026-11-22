@@ -43,11 +43,12 @@ static void check(bool ok, const char* what)
     }
 }
 
-// The GUI's events until done() holds, at most five seconds; true when it
-// held
-static bool wait_for(const std::function<bool()>& done, const std::function<void()>& deliver = {})
+// The GUI's events until done() holds, at most guard milliseconds (five
+// seconds unless given): the guard only ends a case whose event never
+// comes. True when it held
+static bool wait_for(const std::function<bool()>& done, const std::function<void()>& deliver = {}, int guard = 5000)
 {
-    for (int i = 0; i < 5000; ++i) {
+    for (int i = 0; i < guard; ++i) {
         if (deliver) {
             deliver();
         }
@@ -247,8 +248,12 @@ int main(int argc, char** argv)
         for (int i = 0; i < sets; ++i) {
             scheduler.add_streams({&stream}, &song, &owner, [&answered, i](std::vector<TIOStream*>) { answered.push_back(i); });
         }
-        check(wait_for([&] { return int(answered.size()) == sets; }, [&] { scheduler.deliver(); }),
-              "finding 14: 10000 sets posted without taking an answer, every answer came");
+        // 10000 sets take seconds under TSan: a longer guard, no part of the wait
+        const bool all = wait_for([&] { return int(answered.size()) == sets; }, [&] { scheduler.deliver(); }, 60000);
+        check(all, "finding 14: 10000 sets posted without taking an answer, every answer came");
+        if (!all) {
+            std::printf("finding 14: %zu of %d answers came\n", answered.size(), sets);
+        }
         bool inOrder = true;
         for (int i = 0; i < int(answered.size()); ++i) {
             inOrder = inOrder && answered[size_t(i)] == i;
