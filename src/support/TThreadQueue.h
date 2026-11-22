@@ -5,11 +5,13 @@
 
 #include "TRealTime.h"
 #include "cameron/readerwritercircularbuffer.h"
+#include "cameron/readerwriterqueue.h"
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <type_traits>
 #include <utility>
 
@@ -17,16 +19,24 @@
 // thread, in the order they were pushed, without a lock. The messenger's
 // queues are of this kind (TRealTimeMessenger).
 //
-// Where it comes from: moodycamel's BlockingReaderWriterCircularBuffer
-// (cameron/readerwritercircularbuffer.h), used as it is; this type gives it
-// Traverso's names and says once which calls are real-time safe.
+// Where it comes from: moodycamel's queues, used as they are; this type
+// gives them Traverso's names and says once which calls are real-time safe.
+// Two forms, the template parameter (TQueueForm):
+// - Fixed: BlockingReaderWriterCircularBuffer (cameron/readerwritercircularbuffer.h),
+//   its capacity allocated in the constructor. The real-time queues.
+// - Growing: ReaderWriterQueue (cameron/readerwriterqueue.h), which grows
+//   when it is full. Only where neither end is the audio thread: the io
+//   queues.
+// The names follow the form, so the wrong call does not compile.
 //
 // The rules:
 // - One producer and one consumer. A second producer (or consumer) on the
 //   same queue is a bug, not a case it handles: give each pair of threads a
 //   queue of its own. "The producer" is a role: the thread may change (a new
 //   audio driver brings a new audio thread), never two at a time.
-// - Fixed capacity, allocated in the constructor; nothing allocates after.
+// - Fixed: capacity allocated in the constructor; nothing allocates after.
+//   Growing: post() allocates when the queue is full, never fails and never
+//   waits; it is never real-time.
 // - try_post() and try_retrieve() never wait. They are real-time safe when moving
 //   a T is (a trivially copyable T, the compiler checks it): in the audio
 //   thread, try_retrieve() overwrites the caller's item, which must free nothing.
@@ -34,6 +44,8 @@
 //   scheduler's outbox carries TIOReply (a std::function and a vector) from
 //   the io thread to the delivery thread.
 // - post_waiting() and pop_waiting_for() wait: never in the audio thread.
+//   They, try_post(), failed_pushes() and waited_pushes() exist on Fixed
+//   only; post() on Growing only.
 //
 // The measurement, its only logic of its own: the
 // highest fill seen after a push (high_water()), the pushes that found the
@@ -47,14 +59,17 @@
 // Not Qt: it builds and is tested without Qt.
 //
 // The form of a queue (its template parameter): Fixed, the capacity given
-// at construction, allocated once
-enum class TQueueForm { Fixed };
+// at construction, allocated once; Growing, a capacity that grows
+enum class TQueueForm { Fixed, Growing };
 
 template <class T, TQueueForm Form = TQueueForm::Fixed>
 class TThreadQueue
 {
+    static constexpr bool IsFixed = Form == TQueueForm::Fixed;
+
 public:
-    // Any thread, once. capacity: the most items it holds at a time
+    // Any thread, once. capacity: Fixed, the most items it holds at a time;
+    // Growing, the items it holds before it first grows
     explicit TThreadQueue(std::size_t capacity)
         : m_queue(capacity)
     {
@@ -68,6 +83,7 @@ public:
     // the consumer's semaphore when that one sleeps) for a trivially
     // copyable T
     bool try_post(T&& item) T_REALTIME_SAFE_IF(std::is_trivially_copyable_v<T>)
+        requires IsFixed
     {
         bool pushed = false;
         T_REALTIME_SAFE_BY_CONTRACT(pushed = m_queue.try_enqueue(std::move(item));)
@@ -82,11 +98,25 @@ public:
     // The producer, never the audio thread. Waits while the queue is full
     // (counted once per push that had to wait)
     void post_waiting(T&& item) T_BLOCKING
+        requires IsFixed
     {
         // A failed try leaves the item as it was
         if (!m_queue.try_enqueue(std::move(item))) {
             m_waitedPushes.store(m_waitedPushes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
             m_queue.wait_enqueue(std::move(item));
+        }
+        note_fill();
+    }
+
+    // The producer of a Growing queue, never real-time. Never fails and never
+    // waits: a full queue grows (it allocates)
+    void post(T&& item) T_BLOCKING
+        requires(!IsFixed)
+    {
+        if (!m_queue.enqueue(std::move(item))) {
+            // Its block could not be allocated: out of memory, nothing
+            // sensible can follow
+            std::abort();
         }
         note_fill();
     }
@@ -104,18 +134,28 @@ public:
     // timeout; false when none came
     template <class Rep, class Period>
     bool pop_waiting_for(T& item, std::chrono::duration<Rep, Period> timeout) T_BLOCKING
+        requires IsFixed
     {
         return m_queue.wait_dequeue_timed(item, timeout);
     }
 
     // Any thread. The number of items, approximate while the other side works
     std::size_t size_approx() const { return m_queue.size_approx(); }
+    // Fixed: the capacity given; Growing: what it has grown to
     std::size_t capacity() const { return m_queue.max_capacity(); }
 
     // Any thread. The measurement (the class comment)
     std::size_t high_water() const { return m_highWater.load(std::memory_order_relaxed); }
-    std::uint64_t failed_pushes() const { return m_failedPushes.load(std::memory_order_relaxed); }
-    std::uint64_t waited_pushes() const { return m_waitedPushes.load(std::memory_order_relaxed); }
+    std::uint64_t failed_pushes() const
+        requires IsFixed
+    {
+        return m_failedPushes.load(std::memory_order_relaxed);
+    }
+    std::uint64_t waited_pushes() const
+        requires IsFixed
+    {
+        return m_waitedPushes.load(std::memory_order_relaxed);
+    }
 
 private:
     // The producer, after a push: the fill now, if it is the highest yet. A
@@ -130,8 +170,10 @@ private:
         }
     }
 
-    moodycamel::BlockingReaderWriterCircularBuffer<T> m_queue;
+    std::conditional_t<IsFixed, moodycamel::BlockingReaderWriterCircularBuffer<T>, moodycamel::ReaderWriterQueue<T>>
+        m_queue;
     std::atomic<std::size_t> m_highWater{0};
+    // Fixed only (the Growing form neither fails nor waits)
     std::atomic<std::uint64_t> m_failedPushes{0};
     std::atomic<std::uint64_t> m_waitedPushes{0};
 };

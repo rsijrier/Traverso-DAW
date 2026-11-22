@@ -4,7 +4,8 @@
 // What it is for: the queue between two threads (TThreadQueue.h) keeps
 // the order, loses nothing, says when it is full or empty, is real-time
 // safe for a trivially copyable item only, and measures its highest fill and
-// its failed and waiting pushes. No Qt. Run it under TSan too.
+// its failed and waiting pushes. Its Growing form grows instead of being
+// full, and each form has only its own names. No Qt. Run it under TSan too.
 
 #include "TThreadQueue.h"
 
@@ -39,6 +40,21 @@ static_assert(noexcept(std::declval<TThreadQueue<int>&>().try_post(0)));
 static_assert(noexcept(std::declval<TThreadQueue<int>&>().try_retrieve(std::declval<int&>())));
 static_assert(!noexcept(std::declval<TThreadQueue<std::unique_ptr<int>>&>().try_post(std::unique_ptr<int>())));
 static_assert(!noexcept(std::declval<TThreadQueue<std::unique_ptr<int>>&>().try_retrieve(std::declval<std::unique_ptr<int>&>())));
+
+// The names follow the form, so the wrong call does not compile. Concepts:
+// a requires-expression outside a template is a hard error, not false
+template <class Q> concept CanPost = requires(Q q) { q.post(1); };
+template <class Q> concept CanTryPost = requires(Q q) { q.try_post(1); };
+template <class Q> concept CanPostWaiting = requires(Q q) { q.post_waiting(1); };
+template <class Q> concept CountsFailedPushes = requires(const Q q) { q.failed_pushes(); };
+template <class Q> concept CountsWaitedPushes = requires(const Q q) { q.waited_pushes(); };
+using FixedQueue = TThreadQueue<int, TQueueForm::Fixed>;
+using GrowingQueue = TThreadQueue<int, TQueueForm::Growing>;
+static_assert(!CanPost<FixedQueue> && CanPost<GrowingQueue>);
+static_assert(CanTryPost<FixedQueue> && !CanTryPost<GrowingQueue>);
+static_assert(CanPostWaiting<FixedQueue> && !CanPostWaiting<GrowingQueue>);
+static_assert(CountsFailedPushes<FixedQueue> && !CountsFailedPushes<GrowingQueue>);
+static_assert(CountsWaitedPushes<FixedQueue> && !CountsWaitedPushes<GrowingQueue>);
 
 int main()
 {
@@ -154,6 +170,45 @@ int main()
         check(queue.try_retrieve(item), "measurement: the consumer makes room");
         producer.join();
         check(queue.waited_pushes() == 1 && queue.failed_pushes() == 1, "measurement: the push that waited counts once");
+    }
+
+    // Growing: a post into a full queue grows it; the order kept, nothing
+    // lost, the mark follows the fill
+    {
+        GrowingQueue queue(4);
+        const std::size_t first = queue.capacity();
+        constexpr int Count = 1000;
+        for (int i = 0; i < Count; ++i) {
+            queue.post(int(i));
+        }
+        check(queue.capacity() >= std::size_t(Count) && queue.capacity() > first, "growing: a full queue grew");
+        check(queue.high_water() == std::size_t(Count), "growing: the mark is the fill");
+        bool inOrder = true;
+        int item = -1;
+        for (int i = 0; i < Count; ++i) {
+            inOrder = inOrder && queue.try_retrieve(item) && item == i;
+        }
+        check(inOrder, "growing: every item, in the order posted");
+        check(!queue.try_retrieve(item) && item == Count - 1, "growing: then empty, the item left as it was");
+        check(queue.high_water() == std::size_t(Count), "growing: retrieving keeps the mark");
+    }
+
+    // Growing with an item that owns memory, posted from another thread
+    {
+        TThreadQueue<std::unique_ptr<int>, TQueueForm::Growing> queue(2);
+        constexpr int Count = 300;
+        std::thread producer([&queue] {
+            for (int i = 0; i < Count; ++i) {
+                queue.post(std::make_unique<int>(i));
+            }
+        });
+        producer.join();
+        bool inOrder = true;
+        for (int i = 0; i < Count; ++i) {
+            std::unique_ptr<int> item;
+            inOrder = inOrder && queue.try_retrieve(item) && item && *item == i;
+        }
+        check(inOrder, "growing: items that own memory, from another thread, in order");
     }
 
     if (failures > 0) {
