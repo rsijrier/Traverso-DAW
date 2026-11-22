@@ -182,10 +182,8 @@ int main(int argc, char** argv)
         }
 
         scheduler.remove_group(&song);
-        const TIOInbox& inbox = messenger.io_inbox();
-        print_queue("GUI to io", inbox.capacity(TIOInbox::Sender::GuiThread), inbox.high_water(TIOInbox::Sender::GuiThread));
-        print_queue("delivery thread to io", inbox.capacity(TIOInbox::Sender::DeliveryThread),
-                    inbox.high_water(TIOInbox::Sender::DeliveryThread));
+        print_queue("GUI to delivery thread", messenger.io_hand_overs().capacity(), messenger.io_hand_overs().high_water());
+        print_queue("delivery thread to io", scheduler.requests_queue().capacity(), scheduler.requests_queue().high_water());
         print_queue("io to delivery thread", messenger.io_outbox().capacity(), messenger.io_outbox().high_water());
     }
 
@@ -210,8 +208,7 @@ int main(int argc, char** argv)
             inOrder = inOrder && ranAs[size_t(i)] == i;
         }
         check(inOrder, "1000 requests: taken in the order posted");
-        constexpr TIOInbox::Sender gui = TIOInbox::Sender::GuiThread;
-        print_queue("GUI to io", tsmp().io_inbox().capacity(gui), tsmp().io_inbox().high_water(gui));
+        print_queue("delivery thread to io", scheduler.requests_queue().capacity(), scheduler.requests_queue().high_water());
     }
 
     // Finding 14: the test's thread posts 10000 sets and runs no answer

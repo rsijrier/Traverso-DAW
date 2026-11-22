@@ -115,7 +115,8 @@ static_assert(std::is_trivially_copyable_v<TRealTimeMessage>);
 //   io scheduler: the GUI's posts to the audio thread (post_rt_task(), a
 //   transaction's commit), the audio thread's posts to the GUI
 //   (post_from_audio_thread(), emit_from_audio_thread()), and the io
-//   scheduler's inbox and outbox (io_inbox(), io_outbox()). Its delivery to
+//   scheduler's direct requests and answers (io_hand_overs(), io_outbox()):
+//   it delivers into the scheduler's own inbox. Its delivery to
 //   the GUI thread is a queued call; the other queued Qt calls between
 //   threads are not its routes: the scheduler's seekFinished (until the
 //   transport refactor) and those phase A did not move (peak builds, the
@@ -269,13 +270,12 @@ public:
         });
     }
 
-    // GUI thread, when the scheduler is made (Traverso). The application's
-    // io scheduler's inbox and outbox (TIOMessages.h): the messenger owns
-    // them, the scheduler keeps references (TIOScheduler's constructor). The
-    // outbox wakes this messenger's delivery thread, which brings the answers to the
-    // GUI thread. They live as long as the messenger
-    TIOInbox& io_inbox() { return m_ioInbox; }
-    TThreadQueue<TIOReply, TQueueForm::Growing>& io_outbox() { return m_ioOutbox; }
+    // GUI thread, when the scheduler is made (Traverso). The queue for the
+    // io scheduler's answers (TIOMessages.h): the messenger owns it, the
+    // scheduler keeps a reference (TIOScheduler's constructor). It wakes
+    // this messenger's delivery thread, which brings the answers to the GUI
+    // thread. It lives as long as the messenger
+    TIOReplyQueue& io_outbox() { return m_ioOutbox; }
     // GUI thread, when the scheduler is made. The queue for the scheduler's
     // direct requests (TIOScheduler::post()): the GUI posts them with their
     // address, this messenger's delivery thread delivers them there. It lives
@@ -368,10 +368,9 @@ private:
     std::atomic<int> m_maxChanges{0};
     std::atomic<uint64_t> m_maxApplyNanoseconds{0};
 
-    // The io scheduler's inbox and outbox, growing; the outbox wakes the
-    // delivery thread. 1024 per queue before they first grow
-    TIOInbox m_ioInbox{1024};
-    TThreadQueue<TIOReply, TQueueForm::Growing> m_ioOutbox{1024, &m_deliveryWake};
+    // The io scheduler's answers, growing; it wakes the delivery thread.
+    // 1024 before it first grows
+    TIOReplyQueue m_ioOutbox{1024, &m_deliveryWake};
     // The scheduler's direct requests from the GUI thread, growing; it wakes
     // the delivery thread
     TIOHandOverQueue m_ioHandOvers{1024, &m_deliveryWake};

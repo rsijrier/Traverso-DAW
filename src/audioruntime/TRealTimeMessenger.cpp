@@ -88,13 +88,9 @@ void TRealTimeMessenger::stop()
     m_thread->wait();
     m_thread.reset();
 
-    // Nothing waits in the io inbox: the scheduler went before this and took
-    // what was left (~TIOScheduler()); after the device's shutdown, which
-    // waited for the delivery, nobody posts to it (the owner's order,
-    // ~Traverso())
-    Q_ASSERT_X(m_ioInbox.is_empty(), "TRealTimeMessenger::stop", "requests left in the io inbox");
-    // Every direct request went into its inbox: the owner waited for the
-    // delivery before the scheduler went (wait_until_delivered(), ~Traverso())
+    // Every direct request went into its scheduler's inbox: the owner waited
+    // for the delivery before the scheduler went (wait_until_delivered(),
+    // ~Traverso()), and nobody posts after that
     Q_ASSERT_X(m_forwardedHandOvers.load() == m_ioHandOvers.posted(), "TRealTimeMessenger::stop",
                "direct requests to io not forwarded");
 
@@ -125,10 +121,6 @@ void TRealTimeMessenger::log_measurement() const
     const auto growing = [](const char* name, std::size_t grownTo, std::size_t highWater) {
         TLOG_I("mq", "queue {}: grown to {}, high water {}", name, grownTo, highWater);
     };
-    growing("GUI to io", m_ioInbox.capacity(TIOInbox::Sender::GuiThread),
-            m_ioInbox.high_water(TIOInbox::Sender::GuiThread));
-    growing("delivery thread to io", m_ioInbox.capacity(TIOInbox::Sender::DeliveryThread),
-            m_ioInbox.high_water(TIOInbox::Sender::DeliveryThread));
     growing("GUI to delivery thread", m_ioHandOvers.capacity(), m_ioHandOvers.high_water());
     growing("io to delivery thread", m_ioOutbox.capacity(), m_ioOutbox.high_water());
     const CycleMaxima maxima = cycle_maxima();
@@ -429,7 +421,7 @@ void TRealTimeMessenger::forward_hand_overs()
     while (m_ioHandOvers.try_retrieve(handOver)) {
         // Into its scheduler's inbox: this thread is its one producer, also of
         // the hops (deliver_from_audio_thread()); the post wakes the scheduler
-        handOver.inbox->post_from_delivery_thread(handOver.request);
+        handOver.inbox->post(std::move(handOver.request));
         // After the post: a wait_until_delivered() that sees the count finds
         // the request in the inbox
         m_forwardedHandOvers.store(m_forwardedHandOvers.load(std::memory_order_relaxed) + 1, std::memory_order_release);

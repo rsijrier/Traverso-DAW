@@ -41,7 +41,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     TRealTimeMessenger messenger;
-    TThreadQueue<TIOReply, TQueueForm::Growing>& outbox = messenger.io_outbox();
+    TIOReplyQueue& outbox = messenger.io_outbox();
 
     std::mutex mutex;
     std::condition_variable done;

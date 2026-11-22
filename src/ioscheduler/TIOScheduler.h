@@ -57,10 +57,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  *   window there.
  * - Requests are taken in the order one thread posted them: the adds and
  *   removals of streams and songs, the groups and the idle tasks, never all
- *   adds before all removals. Every request goes through an inbox queue
- *   (one per producer: the GUI thread, the delivery thread); its post wakes
- *   the scheduler thread, also when no audio thread ticks. The inbox and the
- *   outbox grow: no post to io and no answer from it ever waits.
+ *   adds before all removals. Every request goes into the scheduler's own
+ *   inbox, put there by the messenger's delivery thread, its one producer:
+ *   the GUI's direct requests (post() through the messenger's queue for
+ *   them) and the hops of io transactions; the post wakes the scheduler
+ *   thread, also when no audio thread ticks. The queues grow: no post to io
+ *   and no answer from it ever waits.
  * - A stream removed before it was ready counts as done for its sets and is
  *   not in their ready lists (nor one removed after it was ready, before the
  *   answer).
@@ -116,14 +118,15 @@ class TIOScheduler : public QObject
 
 public:
     // GUI thread.
-    // inbox, handOvers, replies: borrowed: what it talks through
-    // (TIOMessages.h), the messenger's; they outlive the scheduler. Its
-    // thread sleeps on the inbox's wake; its direct requests go into
-    // handOvers, with the inbox as their address, and the messenger's
-    // delivery thread puts them there. threads: the worker threads of its
-    // pool, at least two
-    TIOScheduler(TIOInbox& inbox, TIOHandOverQueue& handOvers, TThreadQueue<TIOReply, TQueueForm::Growing>& replies,
-                 int threads = 2);
+    // handOvers, replies: borrowed: what it talks through (TIOMessages.h),
+    // the messenger's; they outlive the scheduler. Its direct requests go
+    // into handOvers, with its inbox as their address, and the messenger's
+    // delivery thread puts them there; that post wakes its thread. threads:
+    // the worker threads of its pool, at least two
+    TIOScheduler(TIOHandOverQueue& handOvers, TIOReplyQueue& replies, int threads = 2);
+
+    // Any thread. Its inbox, for its measurement (TThreadQueue): read only
+    const TIORequestQueue& requests_queue() const { return m_requests; }
     // GUI thread.
     // Stops the scheduler thread and hands back the tasks that are left. The
     // streams and groups must have been removed before (an assert)
@@ -175,7 +178,7 @@ public:
     // it waits.
     void remove_stream(TIOStream* stream);
 
-    // GUI thread (the one producer of the GUI's inbox queue).
+    // GUI thread (the one producer of the messenger's queue for direct requests).
     // The streams leave without waiting; it hands no stream back: the owner
     // deletes one only after a returned remove_stream() of it (which returns
     // at once when it went, requests being taken in order). Call it only once
@@ -188,7 +191,7 @@ public:
     // decides which; the end state is the same. An empty list posts nothing.
     void remove_streams(std::vector<TIOStream*> streams);
 
-    // GUI thread (the one producer of the GUI's inbox queue).
+    // GUI thread (the one producer of the messenger's queue for direct requests).
     // One set, the request under TIOTransaction. work runs once, on the GUI
     // thread, when every stream of the set is ready or was removed before it
     // was; ready holds the ones that are ready then. It is dropped when
@@ -226,7 +229,7 @@ public:
                      std::function<void(std::vector<TIOStream*> ready)> work = {}, QObject* failureOwner = nullptr,
                      std::function<void(TIOStream* writer)> onWriteFailure = {});
 
-    // GUI thread (the one producer of the GUI's inbox queue).
+    // GUI thread (the one producer of the messenger's queue for direct requests).
     // One end set, the request under TIOTransaction::end_input(): from the
     // request on, each writer's step carries the end of input
     // (TIOStream::StepInfo::endOfInput) and is due at once, without a tick:
@@ -252,7 +255,7 @@ public:
     TIOHandOver wrap_end_inputs(std::vector<TIOStream*> writers, QObject* context,
                                 std::function<void(std::vector<TIOStream*> finished)> work);
 
-    // GUI thread (the one producer of the GUI's inbox queue).
+    // GUI thread (the one producer of the messenger's queue for direct requests).
     // Background work for the idle time; the scheduler owns the task until
     // it is done (and deletes it then, or when it goes). It runs also without
     // a driver: its next step starts once its step before reported.
@@ -407,8 +410,8 @@ private:
     void post(Request&& request);
     // GUI thread: a request wrapped by wrap(), as post() above
     void post(TIORequest* request);
-    // The requests of both inboxes: groups and streams added and removed,
-    // new idle tasks; the GUI's first, then the delivery thread's
+    // The requests in its inbox, in their order: groups and streams added
+    // and removed, new idle tasks
     void take_requests();
     // One request of take_requests()
     void take_request(Request& request, std::vector<Removal*>& done);
@@ -444,16 +447,19 @@ private:
     void finish_sets();
     bool on_scheduler_thread() const;
 
-    // What it talks through, borrowed (the constructor)
-    TIOInbox& m_inbox;
-    // The messenger's queue for the direct requests, from the GUI thread to
-    // its delivery thread
+    // The wake the scheduler thread sleeps on: a post into its inbox, the
+    // audio thread's tick, a step that is done and stop() signal it. Before
+    // the inbox, which signals it
+    TThreadWake m_wake;
+    // Its inbox, its own: the messenger's delivery thread is the one
+    // producer (TIOHandOver carries its address), the scheduler thread the
+    // one consumer. 1024 before it first grows
+    TIORequestQueue m_requests{1024, &m_wake};
+    // What it talks through, borrowed (the constructor): the messenger's
+    // queue for the direct requests, from the GUI thread to its delivery
+    // thread, and the one for the sets' answers, to the delivery thread
     TIOHandOverQueue& m_handOvers;
-    // The inbox's wake, which the scheduler thread sleeps on: the audio
-    // thread's tick, a step that is done and every post signal it
-    TThreadWake& m_wake;
-    // The outbox: the sets' answers, to the delivery thread
-    TThreadQueue<TIOReply, TQueueForm::Growing>& m_replies;
+    TIOReplyQueue& m_replies;
     std::unique_ptr<QThread> m_thread;
     // The worker threads, of this scheduler alone
     QThreadPool m_pool;

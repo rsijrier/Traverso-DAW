@@ -3,10 +3,10 @@
 
 // Headless test of TRealTimeTransaction::after_applied() (step 6 of rebuild
 // phase A), its two forms, on the application's route: the messenger, the
-// io scheduler on its inbox and outbox, the Dummy driver's audio thread.
+// io scheduler on the messenger's queues, the Dummy driver's audio thread.
 //   - Destructor order: an io transaction moved into after_applied() reaches
-//     io only after the real-time transaction is applied, through the
-//     delivery thread's queue of the inbox; the moved-from one sends nothing.
+//     io only after the real-time transaction is applied, as a hop (not as a
+//     direct request); the moved-from one sends nothing.
 //   - Joined transactions: an io hop from a joined transaction and an owner's
 //     hop from the outer one both arrive after the outermost is applied; the
 //     owner's closure on the GUI thread.
@@ -37,6 +37,7 @@
 #include <QThread>
 
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -113,7 +114,7 @@ int main(int argc, char** argv)
     // As the application's owner makes them (Traverso): the messenger, the
     // scheduler on its queues, the audio device
     TRealTimeMessenger messenger;
-    TIOScheduler scheduler(messenger.io_inbox(), messenger.io_hand_overs(), messenger.io_outbox(), 2);
+    TIOScheduler scheduler(messenger.io_hand_overs(), messenger.io_outbox(), 2);
     scheduler.set_output_sample_rate(48000);
     scheduler.set_buffer_size(256);
     scheduler.start();
@@ -130,12 +131,13 @@ int main(int argc, char** argv)
     scheduler.add_group(&song);
     QObject owner;
     CountingPublishable publishable;
-    const TIOInbox& inbox = messenger.io_inbox();
 
     // Destructor order
     {
         WatchedStream a;
         int replies = 0;
+        const uint64_t directBefore = messenger.io_hand_overs().posted();
+        const uint64_t requestsBefore = scheduler.requests_queue().posted();
         {
             TRealTimeTransaction transaction;
             publishable.change(transaction);
@@ -147,7 +149,8 @@ int main(int argc, char** argv)
         }
         check(wait_for(app, [&] { return replies == 1; }), "order: the io transaction's reply arrives");
         check(a.appliedAtFirstStep.load() == 1, "order: io took the set only after the real-time transaction was applied");
-        check(inbox.high_water(TIOInbox::Sender::DeliveryThread) >= 1, "order: it came through the delivery thread's queue");
+        check(messenger.io_hand_overs().posted() == directBefore && scheduler.requests_queue().posted() > requestsBefore,
+              "order: it came as a hop, not as a direct request");
         scheduler.remove_stream(&a.stream);
     }
 
@@ -184,7 +187,7 @@ int main(int argc, char** argv)
 
     // Empty is nothing; a hop alone still waits for one cycle
     {
-        const std::size_t deliveredBefore = inbox.high_water(TIOInbox::Sender::DeliveryThread);
+        const uint64_t requestsBefore = scheduler.requests_queue().posted();
         bool ran = false;
         {
             TRealTimeTransaction transaction;
@@ -193,7 +196,7 @@ int main(int argc, char** argv)
             transaction.after_applied(&owner, [&ran] { ran = true; });
         }
         check(wait_for(app, [&] { return ran; }), "empty: a transaction with only a hop still runs it, after its cycle");
-        check(inbox.high_water(TIOInbox::Sender::DeliveryThread) == deliveredBefore, "empty: an empty io transaction is no hop");
+        check(scheduler.requests_queue().posted() == requestsBefore, "empty: an empty io transaction is no hop");
     }
 
     // An owner deleted after the commit and before its closure could run: the

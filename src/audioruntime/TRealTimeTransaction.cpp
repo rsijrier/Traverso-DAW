@@ -54,14 +54,14 @@ struct TRealTimeChangeBatch
 
     // Delivery thread, after the audio thread applied the batch: each hop to
     // its one destination. An io hop's request goes into its scheduler's
-    // inbox (the delivery thread's queue there, its one producer). An owner's
+    // inbox, its address (this thread is the inbox's one producer). An owner's
     // closure goes to the messenger, on the GUI thread, as the io answers do
     // (deliver_from_io()): it checks its owner's QPointer there
     static void deliver(std::vector<TRealTimeTransaction::AfterApplied>& afterApplied)
     {
         for (TRealTimeTransaction::AfterApplied& next : afterApplied) {
             if (next.handOver.request) {
-                next.handOver.inbox->post_from_delivery_thread(next.handOver.request);
+                next.handOver.inbox->post(std::move(next.handOver.request));
             } else {
                 QMetaObject::invokeMethod(&tsmp(), std::move(next.closure), Qt::QueuedConnection);
             }

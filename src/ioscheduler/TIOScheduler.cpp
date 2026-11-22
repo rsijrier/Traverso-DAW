@@ -102,11 +102,8 @@ struct TIORequest
     TIOScheduler::Request request;
 };
 
-TIOScheduler::TIOScheduler(TIOInbox& inbox, TIOHandOverQueue& handOvers,
-                           TThreadQueue<TIOReply, TQueueForm::Growing>& replies, int threads)
-    : m_inbox(inbox)
-    , m_handOvers(handOvers)
-    , m_wake(inbox.wake())
+TIOScheduler::TIOScheduler(TIOHandOverQueue& handOvers, TIOReplyQueue& replies, int threads)
+    : m_handOvers(handOvers)
     , m_replies(replies)
     , m_lastStepLoadTime(TTimeRef::get_nanoseconds_since_epoch())
 {
@@ -127,11 +124,11 @@ TIOScheduler::~TIOScheduler()
     }
     m_pool.waitForDone();
     // What is left in the inbox: no streams or groups (an assert), the tasks
-    // go back to their owners; the inbox outlives this scheduler, so it is
-    // left empty
+    // go back to their owners
     bool streamsLeft = false;
     bool groupsLeft = false;
-    while (TIORequest* left = m_inbox.try_pop()) {
+    TIORequest* left = nullptr;
+    while (m_requests.try_retrieve(left)) {
         std::unique_ptr<TIORequest> owned(left);
         streamsLeft = streamsLeft || !owned->request.added.empty();
         groupsLeft = groupsLeft || owned->request.group;
@@ -210,13 +207,15 @@ void TIOScheduler::take_requests()
 {
     Q_ASSERT_X(on_scheduler_thread(), "TIOScheduler::take_requests", "not on the scheduler thread");
 
-    // The requests of each inbox in the order they were posted: a stream
+    // The requests in the order the delivery thread put them in: a stream
     // removed and added again, or added and removed, ends as its owner left
-    // it; a song comes before its streams. The GUI's inbox first, then the
-    // delivery thread's: between the two there is no order (a producer's own
-    // requests keep theirs)
+    // it; a song comes before its streams. The GUI's direct requests keep
+    // their order, and so do the hops; between the two routes the order
+    // comes from cause (a request that must follow another is sent after
+    // that one's reply)
     std::vector<Removal*> done;
-    while (TIORequest* taken = m_inbox.try_pop()) {
+    TIORequest* taken = nullptr;
+    while (m_requests.try_retrieve(taken)) {
         std::unique_ptr<TIORequest> owned(taken);
         take_request(owned->request, done);
     }
@@ -266,7 +265,7 @@ void TIOScheduler::post(TIORequest* request)
     // With its address: the messenger's delivery thread, io's one producer,
     // puts it into this scheduler's inbox. The queue grows: the GUI never
     // waits on it
-    m_handOvers.post(TIOHandOver{&m_inbox, request});
+    m_handOvers.post(TIOHandOver{&m_requests, request});
 }
 
 void TIOScheduler::take_added(Request& request)
@@ -940,7 +939,7 @@ TIOHandOver TIOScheduler::wrap(std::vector<TIOStream*> streams, TIOGroup* group,
         request.added.push_back(added);
     }
     request.set = std::move(set);
-    return TIOHandOver{&m_inbox, new TIORequest{std::move(request)}};
+    return TIOHandOver{&m_requests, new TIORequest{std::move(request)}};
 }
 
 void TIOScheduler::end_inputs(std::vector<TIOStream*> writers, QObject* context,
@@ -971,7 +970,7 @@ TIOHandOver TIOScheduler::wrap_end_inputs(std::vector<TIOStream*> writers, QObje
     Request request;
     request.ending = std::move(writers);
     request.set = std::move(set);
-    return TIOHandOver{&m_inbox, new TIORequest{std::move(request)}};
+    return TIOHandOver{&m_requests, new TIORequest{std::move(request)}};
 }
 
 void TIOScheduler::remove_stream(TIOStream* stream)

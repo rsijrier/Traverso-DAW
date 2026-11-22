@@ -17,7 +17,7 @@
 
 // What it is for: a scheduler under test talks to the other threads through
 // the real messenger, as the application's does (TRealTimeMessenger::
-// io_inbox(), io_outbox()): its answers go through the messenger's delivery
+// io_hand_overs(), io_outbox()): its answers go through the messenger's delivery
 // thread and reach the test's thread, the GUI thread, as queued calls. The
 // test makes the one messenger of the process in main(), before its first
 // scheduler (tsmp() asserts that there is one); its schedulers, one after the
@@ -26,7 +26,7 @@ class TestIOScheduler : public TIOScheduler
 {
 public:
     explicit TestIOScheduler(int threads = 2)
-        : TIOScheduler(tsmp().io_inbox(), tsmp().io_hand_overs(), tsmp().io_outbox(), threads)
+        : TIOScheduler(tsmp().io_hand_overs(), tsmp().io_outbox(), threads)
     {
     }
     // GUI thread. Every request posted to it is in its inbox before it goes,
