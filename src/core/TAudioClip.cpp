@@ -243,8 +243,8 @@ TSplitMutationResult TAudioClip::calculate_split_mutation(const TTimeRef& splitL
     Q_ASSERT(leftClip && rightClip);
 
     for (TAudioClip* c : {leftClip, rightClip}) {
-        // The copy got its read source after it was attached to its sheet,
-        // attach it again so the read source is added to the sheet's disk io.
+        // On the original's track, attached to its sheet; it joins the track
+        // and io with the split's mutation
         c->set_track(m_track);
         c->attach_to_sheet();
     }

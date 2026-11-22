@@ -28,9 +28,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TSheet.h"
 #include "TAudioTrack.h"
 #include "TRealTimeTransaction.h"
+#include "TClipMutation.h"
 
-#include <QUndoCommand>
-#include <memory>
 
 #include "Debugger.h"
 #include "TLocation.h"
@@ -148,8 +147,12 @@ void TAudioClipGroup::add_all_clips_to_tracks()
         return;
     }
 
-    std::unique_ptr<QUndoCommand> mutation(m_clips.first()->get_sheet()->create_command_mutate_clips(m_clips, {}, QString()));
-    mutation->redo();
+    // Outside the undo stack (a copy-drag): the mutation itself, no command
+    TClipMutation mutation;
+    for (TAudioClip* clip : m_clips) {
+        mutation.toAdd[clip->get_track()].append(clip);
+    }
+    m_clips.first()->get_sheet()->apply_clip_mutation(mutation);
 }
 
 void TAudioClipGroup::remove_all_clips_from_tracks()
@@ -158,8 +161,11 @@ void TAudioClipGroup::remove_all_clips_from_tracks()
         return;
     }
 
-    std::unique_ptr<QUndoCommand> mutation(m_clips.first()->get_sheet()->create_command_mutate_clips({}, m_clips, QString()));
-    mutation->redo();
+    TClipMutation mutation;
+    for (TAudioClip* clip : m_clips) {
+        mutation.toRemove[clip->get_track()].append(clip);
+    }
+    m_clips.first()->get_sheet()->apply_clip_mutation(mutation);
 }
 
 int TAudioClipGroup::check_valid_track_index_delta(int delta)

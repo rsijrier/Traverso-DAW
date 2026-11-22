@@ -2778,6 +2778,19 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     old rows stay as written.
   - Before the rename: list every place again (file and line; the lines
     move with phase B), then the diff for Remon's akkoord.
+- **T203 The N² cases of a clip mutation, measured on the 2000-clip load**
+  (low; Remon, 2026-11-22: measure, fix only if it shows).
+  - `TSheet::answer_clip_mutation()` asks `TMutationReply::decide()`
+    whether the GUI holds each clip: `TAudioTrack::has_clip()`, a linear
+    search of the track's clips (`TTimeLineEntityIndex::contains()`). A load
+    is one mutation, so per track it is quadratic in its clips. The others
+    of the first question of phase B: `stream_ready()` and
+    `waits_for_add()` search every open set, `publish_at_end()` keeps a
+    publishable once by `contains()`.
+  - Measured with Remon's runtime test on the 2000-clip project, together
+    with the time from opening to first play: the load is one set with one
+    answer, so nothing plays until every stream of the project is filled.
+    If that time is too long, one set per track is the fallback (not now).
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
