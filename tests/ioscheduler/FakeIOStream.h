@@ -9,9 +9,11 @@
 // test_io_scheduler_risks.cpp.
 // What is in it: its steps, seeks, rate changes, rings and retirement as
 // atomics (the steps run on the pool's threads), a hook at the start of
-// each step that a test can hold the step in.
+// each step that a test can hold the step in, and a wake it signals when a
+// step starts and ends and when it is retired, so a test waits on events.
 
 #include "TIOStream.h"
+#include "TThreadWake.h"
 
 #include <atomic>
 #include <chrono>
@@ -33,6 +35,9 @@ public:
     int step_body(const StepInfo& info)
     {
         m_entered.fetch_add(1);
+        if (m_wake) {
+            m_wake->signal();
+        }
         if (m_onStep) {
             m_onStep();
         }
@@ -62,6 +67,9 @@ public:
             }
         }
         m_steps.fetch_add(1);
+        if (m_wake) {
+            m_wake->signal();
+        }
         return m_fill;
     }
     void set_output_rate_and_resampler(int outputRate, const Resampler& resampler) override
@@ -75,6 +83,9 @@ public:
     {
         m_retired.fetch_add(1);
         m_out.store(true);
+        if (m_wake) {
+            m_wake->signal();
+        }
     }
 
     bool m_needsWork;
@@ -83,6 +94,9 @@ public:
     // Runs at the start of each step, on the worker (a test holds a step
     // there); set before the stream is added
     std::function<void()> m_onStep;
+    // Signalled when a step starts and when it ends, and at retire() (a
+    // test's wait_until()); borrowed, set before the stream is added
+    TThreadWake* m_wake{nullptr};
     std::atomic<int> m_entered{0};       // steps that started
     std::atomic<int> m_steps{0};
     std::atomic<int> m_seeks{0};
