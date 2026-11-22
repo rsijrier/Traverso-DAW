@@ -42,6 +42,17 @@ target_include_directories(traverso_clip_schedule_test PRIVATE ${CMAKE_SOURCE_DI
 target_link_libraries(traverso_clip_schedule_test PRIVATE traverso_compiler_settings traverso_test_common traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME clip_schedule COMMAND traverso_clip_schedule_test)
 
+# Headless test of TMutationReply::decide() and TTrackMove::plan(), the
+# pure decisions of a clip mutation's answer and of a move: which clips
+# enter the schedule and which leave it, for the orderings of add, undo,
+# redo, split, the undo of a removal and their answers. The clips are opaque
+# pointers: the decisions read none
+add_executable(traverso_clip_mutation_test test_clip_mutation.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TClipMutation.h ${CMAKE_SOURCE_DIR}/src/core/TClipMutation.cpp)
+target_include_directories(traverso_clip_mutation_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
+target_link_libraries(traverso_clip_mutation_test PRIVATE traverso_compiler_settings Qt6::Core)
+add_test(NAME clip_mutation COMMAND traverso_clip_mutation_test)
+
 # Headless test of TClipPlacement: the edges, the split and its minimum, a
 # source time on the timeline (clip placement work order, step 1)
 add_executable(traverso_clip_placement_test test_clip_placement.cpp
