@@ -219,7 +219,9 @@ public:
 
     // GUI thread. Blocks until the delivery thread has delivered everything
     // the audio thread pushed up to now: the replies of what it applied and
-    // its own posts, in the order it made them (one queue). Before an object
+    // its own posts, in the order it made them (one queue); and every answer
+    // io posted to its outbox up to now, as a queued call to the GUI thread
+    // that runs at its next event processing. Before an object
     // the audio thread posted for is deleted (a project after
     // TAudioDevice::remove_client(), a driver after its audio thread
     // stopped). No timeout: the delivery thread never waits for the GUI
@@ -330,10 +332,14 @@ private:
     // (wait_until_delivered())
     std::atomic<uint64_t> m_pushedByAudioThread{0};
     std::atomic<uint64_t> m_deliveredFromAudioThread{0};
+    // The io answers the delivery thread delivered (its only writer); the
+    // outbox counts what io posted (TThreadQueue::posted())
+    std::atomic<uint64_t> m_deliveredFromIO{0};
     // The GUI thread's wake in wait_until_delivered() and
     // wait_until_applied(), one waiter at a time (both on the GUI thread):
     // the delivery thread signals it after each round in which
-    // m_deliveredFromAudioThread or m_appliedByAudioThread rose
+    // m_deliveredFromAudioThread, m_deliveredFromIO or m_appliedByAudioThread
+    // rose
     TThreadWake m_deliveredWake;
     // The applied count the delivery thread saw at its last round: a rise
     // wakes wait_until_applied() also when nothing was delivered (a message

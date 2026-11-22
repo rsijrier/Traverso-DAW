@@ -56,7 +56,11 @@
 // highest fill seen after a push (high_water()), and on a Fixed queue the
 // pushes that found it full and failed (failed_pushes()) or waited
 // (waited_pushes()). On a Growing queue capacity() is what it has grown to.
-// Relaxed atomics the producer alone writes; any thread reads them. Real-time
+// Relaxed atomics the producer alone writes; any thread reads them.
+// A Growing queue also counts its posts (posted()), with release after the
+// item is in: a consumer that counts what it took can tell another thread
+// when everything posted up to a moment has come through (the messenger's
+// wait_until_delivered()). Real-time
 // safe on the producer's side as the push is. The fill is moodycamel's
 // size_approx(): a consumer that waits in pop_waiting_for() has already
 // taken one item's count, so while one waits the mark reads one low (0 for
@@ -135,6 +139,9 @@ public:
             std::abort();
         }
         note_fill();
+        // The producer is its only writer: a load and a store. Release: a
+        // thread that reads the count sees the item in the queue
+        m_posted.store(m_posted.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         // After the post, so a woken consumer finds the item
         if (m_consumerWake) {
             m_consumerWake->signal();
@@ -176,6 +183,13 @@ public:
     {
         return m_waitedPushes.load(std::memory_order_relaxed);
     }
+    // Any thread. The posts so far (Growing only), with acquire: the items
+    // counted are in the queue, or taken
+    std::uint64_t posted() const
+        requires(!IsFixed)
+    {
+        return m_posted.load(std::memory_order_acquire);
+    }
 
 private:
     // The producer, after a push: the fill now, if it is the highest yet. A
@@ -195,6 +209,8 @@ private:
     std::atomic<std::size_t> m_highWater{0};
     // Growing only: the consumer's wake, nullptr when it has none
     TThreadWake* m_consumerWake{nullptr};
+    // Growing only: its posts (posted())
+    std::atomic<std::uint64_t> m_posted{0};
     // Fixed only (the Growing form neither fails nor waits)
     std::atomic<std::uint64_t> m_failedPushes{0};
     std::atomic<std::uint64_t> m_waitedPushes{0};

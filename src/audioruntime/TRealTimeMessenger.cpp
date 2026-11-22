@@ -316,13 +316,16 @@ void TRealTimeMessenger::wait_until_delivered()
     if (!m_thread) {
         return;
     }
-    // Everything pushed up to now; what comes later may still be on its way.
-    // The delivery thread never waits for the GUI thread, so this ends. It is
-    // woken once: with no audio thread posting (a driver that stopped) it
-    // would sleep to its 50 ms deadline first
+    // Everything pushed up to now, by the audio thread and by io; what comes
+    // later may still be on its way. The delivery thread never waits for the
+    // GUI thread, so this ends. It is woken once: with no audio thread
+    // posting (a driver that stopped) it would sleep to its 50 ms deadline
+    // first
     const uint64_t target = m_pushedByAudioThread.load(std::memory_order_acquire);
+    const uint64_t ioTarget = m_ioOutbox.posted();
     m_deliveryWake.signal();
-    while (m_deliveredFromAudioThread.load(std::memory_order_acquire) < target) {
+    while (m_deliveredFromAudioThread.load(std::memory_order_acquire) < target
+           || m_deliveredFromIO.load(std::memory_order_acquire) < ioTarget) {
         m_deliveredWake.wait_and_take_all();
     }
 }
@@ -389,6 +392,7 @@ void TRealTimeMessenger::release_applied_events()
 void TRealTimeMessenger::deliver_from_io()
 {
     TIOReply reply;
+    bool delivered = false;
     while (m_ioOutbox.try_retrieve(reply)) {
         // To the GUI thread, where the messenger lives: the work reads the GUI
         // there, and checks there whether its owner is still there. ready:
@@ -398,5 +402,13 @@ void TRealTimeMessenger::deliver_from_io()
             this,
             [reply = std::move(reply)]() mutable { reply.work(std::move(reply.ready), std::move(reply.finished)); },
             Qt::QueuedConnection);
+        // After the queued call is made: a wait_until_delivered() that sees
+        // the count finds the call in the GUI thread's queue
+        m_deliveredFromIO.store(m_deliveredFromIO.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        delivered = true;
+    }
+    // The waiter of wait_until_delivered(), once after the round
+    if (delivered) {
+        m_deliveredWake.signal();
     }
 }

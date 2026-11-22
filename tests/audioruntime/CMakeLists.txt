@@ -75,3 +75,9 @@ add_test(NAME messenger_stop_switch COMMAND traverso_messenger_stop_test switch)
 add_executable(traverso_messenger_applied_test test_messenger_applied.cpp)
 target_link_libraries(traverso_messenger_applied_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
 add_test(NAME messenger_applied COMMAND traverso_messenger_applied_test)
+
+# wait_until_delivered() also waits for io's answers: a test thread plays io
+# and posts into the messenger's io outbox, no device, no scheduler
+add_executable(traverso_messenger_io_delivered_test test_messenger_io_delivered.cpp)
+target_link_libraries(traverso_messenger_io_delivered_test PRIVATE traverso_compiler_settings traversoaudioruntime traversodsp traversosupport Qt6::Core)
+add_test(NAME messenger_io_delivered COMMAND traverso_messenger_io_delivered_test)

@@ -49,6 +49,7 @@ template <class Q> concept CanTryPost = requires(Q q) { q.try_post(1); };
 template <class Q> concept CanPostWaiting = requires(Q q) { q.post_waiting(1); };
 template <class Q> concept CountsFailedPushes = requires(const Q q) { q.failed_pushes(); };
 template <class Q> concept CountsWaitedPushes = requires(const Q q) { q.waited_pushes(); };
+template <class Q> concept CountsPosts = requires(const Q q) { q.posted(); };
 using FixedQueue = TThreadQueue<int, TQueueForm::Fixed>;
 using GrowingQueue = TThreadQueue<int, TQueueForm::Growing>;
 static_assert(!CanPost<FixedQueue> && CanPost<GrowingQueue>);
@@ -56,6 +57,7 @@ static_assert(CanTryPost<FixedQueue> && !CanTryPost<GrowingQueue>);
 static_assert(CanPostWaiting<FixedQueue> && !CanPostWaiting<GrowingQueue>);
 static_assert(CountsFailedPushes<FixedQueue> && !CountsFailedPushes<GrowingQueue>);
 static_assert(CountsWaitedPushes<FixedQueue> && !CountsWaitedPushes<GrowingQueue>);
+static_assert(!CountsPosts<FixedQueue> && CountsPosts<GrowingQueue>);
 // The consumer's wake: on the Growing form only
 static_assert(std::is_constructible_v<GrowingQueue, std::size_t, TThreadWake*>);
 static_assert(!std::is_constructible_v<FixedQueue, std::size_t, TThreadWake*>);
@@ -174,6 +176,17 @@ int main()
         check(queue.try_retrieve(item), "measurement: the consumer makes room");
         producer.join();
         check(queue.waited_pushes() == 1 && queue.failed_pushes() == 1, "measurement: the push that waited counts once");
+    }
+
+    // Growing: posted() counts every post; taking does not lower it
+    {
+        GrowingQueue queue(2);
+        check(queue.posted() == 0, "posted(): a new queue has none");
+        for (int i = 0; i < 5; ++i) {
+            queue.post(int(i));
+        }
+        int item = 0;
+        check(queue.try_retrieve(item) && queue.posted() == 5, "posted(): five posts, past its first capacity; a take keeps the count");
     }
 
     // Growing: a post into a full queue grows it; the order kept, nothing
