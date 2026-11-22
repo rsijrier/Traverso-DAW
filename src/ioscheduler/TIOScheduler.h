@@ -115,11 +115,11 @@ class TIOScheduler : public QObject
 
 public:
     // GUI thread.
-    // inbox, outbox: borrowed: what it talks through (TIOMessages.h), the
-    // messenger's or a test's; they outlive the scheduler. Its thread sleeps
-    // on the inbox's wake. threads: the worker threads of its pool, at least
-    // two
-    TIOScheduler(TIOInbox& inbox, TIOOutbox& outbox, int threads = 2);
+    // inbox, replies: borrowed: what it talks through (TIOMessages.h), the
+    // messenger's inbox and outbox or a test's; they outlive the scheduler.
+    // Its thread sleeps on the inbox's wake. threads: the worker threads of
+    // its pool, at least two
+    TIOScheduler(TIOInbox& inbox, TThreadQueue<TIOReply, TQueueForm::Growing>& replies, int threads = 2);
     // GUI thread.
     // Stops the scheduler thread and hands back the tasks that are left. The
     // streams and groups must have been removed before (an assert)
@@ -443,7 +443,8 @@ private:
     // The inbox's wake, which the scheduler thread sleeps on: the audio
     // thread's tick, a step that is done and every post signal it
     TThreadWake& m_wake;
-    TIOOutbox& m_outbox;
+    // The outbox: the sets' answers, to the delivery thread
+    TThreadQueue<TIOReply, TQueueForm::Growing>& m_replies;
     std::unique_ptr<QThread> m_thread;
     // The worker threads, of this scheduler alone
     QThreadPool m_pool;

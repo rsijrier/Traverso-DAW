@@ -265,7 +265,7 @@ public:
     // outbox wakes this messenger's delivery thread, which brings the answers to the
     // GUI thread. They live as long as the messenger
     TIOInbox& io_inbox() { return m_ioInbox; }
-    TIOOutbox& io_outbox() { return m_ioOutbox; }
+    TThreadQueue<TIOReply, TQueueForm::Growing>& io_outbox() { return m_ioOutbox; }
 
     // GUI thread, once: the application's owner (Traverso) makes it first,
     // before the scheduler and the audio device, and it goes last; a test
@@ -344,10 +344,10 @@ private:
     std::atomic<int> m_maxChanges{0};
     std::atomic<uint64_t> m_maxApplyNanoseconds{0};
 
-    // The io scheduler's inbox and outbox; the outbox wakes the delivery thread.
-    // Capacity 1024 per queue, allocated once
+    // The io scheduler's inbox and outbox, growing; the outbox wakes the
+    // delivery thread. 1024 per queue before they first grow
     TIOInbox m_ioInbox{1024};
-    TIOOutbox m_ioOutbox{m_deliveryWake, 1024};
+    TThreadQueue<TIOReply, TQueueForm::Growing> m_ioOutbox{1024, &m_deliveryWake};
 
     // The delivery thread (run()); empty after stop()
     std::unique_ptr<QThread> m_thread;

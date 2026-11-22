@@ -7,8 +7,11 @@
 //     woken by a request without any audio tick; a set's answer reaches the
 //     GUI thread through the messenger's delivery thread; 1000 sets in a row, every
 //     answer once; an answer to a context that went is dropped.
-//   - With queues of 4: 1000 requests in a row, taken in the order posted,
-//     none lost, the GUI waiting while the inbox is full (measured).
+//   - With queues of 4 to start with: 1000 requests in a row, taken in the
+//     order posted, none lost; the inbox grows past 4 and nothing waits.
+//   - Finding 14: the test's thread posts 10000 sets without taking an
+//     answer while the scheduler answers each: both queues grow, neither
+//     side waits, every answer comes, in order.
 
 #include "FakeIOStream.h"
 #include "TIOGroup.h"
@@ -79,16 +82,10 @@ private:
     std::atomic<int>& m_done;
 };
 
-static void print_queue(const char* name, std::size_t capacity, std::size_t highWater, std::uint64_t failed, std::uint64_t waited)
+// The io queues grow: what they grew to and their highest fill
+static void print_queue(const char* name, std::size_t capacity, std::size_t highWater)
 {
-    std::printf("queue %s: capacity %zu, high water %zu, failed pushes %llu, waited pushes %llu\n", name, capacity,
-                highWater, static_cast<unsigned long long>(failed), static_cast<unsigned long long>(waited));
-}
-
-template <class Queue>
-static void print_queue(const char* name, const Queue& queue)
-{
-    print_queue(name, queue.capacity(), queue.high_water(), queue.failed_pushes(), queue.waited_pushes());
+    std::printf("queue %s: capacity %zu, high water %zu\n", name, capacity, highWater);
 }
 
 int main(int argc, char** argv)
@@ -194,15 +191,15 @@ int main(int argc, char** argv)
 
         scheduler.remove_group(&song);
         const TIOInbox& inbox = messenger.io_inbox();
-        print_queue("GUI to io", inbox.capacity(), inbox.high_water(TIOInbox::Sender::GuiThread),
-                    inbox.failed_pushes(TIOInbox::Sender::GuiThread), inbox.waited_pushes(TIOInbox::Sender::GuiThread));
-        print_queue("delivery thread to io", inbox.capacity(), inbox.high_water(TIOInbox::Sender::DeliveryThread),
-                    inbox.failed_pushes(TIOInbox::Sender::DeliveryThread), inbox.waited_pushes(TIOInbox::Sender::DeliveryThread));
-        print_queue("io to delivery thread", messenger.io_outbox());
+        print_queue("GUI to io", inbox.capacity(TIOInbox::Sender::GuiThread), inbox.high_water(TIOInbox::Sender::GuiThread));
+        print_queue("delivery thread to io", inbox.capacity(TIOInbox::Sender::DeliveryThread),
+                    inbox.high_water(TIOInbox::Sender::DeliveryThread));
+        print_queue("io to delivery thread", messenger.io_outbox().capacity(), messenger.io_outbox().high_water());
     }
 
-    // Queues of 4: 1000 requests in a row, in order, none lost; the GUI waits
-    // while the inbox is full. Idle tasks: no answers, so no delivery needed
+    // Queues of 4 to start with: 1000 requests in a row, in order, none lost;
+    // the inbox grows, the GUI never waits. Idle tasks: no answers, so no
+    // delivery needed
     {
         TestIOScheduler scheduler(2, 4);
         scheduler.set_idle_limit(1);
@@ -221,11 +218,46 @@ int main(int argc, char** argv)
         }
         check(inOrder, "queues of 4: taken in the order posted");
         constexpr TIOInbox::Sender gui = TIOInbox::Sender::GuiThread;
-        check(scheduler.inbox.waited_pushes(gui) > 0, "queues of 4: the GUI waited while the inbox was full");
-        check(scheduler.inbox.high_water(gui) <= scheduler.inbox.capacity(),
-              "queues of 4: the inbox never held more than its capacity");
-        print_queue("GUI to io, capacity 4", scheduler.inbox.capacity(), scheduler.inbox.high_water(gui),
-                    scheduler.inbox.failed_pushes(gui), scheduler.inbox.waited_pushes(gui));
+        check(scheduler.inbox.high_water(gui) <= scheduler.inbox.capacity(gui),
+              "queues of 4: the inbox's fill stays within what it grew to");
+        print_queue("GUI to io, 4 to start with", scheduler.inbox.capacity(gui), scheduler.inbox.high_water(gui));
+    }
+
+    // Finding 14: the test's thread posts 10000 sets and takes no answer
+    // until all are posted, while the scheduler answers each set. With fixed
+    // queues of 4 one side would wait on the other's full queue and neither
+    // would drain; with growing queues both grow and every answer comes
+    {
+        TestIOScheduler scheduler(2, 4);
+        scheduler.set_output_sample_rate(48000);
+        scheduler.set_buffer_size(256);
+        TIOGroup song;
+        song.set_playing(true);
+        scheduler.add_group(&song);
+        scheduler.start();
+        FakeStream stream(false, 100);
+        QObject owner;
+        int first = 0;
+        scheduler.add_streams({&stream}, &song, &owner, [&](std::vector<TIOStream*>) { ++first; });
+        check(wait_for([&] { return first == 1; }, [&] { scheduler.deliver(); }), "finding 14: the stream is in io");
+
+        constexpr int sets = 10000;
+        std::vector<int> answered;
+        answered.reserve(sets);
+        for (int i = 0; i < sets; ++i) {
+            scheduler.add_streams({&stream}, &song, &owner, [&answered, i](std::vector<TIOStream*>) { answered.push_back(i); });
+        }
+        check(wait_for([&] { return int(answered.size()) == sets; }, [&] { scheduler.deliver(); }),
+              "finding 14: 10000 sets posted without taking an answer, every answer came");
+        bool inOrder = true;
+        for (int i = 0; i < int(answered.size()); ++i) {
+            inOrder = inOrder && answered[size_t(i)] == i;
+        }
+        check(inOrder, "finding 14: the answers in the order of the sets");
+        check(scheduler.outbox.high_water() > 4, "finding 14: the outbox grew past 4 (the scheduler did not wait)");
+        print_queue("io to delivery thread, 4 to start with", scheduler.outbox.capacity(), scheduler.outbox.high_water());
+        scheduler.remove_stream(&stream);
+        scheduler.remove_group(&song);
     }
 
     if (failures > 0) {

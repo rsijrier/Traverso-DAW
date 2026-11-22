@@ -20,13 +20,13 @@ struct TestIOQueues
 {
     explicit TestIOQueues(std::size_t capacity = 1024)
         : inbox(capacity)
-        , outbox(deliveryWake, capacity)
+        , outbox(capacity, &deliveryWake)
     {
     }
 
     TThreadWake deliveryWake;
     TIOInbox inbox;
-    TIOOutbox outbox;
+    TThreadQueue<TIOReply, TQueueForm::Growing> outbox;
 };
 
 // A scheduler on a test's own inbox and outbox. deliver() does the delivery
@@ -45,7 +45,7 @@ public:
     void deliver()
     {
         TIOReply reply;
-        while (outbox.retrieve_reply(reply)) {
+        while (outbox.try_retrieve(reply)) {
             reply.work(std::move(reply.ready), std::move(reply.finished));
         }
         QCoreApplication::processEvents();

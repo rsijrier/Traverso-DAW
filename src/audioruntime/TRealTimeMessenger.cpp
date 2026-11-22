@@ -118,13 +118,13 @@ void TRealTimeMessenger::log_measurement() const
     queue("GUI to audio", m_postedFromGuiThreadQueue);
     queue("audio to delivery thread", m_fromAudioThreadQueue);
     const auto inbox = [this](const char* name, TIOInbox::Sender sender) {
-        TLOG_I("mq", "queue {}: capacity {}, high water {}, failed pushes {}, waited pushes {}", name,
-               m_ioInbox.capacity(), m_ioInbox.high_water(sender), m_ioInbox.failed_pushes(sender),
-               m_ioInbox.waited_pushes(sender));
+        TLOG_I("mq", "queue {}: capacity {}, high water {}", name, m_ioInbox.capacity(sender),
+               m_ioInbox.high_water(sender));
     };
     inbox("GUI to io", TIOInbox::Sender::GuiThread);
     inbox("delivery thread to io", TIOInbox::Sender::DeliveryThread);
-    queue("io to delivery thread", m_ioOutbox);
+    TLOG_I("mq", "queue io to delivery thread: capacity {}, high water {}", m_ioOutbox.capacity(),
+           m_ioOutbox.high_water());
     const CycleMaxima maxima = cycle_maxima();
     TLOG_I("mq", "most in one cycle: {} messages, {} transactions, {} changes, {:.1f} us applying", maxima.messages,
            maxima.transactions, maxima.changes, double(maxima.applyNanoseconds) / 1000.0);
@@ -388,7 +388,7 @@ void TRealTimeMessenger::release_applied_events()
 void TRealTimeMessenger::deliver_from_io()
 {
     TIOReply reply;
-    while (m_ioOutbox.retrieve_reply(reply)) {
+    while (m_ioOutbox.try_retrieve(reply)) {
         // To the GUI thread, where the messenger lives: the work reads the GUI
         // there, and checks there whether its owner is still there. ready:
         // borrowed: until remove_stream(); finished: borrowed: out of io, the

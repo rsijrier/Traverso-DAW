@@ -102,10 +102,10 @@ struct TIORequest
     TIOScheduler::Request request;
 };
 
-TIOScheduler::TIOScheduler(TIOInbox& inbox, TIOOutbox& outbox, int threads)
+TIOScheduler::TIOScheduler(TIOInbox& inbox, TThreadQueue<TIOReply, TQueueForm::Growing>& replies, int threads)
     : m_inbox(inbox)
     , m_wake(inbox.wake())
-    , m_outbox(outbox)
+    , m_replies(replies)
     , m_lastStepLoadTime(TTimeRef::get_nanoseconds_since_epoch())
 {
     m_pool.setMaxThreadCount(std::max(threads, 2));
@@ -261,7 +261,7 @@ void TIOScheduler::post(TIORequest* request)
 {
     Q_ASSERT_X(QThread::currentThread() == thread(), "TIOScheduler::post",
                "a request from another thread than the owner's: the GUI inbox has one producer");
-    // The GUI waits when the inbox is full (measured: waited_pushes())
+    // The inbox grows: the GUI never waits on it
     m_inbox.post_from_gui_thread(request);
 }
 
@@ -422,8 +422,8 @@ void TIOScheduler::finish_sets()
             // To the delivery thread, which brings it to the GUI thread: it
             // reads the GUI when it runs. ready: borrowed: until
             // remove_stream(); finished: out of io, borrowed until their
-            // owner deletes them. io waits when the outbox is full (measured)
-            m_outbox.post_reply(TIOReply{std::move(set->work), std::move(set->ready), std::move(set->finished)});
+            // owner deletes them. The outbox grows: io never waits on it
+            m_replies.post(TIOReply{std::move(set->work), std::move(set->ready), std::move(set->finished)});
         }
         // An add set without an answer (TIOTransaction without after_io):
         // done, nothing to send
@@ -512,7 +512,7 @@ void TIOScheduler::take_reports()
         // and the delivery keep the order)
         if (report.writeFailed && !work->failureSent && work->onWriteFailure) {
             work->failureSent = true;
-            m_outbox.post_reply(TIOReply{[failed = work->onWriteFailure, writer = work->stream](std::vector<TIOStream*>,
+            m_replies.post(TIOReply{[failed = work->onWriteFailure, writer = work->stream](std::vector<TIOStream*>,
                                                                                           std::vector<TIOStream*>) {
                                        failed(writer);
                                    },
