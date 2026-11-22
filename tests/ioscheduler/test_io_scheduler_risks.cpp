@@ -146,6 +146,9 @@ struct Held
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
 
     // Remove from a pending set, asynchronously, while the stream's first
     // step runs: it goes after that step, and the set answers without it

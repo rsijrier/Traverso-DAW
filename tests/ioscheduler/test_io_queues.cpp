@@ -198,11 +198,11 @@ int main(int argc, char** argv)
         print_queue("io to delivery thread", messenger.io_outbox().capacity(), messenger.io_outbox().high_water());
     }
 
-    // Queues of 4 to start with: 1000 requests in a row, in order, none lost;
-    // the inbox grows, the GUI never waits. Idle tasks: no answers, so no
-    // delivery needed
+    // 1000 requests in a row through the messenger's inbox, in order, none
+    // lost; the GUI never waits (the queue grows; its growth is tested in
+    // test_thread_queue). Idle tasks: no answers, so no delivery needed
     {
-        TestIOScheduler scheduler(2, 4);
+        TestIOScheduler scheduler(2);
         scheduler.set_idle_limit(1);
         scheduler.start();
         constexpr int tasks = 1000;
@@ -212,24 +212,23 @@ int main(int argc, char** argv)
         for (int i = 0; i < tasks; ++i) {
             scheduler.add_idle_task(std::make_unique<OrderedTask>(i, next, ranAs, done));
         }
-        check(wait_for([&] { return done.load(std::memory_order_acquire) == tasks; }), "queues of 4: 1000 requests, every one taken");
+        check(wait_for([&] { return done.load(std::memory_order_acquire) == tasks; }), "1000 requests: every one taken");
         bool inOrder = true;
         for (int i = 0; i < tasks; ++i) {
             inOrder = inOrder && ranAs[size_t(i)] == i;
         }
-        check(inOrder, "queues of 4: taken in the order posted");
+        check(inOrder, "1000 requests: taken in the order posted");
         constexpr TIOInbox::Sender gui = TIOInbox::Sender::GuiThread;
-        check(scheduler.inbox.high_water(gui) <= scheduler.inbox.capacity(gui),
-              "queues of 4: the inbox's fill stays within what it grew to");
-        print_queue("GUI to io, 4 to start with", scheduler.inbox.capacity(gui), scheduler.inbox.high_water(gui));
+        print_queue("GUI to io", tsmp().io_inbox().capacity(gui), tsmp().io_inbox().high_water(gui));
     }
 
-    // Finding 14: the test's thread posts 10000 sets and takes no answer
-    // until all are posted, while the scheduler answers each set. With fixed
-    // queues of 4 one side would wait on the other's full queue and neither
-    // would drain; with growing queues both grow and every answer comes
+    // Finding 14: the test's thread posts 10000 sets and runs no answer
+    // until all are posted, while the scheduler answers each set and the
+    // messenger's delivery thread brings the answers to this thread. With
+    // fixed queues one side would wait on the other's full queue and neither
+    // would drain; with growing queues no post waits and every answer comes
     {
-        TestIOScheduler scheduler(2, 4);
+        TestIOScheduler scheduler(2);
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -259,8 +258,7 @@ int main(int argc, char** argv)
             inOrder = inOrder && answered[size_t(i)] == i;
         }
         check(inOrder, "finding 14: the answers in the order of the sets");
-        check(scheduler.outbox.high_water() > 4, "finding 14: the outbox grew past 4 (the scheduler did not wait)");
-        print_queue("io to delivery thread, 4 to start with", scheduler.outbox.capacity(), scheduler.outbox.high_water());
+        print_queue("io to delivery thread", tsmp().io_outbox().capacity(), tsmp().io_outbox().high_water());
         scheduler.remove_stream(&stream);
         scheduler.remove_group(&song);
     }

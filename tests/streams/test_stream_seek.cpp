@@ -192,6 +192,9 @@ static void test_seeks_while_refilling(Stream& stream)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
     QTemporaryDir dir;
     if (!dir.isValid()) {
         std::printf("no temporary directory\n");

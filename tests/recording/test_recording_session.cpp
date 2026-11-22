@@ -258,16 +258,53 @@ static void run_gui_events(QCoreApplication& app)
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
-// The test's thread is also the delivery thread of the scheduler's outbox
-// (TestIOScheduler::deliver()): the end sets' replies and the write
-// failures come here. It waits on a wake (wait_until()): the outbox's for an
-// answer, the audio side's for its cycles; after each wake the GUI events
-// and the deferred deletes run
+// The end sets' replies and the write failures come through the messenger,
+// as queued calls to this thread. The test waits for them in the event loop
+// (wait_for_answers()), and for the audio side's cycles on its wake
+// (wait_for()); after each the GUI events and the deferred deletes run
 template <typename Done>
 static bool wait_for(QCoreApplication& app, TestIOScheduler& scheduler, TThreadWake& wake, Done done)
 {
     return wait_until(scheduler, wake, done, [&app] { run_gui_events(app); });
 }
+
+template <typename Done>
+static bool wait_for_answers(QCoreApplication& app, Done done)
+{
+    return wait_for_events(done, [&app] { run_gui_events(app); });
+}
+
+// Io's answers reach this thread as queued calls to the messenger. Installed
+// on it, this runs stop() at the first one, before that answer runs: the
+// answer is posted, and the stop comes before it is delivered. Whether a
+// take still recorded then is kept (recording())
+class StopAtFirstAnswer : public QObject
+{
+public:
+    StopAtFirstAnswer(TRecordingSession& session)
+        : m_session(session)
+    {
+    }
+    bool stopped() const { return m_stopped; }
+    bool recording() const { return m_recording; }
+
+protected:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        if (!m_stopped && event->type() == QEvent::MetaCall) {
+            m_stopped = true;
+            m_recording = m_session.has_takes();
+            m_session.end_takes();
+        }
+        // The answer runs after the stop
+        return false;
+    }
+
+private:
+    TRecordingSession& m_session;
+    bool m_stopped{false};
+    bool m_recording{false};
+};
 
 static TAudioBusConfiguration bus_config(const char* name, int channels)
 {
@@ -434,19 +471,19 @@ int main(int argc, char** argv)
     session.end_takes();
     check(seen.order == QStringList({"stop A", "stop B"}), "stop: the running takes leave their tracks");
     check(lastA && lastB && lastA->is_finishing() && lastB->is_finishing(), "stop: the takes ended, their recorders finish");
-    check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }), "stop: every file finished");
+    check(wait_for_answers(app, [&] { return !session.has_takes(); }), "stop: every file finished");
     check(undoStack.count() == 1 && seen.addSteps == 1 && seen.stepRedos == 1, "stop: still the one undo step of the start, applied once");
     check(takesSeen.size() == 3, "takesChanged(): for the start and the two files written");
     check(!takesSeen.empty() && !takesSeen.back().first && takesSeen.back().second == 1,
           "stop: the last takesChanged() has no takes");
     check(seen.saves == 1, "stop: saved once");
-    check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return seen.recordersDestroyed == 2; }), "stop: the two takes deleted after the audio thread let go");
+    check(wait_for_answers(app, [&] { return seen.recordersDestroyed == 2; }), "stop: the two takes deleted after the audio thread let go");
 
     // An empty take: it stays, in its undo step, and the session is saved
     seen.saves = 0;
     check(session.start({TrackA}, context) == 1, "empty: one take");
     session.end_takes();
-    check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }), "empty: the file finished");
+    check(wait_for_answers(app, [&] { return !session.has_takes(); }), "empty: the file finished");
     // As after a JACK relocate right after the start: the file has no
     // frames, finish_take() gets writtenFrames == 0
     check(lastWrittenFrames.load() == 0, "empty: the writer wrote 0 frames");
@@ -477,31 +514,34 @@ int main(int argc, char** argv)
         seen.messages.clear();
         check(session.start({TrackA, TrackB}, context) == 2, "write error: two takes");
         seen.order.clear();
-        check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return seen.order.contains("stop A"); }),
+        check(wait_for_answers(app, [&] { return seen.order.contains("stop A"); }),
               "write error: A's take ends through the stop route");
         check(seen.order == QStringList({"stop A"}) && session.has_take_on(TrackB), "write error: B's take records on");
         check(seen.messages.size() == 1 && seen.messages.first().contains("A-take") && seen.messages.first().contains(".wav"),
               "write error: the user is told which file is incomplete");
-        check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_take_on(TrackA); }), "write error: A's take finishes");
+        check(wait_for_answers(app, [&] { return !session.has_take_on(TrackA); }), "write error: A's take finishes");
         session.end_takes();
         check(seen.order == QStringList({"stop A", "stop B"}), "write error: B's take ends at the stop");
-        check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }), "write error: B's file finished");
+        check(wait_for_answers(app, [&] { return !session.has_takes(); }), "write error: B's file finished");
         check(filesMissingFrames.load() == missingBefore + 1, "write error: only A's file misses frames");
 
         // A failure of a take the stop ended already: the failure is posted
         // while the take records, the stop comes before it is delivered.
         // The take is detached once, by the stop; the failure only tells
-        // the user. Only the end sets' replies and the failures use the
-        // outbox here (the writers' add set has no reply), and the stale
-        // wakes are taken first, so the first wake is the failure
-        while (scheduler.deliveryWake.wait_and_take_all_for(std::chrono::milliseconds(0)) > 0) {
-        }
+        // the user. While a take records the failures are io's only answers
+        // here (the writers' add set has no reply), so the first answer is
+        // the failure: the stop runs just before it (StopAtFirstAnswer)
+        tsmp().wait_until_delivered();
+        run_gui_events(app);
         seen.messages.clear();
         check(session.start({TrackA}, context) == 1, "failure after the stop: one take");
         seen.order.clear();
-        check(scheduler.deliveryWake.wait_and_take_all_for(std::chrono::seconds(10)) > 0, "failure after the stop: the failure is posted");
-        session.end_takes();
-        check(wait_for(app, scheduler, scheduler.deliveryWake, [&] { return !session.has_takes(); }),
+        StopAtFirstAnswer stopFirst(session);
+        tsmp().installEventFilter(&stopFirst);
+        check(wait_for_answers(app, [&] { return stopFirst.stopped(); }), "failure after the stop: the failure is posted");
+        tsmp().removeEventFilter(&stopFirst);
+        check(stopFirst.recording(), "failure after the stop: the take recorded when the failure came");
+        check(wait_for_answers(app, [&] { return !session.has_takes(); }),
               "failure after the stop: the take finishes");
         check(seen.order == QStringList({"stop A"}), "failure after the stop: detached once, by the stop");
         check(seen.messages.size() == 1 && seen.messages.first().contains("A-take") && seen.messages.first().contains(".wav")

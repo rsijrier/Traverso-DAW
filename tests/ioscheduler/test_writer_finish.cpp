@@ -108,6 +108,9 @@ public:
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
 
     // No tick at all: the writer's first step comes with its add (the
     // request wakes the scheduler), in tick 0; its last step, also in tick
@@ -138,7 +141,7 @@ int main(int argc, char** argv)
                 check(writer.m_retired.load() == 1 && writer.m_closed, "no tick: at the reply the writer is closed and out of io");
             });
         }
-        check(wait_until(scheduler, scheduler.deliveryWake, [&] { return replies == 1; }), "no tick: the reply comes");
+        check(wait_for_events([&] { return replies == 1; }), "no tick: the reply comes");
         check(finished.size() == 1 && finished.front() == &writer, "no tick: the reply names the writer in finished");
         check(writer.m_written.load() == 5 && writer.m_slots.load() == 0, "no tick: its ring is written to the end");
         // Out already: a removal returns at once and retires nothing more.
@@ -188,7 +191,7 @@ int main(int argc, char** argv)
                 }
             });
         }
-        check(wait_until(scheduler, scheduler.deliveryWake, [&] { return deleted == 50; }),
+        check(wait_for_events([&] { return deleted == 50; }),
               "deleted in the reply: every writer finished and was deleted");
         const int stepsBefore = reader.m_steps.load();
         check(wait_until(scheduler, readerSteps, [&] { return reader.m_steps.load() > stepsBefore + 10; }),
@@ -219,7 +222,7 @@ int main(int argc, char** argv)
                 finished = result.finished.size();
             });
         }
-        check(wait_until(scheduler, scheduler.deliveryWake, [&] { return replies == 1; }), "removed before: the reply comes");
+        check(wait_for_events([&] { return replies == 1; }), "removed before: the reply comes");
         check(finished == 0, "removed before: finished is empty");
         check(!writer.m_ended.load(), "removed before: no step carried the end of input");
     }
@@ -233,7 +236,8 @@ int main(int argc, char** argv)
             TIOTransaction transaction(scheduler);
             transaction.after_io(&owner, [&replies](const TIOResult&) { ++replies; });
         }
-        check(scheduler.inbox.high_water(TIOInbox::Sender::GuiThread) == 0, "an empty end transaction sends nothing");
+        // No scheduler thread: nothing takes from the inbox before dispatch()
+        check(tsmp().io_inbox().is_empty(), "an empty end transaction sends nothing");
         scheduler.dispatch();
         scheduler.deliver();
         check(replies == 0, "an empty end transaction has no reply");
@@ -266,7 +270,7 @@ int main(int argc, char** argv)
             scheduler.tick();
             check(wait_until(scheduler, steps, [&] { return writer.m_steps.load() >= step; }), "failure: the writer steps");
         }
-        check(wait_until(scheduler, scheduler.deliveryWake, [&] { return events >= 1; }), "failure: the event comes");
+        check(wait_for_events([&] { return events >= 1; }), "failure: the event comes");
         check(failed == &writer, "failure: the event names the writer");
         int replies = 0;
         {
@@ -274,7 +278,7 @@ int main(int argc, char** argv)
             transaction.end_input(&writer);
             transaction.after_io(&owner, [&replies](const TIOResult&) { ++replies; });
         }
-        check(wait_until(scheduler, scheduler.deliveryWake, [&] { return replies == 1; }), "failure: the end set's reply comes");
+        check(wait_for_events([&] { return replies == 1; }), "failure: the end set's reply comes");
         check(events == 1, "failure: one event for the writer, not one per failed step");
     }
 
@@ -313,7 +317,7 @@ int main(int argc, char** argv)
                 }
             });
         }
-        check(wait_until(scheduler, scheduler.deliveryWake, [&] { return order.size() == 2; }),
+        check(wait_for_events([&] { return order.size() == 2; }),
               "failure in the last step: the event and the reply come");
         check(order == std::vector<std::string>({"failure", "finished"}), "failure in the last step: the event before the reply");
         check(stepsAtEvent == 2, "failure in the last step: the writer is there when the event runs");

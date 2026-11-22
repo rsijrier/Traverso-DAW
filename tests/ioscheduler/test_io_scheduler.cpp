@@ -130,6 +130,9 @@ int main(int argc, char** argv)
 {
     // The answers of add_streams() are queued calls to their context
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
 
     // Internal. The generation is the stream's: a seek raises it for the streams of its
     // song, not for others, and a step carries the one it was made with

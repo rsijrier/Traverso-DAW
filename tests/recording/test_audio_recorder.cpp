@@ -198,7 +198,7 @@ static void record(QCoreApplication& app, TestIOScheduler& scheduler, Input& inp
     scheduler.end_inputs({writer}, &app, [&fileFinished, writer](std::vector<TIOStream*> done) {
         fileFinished = done.size() == 1 && done.front() == writer;
     });
-    check(wait_until(scheduler, scheduler.deliveryWake, [&] { return fileFinished; }), "the writer finishes the file and leaves io: the reply names it");
+    check(wait_for_events([&] { return fileFinished; }), "the writer finishes the file and leaves io: the reply names it");
     check(writer->written_frames() == expected, "the writer's frames at the reply: the length's frames");
     const QString fileName = recorder->file_name();
     check(recorder->captured_length() == TTimeRef(uint64_t(expected), Rate), "the length stays after the file is finished");
@@ -298,7 +298,7 @@ int main(int argc, char** argv)
             scheduler.add_stream(writer);
             bool ended = false;
             scheduler.end_inputs({writer}, &app, [&ended](std::vector<TIOStream*>) { ended = true; });
-            if (!wait_until(scheduler, scheduler.deliveryWake, [&ended] { return ended; })) {
+            if (!wait_for_events([&ended] { return ended; })) {
                 std::printf("the input does not end\n");
                 return 2;
             }

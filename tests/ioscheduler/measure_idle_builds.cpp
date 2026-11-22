@@ -66,6 +66,9 @@ private:
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
     if (argc < 2) {
         std::printf("usage: %s <directory> [threads] [idle limit]\n", argv[0]);
         return 2;

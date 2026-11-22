@@ -110,6 +110,9 @@ public:
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
     const bool through = argc > 1 && std::strcmp(argv[1], "through") == 0;
     std::printf("mode: %s\n", through ? "through (the control: a sanitizer must report)" : "skip while the song seeks");
 

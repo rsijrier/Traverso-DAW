@@ -197,7 +197,7 @@ static void record(QCoreApplication& app, TAudioDevice& device, const QString& d
     scheduler.end_inputs({writer}, &app, [&fileFinished, writer](std::vector<TIOStream*> done) {
         fileFinished = done.size() == 1 && done.front() == writer;
     });
-    check(wait_until(scheduler, scheduler.deliveryWake, [&] { return fileFinished; }), "the writer finishes the file and leaves io");
+    check(wait_for_events([&] { return fileFinished; }), "the writer finishes the file and leaves io");
     const qint64 writtenFrames = writer->written_frames();
     const QString fileName = recorder->file_name();
     recorder->file_opened();

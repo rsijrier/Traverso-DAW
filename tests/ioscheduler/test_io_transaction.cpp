@@ -17,6 +17,7 @@
 #include <QCoreApplication>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -47,6 +48,9 @@ static bool same_streams(std::vector<TIOStream*> a, std::vector<TIOStream*> b)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // The one messenger of the process: the schedulers talk through it
+    // (TestIOScheduler)
+    TRealTimeMessenger messenger;
 
     // Empty is nothing: no request reaches the scheduler, no reply comes
     {
@@ -57,7 +61,8 @@ int main(int argc, char** argv)
             TIOTransaction transaction(scheduler);
             transaction.after_io(&owner, [&reply](const TIOResult&) { ++reply.count; });
         }
-        check(scheduler.inbox.high_water(TIOInbox::Sender::GuiThread) == 0, "an empty transaction sends nothing");
+        // No scheduler thread: nothing takes from the inbox before dispatch()
+        check(tsmp().io_inbox().is_empty(), "an empty transaction sends nothing");
         scheduler.dispatch();
         scheduler.deliver();
         check(reply.count == 0, "an empty transaction has no reply");
@@ -98,6 +103,7 @@ int main(int argc, char** argv)
     // Without after_io(): the set is sent and runs, no reply
     {
         TestIOScheduler scheduler;
+        const uint64_t repliesBefore = tsmp().io_outbox().posted();
         scheduler.set_output_sample_rate(48000);
         scheduler.set_buffer_size(256);
         TIOGroup song;
@@ -111,7 +117,7 @@ int main(int argc, char** argv)
         scheduler.dispatch();
         scheduler.deliver();
         check(a.m_seeks.load() == 1, "without after_io(): the set runs");
-        check(scheduler.outbox.high_water() == 0, "without after_io(): no reply is sent");
+        check(tsmp().io_outbox().posted() == repliesBefore, "without after_io(): no reply is sent");
         scheduler.remove_stream(&a);
         scheduler.remove_group(&song);
     }
