@@ -2712,6 +2712,25 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
       steps are in flight, not since when.
   - Look at it during rebuild phase B when a change touches the io queues
     or the meters, and update this task (Remon, 2026-11-22).
+- **T200 A clip of length 0 in a saved project: an assert at the close**
+  (low; Remon, 2026-11-22: a corner case, not part of rebuild phase B; it
+  belongs with T131). Not reproduced: no ctest can make the real clip,
+  resources and project yet (T108, T140), and by hand it cannot be made.
+  - Where it comes from: a take that gets no frames, stopped within the
+    latency compensation (the writer drops the first frames,
+    `TAudioRecorder.cpp:54`) or started and stopped in one cycle. It stays
+    in its track with length 0, in the recording's undo step
+    (`TRecordingSession.cpp:244-246`, Remon 2026-11-16), and is saved so.
+  - What follows: at load `get_clip()` gives the clip its reader
+    (`TAudioTrack.cpp:145`, `TResourcesManager.cpp:296`), then the load
+    skips it with no track (`TAudioTrack.cpp:155`). At the project's close
+    `~TAudioClip` asserts `m_track` and calls `get_sheet()` through it
+    (`TAudioClip.cpp:100-102`): an assert in a debug build, a null
+    dereference in a release build.
+  - With phase B the load goes through the mutation route: the skipped clip
+    gets no io, but keeps the reader from `get_clip()`.
+  - Proposal, with T131: no reader for a clip the load does not place, or
+    no take of length 0 kept in the project.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`

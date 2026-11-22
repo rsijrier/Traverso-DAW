@@ -113,14 +113,14 @@ Report at most five lines on top, details in `reports/rebuild-phase-b-<date>.md`
    - the output rate read before the sync check (`TAudioClip.cpp:441`): checked against the TSan night run; if TSan does not report it, the report says why the tests miss it;
    - `m_track` written before a move's commit: into step 7;
    - MoveClip's copy: a copy is an add, so it goes through the mutation route: into step 5;
-   - a clip of length 0 at the project's close: reproduced in a test first (step 1), no fix yet.
+   - a clip of length 0 at the project's close: a corner case, not part of phase B; T200, with T131 (Remon, 2026-11-22).
 4. **Class (d)** (MoveClip's copy path apart from its add, a removed track's clips, the others in the report): later, decided by Remon one by one.
 
 ## Steps
 
 After Remon's decisions on the first question. One commit per step; each stands on a tested layer below.
 
-1. **The clip-level tests that run without the real track:** the pure decisions (`TMutationReply::decide`, `TTrackMove::plan`) with the PoC's cases (fast undo, undo then redo, a split undone before the reply, a removal of the new clips before the answer). Marked expected to fail until the step that builds them. And a test that reproduces the clip of length 0 at the project's close (no fix yet).
+1. **The clip-level tests that run without the real track:** the pure decisions (`TMutationReply::decide`, `TTrackMove::plan`) with the PoC's cases (fast undo, undo then redo, a split undone before the reply, a removal of the new clips before the answer). Marked expected to fail until the step that builds them.
 2. **`TClipMutation`, `TMutationReply`, `TTrackMove`,** rebuilt from the PoC as pure types in core, with their tests green.
 3. **Two sides per track:** `m_scheduledClips` next to `m_clips`; the clip schedule is built from the schedule side. An empty list becomes an assert once every caller is checked.
 4. **The io route in `TSheet::create_command_mutate_clips()`** on the phase A route: `TIOTransaction::remove_stream()` and the add, both as hops (`after_applied()`), `after_io()` and one transaction per answer; io leaves `attach_to_sheet()`. The extra cycle of the add as a hop measured on a project load.
