@@ -28,7 +28,7 @@ TIOTransaction::TIOTransaction(TIOTransaction&& other) noexcept
 
 TIOTransaction::~TIOTransaction()
 {
-    // A removal goes only as a hop: the audio thread may still read the
+    // A removal goes only as a forward: the audio thread may still read the
     // streams until the transaction that took them out of its schedule was
     // applied
     Q_ASSERT_X(m_leaving.empty(), "TIOTransaction", "a removal goes only into after_applied(), never at once");
