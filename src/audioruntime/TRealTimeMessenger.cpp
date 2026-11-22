@@ -117,14 +117,15 @@ void TRealTimeMessenger::log_measurement() const
     };
     queue("GUI to audio", m_postedFromGuiThreadQueue);
     queue("audio to delivery thread", m_fromAudioThreadQueue);
-    const auto inbox = [this](const char* name, TIOInbox::Sender sender) {
-        TLOG_I("mq", "queue {}: capacity {}, high water {}", name, m_ioInbox.capacity(sender),
-               m_ioInbox.high_water(sender));
+    // The io queues grow: what they grew to and their highest fill
+    const auto growing = [](const char* name, std::size_t grownTo, std::size_t highWater) {
+        TLOG_I("mq", "queue {}: grown to {}, high water {}", name, grownTo, highWater);
     };
-    inbox("GUI to io", TIOInbox::Sender::GuiThread);
-    inbox("delivery thread to io", TIOInbox::Sender::DeliveryThread);
-    TLOG_I("mq", "queue io to delivery thread: capacity {}, high water {}", m_ioOutbox.capacity(),
-           m_ioOutbox.high_water());
+    growing("GUI to io", m_ioInbox.capacity(TIOInbox::Sender::GuiThread),
+            m_ioInbox.high_water(TIOInbox::Sender::GuiThread));
+    growing("delivery thread to io", m_ioInbox.capacity(TIOInbox::Sender::DeliveryThread),
+            m_ioInbox.high_water(TIOInbox::Sender::DeliveryThread));
+    growing("io to delivery thread", m_ioOutbox.capacity(), m_ioOutbox.high_water());
     const CycleMaxima maxima = cycle_maxima();
     TLOG_I("mq", "most in one cycle: {} messages, {} transactions, {} changes, {:.1f} us applying", maxima.messages,
            maxima.transactions, maxima.changes, double(maxima.applyNanoseconds) / 1000.0);

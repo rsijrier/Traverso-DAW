@@ -58,8 +58,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
  * - Requests are taken in the order one thread posted them: the adds and
  *   removals of streams and songs, the groups and the idle tasks, never all
  *   adds before all removals. Every request goes through an inbox queue
- *   (one per producer: the GUI thread, the delivery thread); its push wakes
- *   the scheduler thread, also when no audio thread ticks.
+ *   (one per producer: the GUI thread, the delivery thread); its post wakes
+ *   the scheduler thread, also when no audio thread ticks. The inbox and the
+ *   outbox grow: no post to io and no answer from it ever waits.
  * - A stream removed before it was ready counts as done for its sets and is
  *   not in their ready lists (nor one removed after it was ready, before the
  *   answer).

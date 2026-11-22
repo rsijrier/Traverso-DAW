@@ -53,8 +53,9 @@
 //   only; post() on Growing only.
 //
 // The measurement, its only logic of its own: the
-// highest fill seen after a push (high_water()), the pushes that found the
-// queue full and failed (failed_pushes()) or waited (waited_pushes()).
+// highest fill seen after a push (high_water()), and on a Fixed queue the
+// pushes that found it full and failed (failed_pushes()) or waited
+// (waited_pushes()). On a Growing queue capacity() is what it has grown to.
 // Relaxed atomics the producer alone writes; any thread reads them. Real-time
 // safe on the producer's side as the push is. The fill is moodycamel's
 // size_approx(): a consumer that waits in pop_waiting_for() has already

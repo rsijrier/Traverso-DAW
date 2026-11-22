@@ -124,6 +124,10 @@ static_assert(std::is_trivially_copyable_v<TRealTimeMessage>);
 // - One queue per producer and consumer: GUI to audio, audio to delivery
 //   thread, GUI to io, delivery thread to io, io to delivery thread. (JACK's
 //   xrun callback is a second producer on the audio thread's queue, T171.)
+//   The two real-time queues are fixed (TQueueForm::Fixed): the GUI waits
+//   on a full queue to the audio thread, a full queue from it drops the post.
+//   The three io queues grow (TQueueForm::Growing): no post to or from io
+//   waits.
 // - Order: what one thread posts arrives in the order it posted it; an
 //   afterApplied runs after the audio thread applied its message; a post the
 //   audio thread made before it applied a batch is delivered before that

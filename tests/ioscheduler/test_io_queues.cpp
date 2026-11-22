@@ -85,7 +85,7 @@ private:
 // The io queues grow: what they grew to and their highest fill
 static void print_queue(const char* name, std::size_t capacity, std::size_t highWater)
 {
-    std::printf("queue %s: capacity %zu, high water %zu\n", name, capacity, highWater);
+    std::printf("queue %s: grown to %zu, high water %zu\n", name, capacity, highWater);
 }
 
 int main(int argc, char** argv)
