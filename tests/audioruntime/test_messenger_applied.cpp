@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Headless test of TRealTimeMessenger::wait_until_applied() without an audio
-// device: a test thread plays the device and calls the messenger's cycle
-// callback, but without a device's cycle and the cycle's own post, so nothing is
+// device: a test thread plays the device and calls the messenger's
+// apply-messages callback, without a device's cycle, so nothing is
 // delivered. A message without afterApplied gives no reply either: only the
 // rise of the applied count wakes the waiter (the audio side wakes the
 // delivery thread after it applied, and that round signals the waiter).

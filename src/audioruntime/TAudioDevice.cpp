@@ -306,11 +306,6 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
         }
     }
 
-    // Wakes the messenger's delivery thread, which runs the callbacks of
-    // the changes applied this cycle. The GUI follows the transport with
-    // TFrameClock, not with an event per cycle
-    tsmp().post_from_audio_thread(TRealTimeMessage{});
-
     // Only the audio thread writes it. Release: whoever sees the new count
     // also sees the changes applied at the start of this cycle
     m_cycleCount.store(m_cycleCount.load(std::memory_order_relaxed) + 1, std::memory_order_release);

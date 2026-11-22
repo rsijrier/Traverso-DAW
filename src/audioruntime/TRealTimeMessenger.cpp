@@ -373,9 +373,11 @@ void TRealTimeMessenger::release_applied_events()
     deliver_to_io();
     deliver_from_io();
 
-    // Sleeps until a post of the audio thread (every cycle: TAudioDevice::
-    // run_cycle()), an io answer or stop() wakes it, or 50 ms at most: the
-    // deadline is a safety net, for a wake that did not come. The
+    // Sleeps until there is something to deliver: the audio thread applied
+    // messages (apply_posted_messages()) or posted one
+    // (post_from_audio_thread()), a request to io or a reply from io came,
+    // or stop(); or 50 ms at most: the deadline is a safety net, for a wake
+    // that did not come. With nothing to deliver nothing wakes it. The
     // wakes that came meanwhile are taken with this one: the next round takes
     // what they brought (the contract above). The audio thread's queue has
     // one producer (JACK's notification thread is a second one today, T171)
