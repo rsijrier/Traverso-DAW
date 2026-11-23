@@ -21,8 +21,9 @@
 //   - When a clip changes, a new list is made. This one is never changed.
 //
 // What is in it:
-//   - Only clips that can play.
-//   - A clip without a valid source stays in for now; its process() returns 0 for it.
+//   - Only clips that can play (TAudioClip::is_playable()): not one without a
+//     valid source or without channels, being recorded, or dragged without
+//     SyncDuringDrag.
 //   - A muted clip stays in: it must keep reading, for its fade out.
 //
 // TScheduledClip
@@ -44,11 +45,16 @@
 #include <memory>
 #include <vector>
 
+class AudioBus;
+
+// A clip's process(): the context, and the bus it mixes into
+using TClipProcessCallBack = TRealTimeCallBack<int(TProcessContext&, AudioBus*)>;
+
 struct TScheduledClip
 {
-    TTimeRef         start;
-    TTimeRef         end;
-    TProcessCallBack process;
+    TTimeRef             start;
+    TTimeRef             end;
+    TClipProcessCallBack process;
 };
 
 struct TClipSchedule

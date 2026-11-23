@@ -10,6 +10,17 @@ void TClipChannelMix::mix_into_both(const TChannelBuffer& channel, TChannelBuffe
     TChannelBuffer::mix_buffers_no_gain(right, channel, nframes);
 }
 
+void TClipChannelMix::fold_to_mono(TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes) T_REALTIME_SAFE
+{
+    audio_sample_t* l = left.get_data(nframes);
+    audio_sample_t* r = right.get_data(nframes);
+    for (nframes_t frame = 0; frame < nframes; ++frame) {
+        const audio_sample_t mean = (l[frame] + r[frame]) * 0.5f;
+        l[frame] = mean;
+        r[frame] = mean;
+    }
+}
+
 void TClipChannelMix::mix(TClipChannelMode mode, const TChannelBuffer* const clipChannels[], uint clipChannelCount,
                           TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes) T_REALTIME_SAFE
 {

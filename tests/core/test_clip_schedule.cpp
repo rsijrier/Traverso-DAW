@@ -51,7 +51,7 @@ struct FakeClip
     TTimeRef start;
     TTimeRef end;
 
-    int process(TProcessContext&) T_REALTIME_SAFE
+    int process(TProcessContext&, AudioBus*) T_REALTIME_SAFE
     {
         s_called[s_calledCount++] = id;
         return 0;
@@ -73,7 +73,7 @@ static std::shared_ptr<const TClipSchedule> build(const std::vector<FakeClip*>& 
 {
     std::vector<TScheduledClip> entries;
     for (FakeClip* clip : clips) {
-        entries.push_back(TScheduledClip{clip->start, clip->end, TProcessCallBack::from_method<FakeClip, &FakeClip::process>(clip)});
+        entries.push_back(TScheduledClip{clip->start, clip->end, TClipProcessCallBack::from_method<FakeClip, &FakeClip::process>(clip)});
     }
     return TClipSchedule::build(std::move(entries));
 }
@@ -83,7 +83,7 @@ static std::vector<int> window_of(const TClipSchedule& schedule, const TTimeRef&
 {
     TProcessContext context;
     s_calledCount = 0;
-    schedule.window(low, high, [&context](const TScheduledClip& entry) T_REALTIME_SAFE { entry.process(context); });
+    schedule.window(low, high, [&context](const TScheduledClip& entry) T_REALTIME_SAFE { entry.process(context, nullptr); });
     return std::vector<int>(s_called, s_called + s_calledCount);
 }
 
@@ -156,7 +156,7 @@ class DragClip final : public TTimeLineEntity
 public:
     DragClip(int id, const TTimeRef& start, const TTimeRef& end) : m_id(id) { m_location.set_range(start, end); }
     void move_to_location(const TTimeRef& to) override { m_location.set_range(to, to + (get_location_end() - get_location_start())); }
-    int process(TProcessContext&) T_REALTIME_SAFE
+    int process(TProcessContext&, AudioBus*) T_REALTIME_SAFE
     {
         s_called[s_calledCount++] = m_id;
         return 0;
@@ -174,7 +174,7 @@ static std::shared_ptr<const TClipSchedule> build_from(const TTimeLineEntityInde
     std::vector<TScheduledClip> entries;
     for (DragClip* clip : index.entities()) {
         entries.push_back(TScheduledClip{clip->location().get_start(), clip->location().get_end(),
-                                          TProcessCallBack::from_method<DragClip, &DragClip::process>(clip)});
+                                          TClipProcessCallBack::from_method<DragClip, &DragClip::process>(clip)});
     }
     return TClipSchedule::build(std::move(entries));
 }

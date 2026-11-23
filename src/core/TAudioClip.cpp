@@ -272,11 +272,9 @@ void TAudioClip::toggle_lock()
     emit lockChanged();
 }
 
-void TAudioClip::playability_changed()
+void TAudioClip::playability_changed(TRealTimeTransaction& transaction)
 {
     if (m_track) {
-        // Joins the transaction of a larger change, if one is open
-        TRealTimeTransaction transaction;
         m_track->clip_playability_changed(transaction);
     }
 }
@@ -284,7 +282,8 @@ void TAudioClip::playability_changed()
 bool TAudioClip::is_playable() const
 {
     const bool stopSyncDueMove = m_isMoving && !m_syncDuringDrag;
-    return !m_recorder && !stopSyncDueMove;
+    const bool hasSound = m_isReadSourceValid && get_channel_count() > 0;
+    return hasSound && !m_recorder && !stopSyncDueMove;
 }
 
 void TAudioClip::set_left_edge(const TTimeRef &location)
@@ -324,7 +323,16 @@ void TAudioClip::set_snappable(bool snappable)
 
 TClipPlacement::Limits TAudioClip::placement_limits() const
 {
-    return TClipPlacement::Limits{m_sourceLength, TTimeRef(nframes_t(4), get_rate())};
+    // The shortest a clip, or a part of it, becomes by moving an edge or by a
+    // split (Remon, 2026-11-23): one frame at the lowest device rate Traverso
+    // supports (8 kHz, TAudioDeviceSetup). It is a time, so no rate of the
+    // clip is needed, and it is at least one audible frame at every device
+    // rate, also with each edge rounded to its nearest frame
+    // (TTimeRef::frame_nearest()). An edge that reaches the other one stops
+    // there, so a clip never gets length 0 by an edit of its edges: removing
+    // a clip is an edit of its own, with its own undo
+    static const TTimeRef minimumLength = TTimeRef::from_frames(nframes_t(1), 8000u);
+    return TClipPlacement::Limits{m_sourceLength, minimumLength};
 }
 
 void TAudioClip::set_placement(const TClipPlacement& to)
@@ -367,8 +375,11 @@ void TAudioClip::location_set()
     // (SyncDuringDrag). Otherwise the drop gives both once
     // (set_as_moving(false)).
     if (!m_isMoving || m_syncDuringDrag) {
+        // The transaction of the user action, when one is open: this one
+        // joins it
+        TRealTimeTransaction transaction;
         update_read_source_window();
-        publish_process_view();
+        publish_process_view(transaction);
     }
 
     // The snap list is updated after the drop only (the track's order too, in
@@ -378,11 +389,12 @@ void TAudioClip::location_set()
     }
 }
 
-void TAudioClip::publish_process_view()
+void TAudioClip::publish_process_view(TRealTimeTransaction& transaction)
 {
-    // Joins the transaction of the user action when one is open
-    TRealTimeTransaction transaction;
-    m_processView.set(ProcessView{placement()}, transaction);
+    m_processView.set(ProcessView{.placement = placement(),
+                                  .reader = m_readSource,
+                                  .channelCount = get_channel_count()},
+                      transaction);
     // The track's clip schedule in the same transaction: one user action,
     // one cycle. And the track's index (m_clips) back in order, unless the
     // clip is being dragged
@@ -412,36 +424,31 @@ void TAudioClip::set_fade_out_length(const TTimeRef& length)
 //
 //  Function called in RealTime AudioThread processing path
 //
-int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
+int TAudioClip::process(TProcessContext& context, AudioBus* out) T_REALTIME_SAFE
 {
-    // Handle silence clips
-    if (get_channel_count() == 0) {
-        return 0;
-    }
+    // What it reads of the clip, once: nothing else of it is read on this
+    // thread
+    const ProcessView& view = m_processView.rt_value();
+
+    // The schedule holds only clips that can play (is_playable()): a valid
+    // reader with channels
+    Q_ASSERT(view.reader && view.channelCount > 0);
 
     nframes_t nframes = context.get_nframes_to_process();
     const TTimeRef startLocation = context.get_start_location();
     AudioBus* bus = context.get_ringbuffer_read_bus();
 
-    if (!m_isReadSourceValid) {
-        return 0;
-    }
-
     if (TFloatCompare::is_nearly_zero(m_audio.get_gain())) {
         return 0;
     }
 
-    // The position, once: nothing else of it is read on this thread
-    const ProcessView& view = m_processView.rt_value();
-
-    Q_ASSERT(m_track);
-    Q_ASSERT(m_readSource);
-
     TTimeRef fileLocation;
-    uint outputRate = m_readSource->get_output_rate();
+    // The reader's rate, written by io at a seek with a new rate: still read
+    // from the reader, not from the view (phase B step 7.3, open)
+    uint outputRate = view.reader->get_output_rate();
     // At most the channels of the clip render bus: of a source with more,
     // the rest is not played until the routing knows where they go
-    const uint channelcount = std::min(get_channel_count(), bus->get_channel_count());
+    const uint channelcount = std::min(view.channelCount, bus->get_channel_count());
 
     // Which frames of this cycle belong to the clip: from offset, framesToProcess
     // of them.
@@ -471,7 +478,7 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
     }
 
     // Read the frames from the ringbuffers
-    nframes_t readFrames = m_readSource->ringbuffer_read(context, fileLocation);
+    nframes_t readFrames = view.reader->ringbuffer_read(context, fileLocation);
 
 
     if (readFrames == 0) {
@@ -510,16 +517,12 @@ int TAudioClip::process(TProcessContext &context) T_REALTIME_SAFE
         return 0;
     }
 
-    AudioBus* processBus = m_track->get_process_bus();
-
-    // Into the track's render bus, the whole cycle (the frames outside the
-    // clip are silent). A stereo clip on a mono track plays as mono
-    // (TClipChannelMix.h)
-    const TClipChannelMode mode = channelcount > 1 && m_track->audio()->is_mono() ? TClipChannelMode::Downmix
-                                                                                  : TClipChannelMode::Normal;
+    // Into out, the whole cycle (the frames outside the clip are silent), its
+    // channels as they are: a mono track folds its bus to mono after all its
+    // clips (TAudioTrack::fold_process_bus_to_mono())
     Q_ASSERT(channelcount >= 1 && channelcount <= 2);
     const TChannelBuffer* const clipChannels[2] = {&bus->get_buffer(0), channelcount > 1 ? &bus->get_buffer(1) : nullptr};
-    TClipChannelMix::mix(mode, clipChannels, channelcount, processBus->get_buffer(0), processBus->get_buffer(1), nframes);
+    TClipChannelMix::mix(TClipChannelMode::Normal, clipChannels, channelcount, out->get_buffer(0), out->get_buffer(1), nframes);
 
     return 1;
 }
@@ -563,8 +566,14 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
 {
     PENTER;
 
+    // One change for the audio thread: the view and whether the clip plays
+    // (is_playable() reads the source) reach it in the same cycle
+    TRealTimeTransaction transaction;
+
     if (!rs) {
         m_isReadSourceValid = false;
+        publish_process_view(transaction);
+        playability_changed(transaction);
         return;
     }
 
@@ -579,8 +588,9 @@ void TAudioClip::set_audio_source(TBufferedAudioStreamReader* rs)
     m_sourceLength = rs->get_length();
     // The new reader gets the clip's placement; set_placement() keeps it so
     update_read_source_window();
+    publish_process_view(transaction);
 
-    playability_changed();
+    playability_changed(transaction);
 
     // A take that is recorded keeps the recording's waveform: its peak file is
     // the recording's part file until post-processing renames it, and a
@@ -688,44 +698,18 @@ void TAudioClip::attach_to_sheet()
 }
 
 
-// TODO: this function is (also) called from the GUI thread when moving a clip from one track
-//      to another. When this clip is being 'played' during the move, m_track is changed in the gui
-//      thread, but we use m_track in ::process(). Could this result in an invalid pointer?
 void TAudioClip::set_track( TAudioTrack * track )
 {
-    // Only the pointer. The clip plays once the track has it on its schedule
-    // side (TAudioTrack::add_to_schedule()). Mute and solo change no list:
-    // they set the node's gain target.
+    // Only the pointer; the audio thread reads nothing of the track. The clip
+    // plays once the track has it on its schedule side
+    // (TAudioTrack::add_to_schedule()). Mute and solo change no list: they
+    // set the node's gain target.
     m_track = track;
 }
 
 bool TAudioClip::is_take( ) const
 {
     return m_isTake;
-}
-
-uint TAudioClip::get_bitdepth( ) const
-{
-    if (m_readSource) {
-        return m_readSource->get_bit_depth();
-    }
-
-    Q_ASSERT_X(m_track, "TAudioClip::get_bitdepth", "a clip without a source answers its sheet's device");
-    return get_sheet()->audio_device().get_bit_depth();
-
-}
-
-uint TAudioClip::get_rate( ) const
-{
-    // The source's rate: the file's
-    if (m_readSource) {
-        return m_readSource->get_sample_rate();
-    }
-
-    // No source yet (a take being recorded): the rate it is written at,
-    // its sheet's project's
-    Q_ASSERT_X(m_track, "TAudioClip::get_rate", "a clip without a source answers its sheet's project rate");
-    return get_sheet()->get_project()->project_rate();
 }
 
 TTimeRef TAudioClip::get_source_length( ) const
@@ -839,13 +823,13 @@ void TAudioClip::set_as_moving(bool moving)
     TRealTimeTransaction transaction;
     m_isMoving = moving;
     m_position.set_snappable(!m_isMoving);
-    playability_changed();
+    playability_changed(transaction);
 
     if (!moving) {
         // The drop: the position to the playback side once, with the track's
         // order, in the same transaction
         update_read_source_window();
-        publish_process_view();
+        publish_process_view(transaction);
     }
 }
 

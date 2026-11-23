@@ -185,7 +185,10 @@ T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
   record and the live stream.** Record always present per clip; `open(record)`
   gives a stream or nullptr; `m_error`, `init()`, `m_isReadSourceValid` go;
   relinking a missing file becomes possible; fixes the unchecked dereference
-  in `AudioClipEditDialog.cpp:125`. Also: no `config()` below the app (the
+  in `AudioClipEditDialog.cpp:125`. The direction for the GUI (Remon,
+  2026-11-23): a view gets the source's id and asks the file's information
+  (name, rate, channels) of the source by that id (the pool's `find()`,
+  object-ids.md), not through the clip. Also: no `config()` below the app (the
   recording settings first; removes the link cycle that blocks core tests);
   renames `m_readSource` → `m_playbackStream`, `m_writer` →
   `m_recordingStream`, `m_readSourceId` → `m_sourceId`; with it the
@@ -2110,6 +2113,10 @@ From the GPU waveform test program, clip edges in variant A (branch
   the source in the clip's `ProcessView` (its channel count, its
   validity, the reader pointer), so `process()` reads the source only
   through the view.
+  Phase B step 7a (2026-11-23): the reader and its channel count are in the
+  `ProcessView`; whether it is valid and has channels is part of
+  `is_playable()`, so `process()` reads no validity. Left: the swap of the
+  reader published safely and the old reader freed after a grace period.
   Also with it (Remon, 2026-11-14): the fades in the hot path.
   `TAudioClip::process()` walks `m_fades.rt_items()` every cycle and calls
   `fade->process()` for each fade, also when the cycle is not in a fade:
@@ -2807,7 +2814,10 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     run: `is_playable()` is false). What is read of it then:
     - the channel count, `TAudioClip::get_channel_count()`
       (`TAudioClip.cpp:609`): the view's waveform rows;
-    - the bit depth and rate (`:709`, `:721`);
+    - the bit depth and the rate: both went with step 7a of phase B
+      (`get_bitdepth()` had no caller; `AudioClipEditDialog` reads the rate
+      of its reader), and the minimum length of an edit is a time (one frame
+      at 8 kHz, `placement_limits()`);
     - the source id: `get_state()` (`:209`, a save while recording),
       `TResourcesManager::mark_clip_added()` / `mark_clip_removed()` (the
       count per source, `TResourcesManager.cpp:347`, `:365`), `get_clip()`
@@ -2878,6 +2888,15 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - To check with the same principle: the blocking `remove_stream()` of
     `~TAudioClip` (T131) and of `TRecordingSession::close()` (T177) against
     forwards still under way at the close.
+- **T206 A node's fader gain is a plain float across threads** (found
+  2026-11-23 in the list of `TAudioClip::process()`'s reads, phase B step
+  7). `GainEnvelope::m_gain` (`GainEnvelope.h:56`) is written by
+  `set_gain()` on the GUI thread (`GainEnvelope.cpp:92`) and read on the
+  audio thread: `TAudioClip::process()` checks
+  `TAudioProcessingNode::get_gain()` against 0 to skip a silent clip. It is
+  the node's, used by tracks too, so it stays out of the clip's
+  `ProcessView`. Proposal: look at it with the node (as the pan's
+  `TRealTimeAtomic`, `TAudioProcessingNode.h:95`).
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`

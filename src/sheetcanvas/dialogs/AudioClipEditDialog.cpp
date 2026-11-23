@@ -122,9 +122,17 @@ void AudioClipEditDialog::clip_state_changed()
 	}
 	
     clipGainSpinBox->setValue(TGain::to_dB(m_clip->audio()->get_gain()));
-    sourceLineEdit->setText(m_clip->get_readsource()->get_filename());
-    sourceLineEdit->setToolTip(m_clip->get_readsource()->get_filename());
-    sampleRateLable->setText(QString::number(m_clip->get_rate() / 1000.0, 'f', 1) + " KHz");
+    // The file and its rate come from the clip's reader; without a valid one
+    // there is no rate to show (later the source by its id: T6)
+    const TBufferedAudioStreamReader* reader = m_clip->get_readsource();
+    const QString fileName = reader ? reader->get_filename() : QString();
+    sourceLineEdit->setText(fileName);
+    sourceLineEdit->setToolTip(fileName);
+    if (reader && !m_clip->is_readsource_invalid()) {
+        sampleRateLable->setText(QString::number(reader->get_sample_rate() / 1000.0, 'f', 1) + " KHz");
+    } else {
+        sampleRateLable->setText(QStringLiteral("–"));
+    }
 }
 
 void AudioClipEditDialog::save_changes()

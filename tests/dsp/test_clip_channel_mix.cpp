@@ -125,6 +125,38 @@ int main()
         TClipChannelMix::mix(TClipChannelMode::Normal, stereo, 2, outLeft, outRight, Frames);
         check(same_bits(outLeft, l) && same_bits(outRight, r), "Normal, stereo clip: L to L, R to R");
     }
+    // fold_to_mono(): a mono track's bus after all its clips (Normal)
+    {
+        // Mono clips only: each is in both channels, the fold leaves the bus
+        // bit for bit as it was
+        TChannelBuffer a(Frames), b(Frames);
+        fill_random(a, random);
+        fill_random(b, random);
+        TChannelBuffer busLeft(Frames), busRight(Frames);
+        busLeft.silence(0, Frames);
+        busRight.silence(0, Frames);
+        const TChannelBuffer* const first[1] = {&a};
+        const TChannelBuffer* const second[1] = {&b};
+        TClipChannelMix::mix(TClipChannelMode::Normal, first, 1, busLeft, busRight, Frames);
+        TClipChannelMix::mix(TClipChannelMode::Normal, second, 1, busLeft, busRight, Frames);
+        TChannelBuffer before(Frames);
+        before.copy_from(0, busLeft, 0, Frames);
+        TClipChannelMix::fold_to_mono(busLeft, busRight, Frames);
+        check(same_bits(busLeft, before) && same_bits(busRight, before),
+              "fold_to_mono, mono clips: the bus bit for bit as it was");
+    }
+    {
+        // One stereo clip: Normal, then the fold, is Downmix of that clip
+        TChannelBuffer foldLeft(Frames), foldRight(Frames), downLeft(Frames), downRight(Frames);
+        for (TChannelBuffer* out : {&foldLeft, &foldRight, &downLeft, &downRight}) {
+            out->silence(0, Frames);
+        }
+        TClipChannelMix::mix(TClipChannelMode::Normal, stereo, 2, foldLeft, foldRight, Frames);
+        TClipChannelMix::fold_to_mono(foldLeft, foldRight, Frames);
+        TClipChannelMix::mix(TClipChannelMode::Downmix, stereo, 2, downLeft, downRight, Frames);
+        check(same_bits(foldLeft, downLeft) && same_bits(foldRight, downRight),
+              "fold_to_mono, one stereo clip: the same as Downmix of the clip");
+    }
 
     if (failures) {
         std::printf("%d check(s) failed\n", failures);

@@ -109,14 +109,18 @@ public:
     bool is_recording() const;
     // GUI thread. Its take stopped recording and its file is being completed
     bool is_take_finishing() const;
-    // GUI thread. Whether the clip belongs in the clip schedule: yes, unless
-    // it is being recorded or dragged without SyncDuringDrag. Mute does not
-    // count: a muted clip stays in, at gain 0, so its mute ramp can fade it.
+    // GUI thread. Whether the clip belongs in the clip schedule: yes when it
+    // has a valid reader with channels, unless it is being recorded or
+    // dragged without SyncDuringDrag. Mute does not count: a muted clip stays
+    // in, at gain 0, so its mute ramp can fade it.
     bool is_playable() const;
     // Audio thread, called by the track's clip schedule when the cycle meets
     // the clip: reads its frames, applies its fades, gain and mute ramp, and
-    // mixes them into the track's process bus. Returns 0 when it gave no sound
-    int process(TProcessContext &context) T_REALTIME_SAFE;
+    // mixes them into out. What it reads of the clip is its ProcessView; it
+    // reads nothing of its track. out: borrowed, for the call (the track's
+    // process bus, until the call graph's builder binds each step to its
+    // bus). Returns 0 when it gave no sound
+    int process(TProcessContext& context, AudioBus* out) T_REALTIME_SAFE;
 
     void move_to_location(const TTimeRef& location) final;
 
@@ -183,8 +187,6 @@ public:
     TTimeRef extandable_lenght_left() const;
 
     uint get_channel_count() const T_REALTIME_SAFE;
-    uint get_rate() const;
-    uint get_bitdepth() const;
     AudioSourceId get_readsource_id( ) const {return m_readSourceId;}
     TBufferedAudioStreamReader* get_readsource() const {return m_readSource;};
 
@@ -209,15 +211,21 @@ public:
     static void move_shared_edge(TAudioClip& left, TAudioClip& right, const TTimeRef& location);
 
     // What the audio thread reads of the clip: its placement (where it is on
-    // the timeline, which part of its source plays); T146 adds the source
-    // and the fade ranges.
+    // the timeline, which part of its source plays), its reader and what it
+    // reads of it.
     //   - Published by publish_process_view(), in the transaction of the user
-    //     action.
-    //   - process() reads it once per cycle, and nothing else of the position.
+    //     action, where one of them changes: the position (location_set(),
+    //     the drop), the reader (set_audio_source()).
+    //   - process() reads it once per cycle, and nothing else of the clip.
     // See realtime-audio-path.md 2.2.
     struct ProcessView
     {
         TClipPlacement placement;
+        // The stream reader of its file; borrowed: the clip's (m_readSource).
+        // In the schedule only when valid (is_playable())
+        TBufferedAudioStreamReader* reader{nullptr};
+        // The reader's channels, for the mix; at least 1 in the schedule
+        uint channelCount{0};
     };
     static_assert(std::is_trivially_copyable_v<ProcessView>);
 
@@ -229,11 +237,10 @@ private:
     // Its fades, as the audio thread walks them (TRealTimeList: the GUI changes the
     // list in a transaction, process() reads the published one)
     TRealTimeList<TFadeCurve>             m_fades;
-    // GUI thread. Also read by process() for the track's process bus: a race,
-    // clip plan step 5 (the bus comes through the TProcessContext)
+    // GUI thread. The audio thread reads it only through the ProcessView
     TAudioTrack*                    m_track;
-    // The stream reader of its file. Also read by process(), with
-    // m_isReadSourceValid: a race, T146
+    // The stream reader of its file. GUI thread; the audio thread reads it
+    // through the ProcessView
     TBufferedAudioStreamReader*     m_readSource;
     TWaveform*                      m_waveform{nullptr};
     TFadeCurve*                     m_fadeIn;
@@ -276,14 +283,14 @@ private:
     static TClipPlacement placement_from(const QDomElement& e);
     // The read source's source start and stream window, from the placement
     void update_read_source_window();
-    // Publishes the position as it is now to the audio thread, in the
-    // transaction of the user action. Called by location_set() and by the
-    // drop (set_as_moving(false))
-    void publish_process_view();
-    // Whether it can play changed (a take finished, a drag began or ended):
-    // its track publishes a new clip schedule
+    // Publishes the view as it is now to the audio thread, in transaction:
+    // the one location_set(), set_audio_source() or the drop
+    // (set_as_moving(false)) opened for the user action
+    void publish_process_view(TRealTimeTransaction& transaction);
+    // Whether it can play changed (its source, a drag began or ended): its
+    // track publishes a new clip schedule in transaction
     // (TAudioTrack::clip_playability_changed())
-    void playability_changed();
+    void playability_changed(TRealTimeTransaction& transaction);
 
     friend class TResourcesManager;
 

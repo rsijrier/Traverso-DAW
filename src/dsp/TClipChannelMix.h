@@ -21,11 +21,12 @@ enum class TClipChannelMode : uint8_t { Normal, Downmix, Left, Right };
 // TClipChannelMix
 //
 // What it is for: putting a clip's channels into the render bus of its
-// track, after the clip's fades, gain and mute. It knows channels, not
-// tracks: the caller chooses the mode. TAudioClip::process() computes it:
-// Downmix for a clip with more channels than a mono track (a stereo clip on
-// a mono track plays as mono), Normal otherwise. Nothing chooses Left or
-// Right yet.
+// track, after the clip's fades, gain and mute, and folding a mono track's
+// bus to mono after all its clips. It knows channels, not tracks: the caller
+// chooses the mode. TAudioClip::process() mixes Normal; a mono track folds
+// its bus once (fold_to_mono(), TAudioTrack::fold_process_bus_to_mono()):
+// the same sound as Downmix per stereo clip, as the mix is a sum. Nothing
+// chooses Downmix, Left or Right per clip yet.
 //
 // Downmix averages, it does not sum: a stereo file with two equal channels
 // (a mono recording saved as stereo) sounds exactly as loud as the same
@@ -42,6 +43,10 @@ public:
     // and right. clipChannels: clipChannelCount pointers to its channels
     // (the channels of an AudioBus are not one array). Normal needs at least
     // one channel, Downmix and Right at least two
+    // Audio thread: averages nframes of left and right into both, in place:
+    // (L + R) * 0.5. For L = R it gives that sample exactly, so a bus of mono
+    // clips (each written into both channels) stays bit for bit as it was
+    static void fold_to_mono(TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes) T_REALTIME_SAFE;
     static void mix(TClipChannelMode mode, const TChannelBuffer* const clipChannels[], uint clipChannelCount,
                     TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes) T_REALTIME_SAFE;
 

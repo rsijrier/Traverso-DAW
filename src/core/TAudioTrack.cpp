@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 */
 
 #include "TAudioTrack.h"
+#include "TClipChannelMix.h"
 #include "TObjectFactory.h"
 
 #include <QDomElement>
@@ -389,7 +390,7 @@ std::shared_ptr<const TClipSchedule> TAudioTrack::build_rt_clip_schedule() const
     for (TAudioClip* clip : m_scheduledClips) {
         if (clip->is_playable()) {
             entries.push_back(TScheduledClip{clip->location().get_start(), clip->location().get_end(),
-                                                       TProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip)});
+                                                       TClipProcessCallBack::from_method<TAudioClip, &TAudioClip::process>(clip)});
         }
     }
     return TClipSchedule::build(std::move(entries));
@@ -405,8 +406,11 @@ int TAudioTrack::process_clips(TProcessContext& context) T_REALTIME_SAFE
     const TTimeRef high = std::max(start, end);
 
     int result = 0;
-    // The search is generous at the edges; the clip's own rounding decides
-    schedule->window(low, high, [&](const TScheduledClip& entry) T_REALTIME_SAFE { result |= entry.process(context); });
+    // Into the track's process bus, given to each clip (until the call
+    // graph's builder binds each step to its bus). The search is generous at
+    // the edges; the clip's own rounding decides
+    AudioBus* out = get_process_bus();
+    schedule->window(low, high, [&](const TScheduledClip& entry) T_REALTIME_SAFE { result |= entry.process(context, out); });
     return result;
 }
 
@@ -504,14 +508,33 @@ bool TAudioTrack::is_scheduled(const TAudioClip* clip) const
     return m_scheduledClips.contains(clip);
 }
 
+int TAudioTrack::fold_process_bus_to_mono(TProcessContext& context) T_REALTIME_SAFE
+{
+    Q_ASSERT(m_processBus->get_channel_count() >= 2);
+    TClipChannelMix::fold_to_mono(m_processBus->get_buffer(0), m_processBus->get_buffer(1), context.get_nframes_to_process());
+    return 0;
+}
+
+void TAudioTrack::set_channel_count(int count)
+{
+    TTrack::set_channel_count(count);
+    TRealTimeTransaction transaction;
+    build_process_callbacks(transaction);
+}
+
 void TAudioTrack::build_process_callbacks(TRealTimeTransaction& transaction)
 {
     std::vector<TProcessCallBack> callbacks;
-    callbacks.reserve(2);
+    callbacks.reserve(3);
     if (m_recorder) {
         callbacks.push_back(TProcessCallBack::from_method<TAudioRecorder, &TAudioRecorder::process>(m_recorder));
     }
     callbacks.push_back(TProcessCallBack::from_method<TAudioTrack, &TAudioTrack::process_clips>(this));
+    // A mono track: its clips' channels averaged into both, once, after all
+    // of them
+    if (get_channel_count() == 1) {
+        callbacks.push_back(TProcessCallBack::from_method<TAudioTrack, &TAudioTrack::fold_process_bus_to_mono>(this));
+    }
     m_processCallbacks.set(std::move(callbacks), transaction);
 }
 

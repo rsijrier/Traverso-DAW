@@ -150,6 +150,9 @@ public :
     bool show_clip_volume_automation() const {return m_showClipVolumeAutomation;}
 
     int set_state( const QDomNode& node );
+    // GUI thread. The channel count, and the call graph with it: a mono
+    // track folds its process bus to mono after its clips
+    void set_channel_count(int count) override;
 
     int arm();
     // Also read on the audio thread (process(), the sheet): a plain bool the
@@ -197,6 +200,12 @@ public :
     // that are due in this cycle (the clip schedule's window) and calls their
     // process(). Each clip still decides its own first and last frame.
     int process_clips(TProcessContext& context) T_REALTIME_SAFE;
+    // Audio thread, a step of a mono track's call graph after process_clips():
+    // its clips wrote their channels as they are into the process bus; this
+    // averages its two channels into both, once for all clips
+    // (TClipChannelMix::fold_to_mono()). Returns 0: it gives no sound of its
+    // own
+    int fold_process_bus_to_mono(TProcessContext& context) T_REALTIME_SAFE;
     // GUI thread. Builds the call graph that process() walks: the recorder
     // while one is attached, then process_clips(). It only answers "whom do I
     // call", so it is rebuilt when the recorder comes or goes, never for a clip

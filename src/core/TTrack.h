@@ -79,7 +79,8 @@ public:
     void set_sort_index(int index);
     int set_state( const QDomNode& node );
     virtual void set_name(const QString& name);
-    void set_channel_count(int count);
+    // GUI thread. An audio track rebuilds its call graph with it
+    virtual void set_channel_count(int count);
     int get_channel_count() const {return m_channelCount;}
     int get_type() const {return m_type;}
 
