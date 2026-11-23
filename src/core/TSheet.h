@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TPeakBuildService.h"
 #include "TIOGroup.h"
 #include "TObjectIdTags.h"
+#include "TClipMutation.h"
 #include "TSession.h"
 
 #include <QDomNode>
@@ -57,7 +58,7 @@ class TTimeLineEntity;
 class TSplitableTimeLineEntity;
 class TSelectionService;
 class TIOStream;
-struct TClipMutation;
+
 
 class TSheet : public TSession
 {
@@ -184,6 +185,14 @@ private:
     /// GUI thread.
     /// @param ready the streams io answered as ready.
     void answer_clip_mutation(const TClipMutation& mutation, const std::vector<TIOStream*>& ready);
+    /// The clips leave their tracks' schedule sides in transaction, and their
+    /// streams leave io as a forward of it: once the audio thread let go of
+    /// them. A pure removal and the clips that leave in a reply.
+    /// GUI thread.
+    void remove_from_io_and_clipschedule(const TClipsPerTrack& clipsPerTrack, TRealTimeTransaction& transaction);
+    /// Returns the streams of the clips that have one (stream_of()).
+    /// GUI thread.
+    static std::vector<TIOStream*> streams_of(const TClipsPerTrack& clipsPerTrack);
     /// Returns the clip's stream in io, or none: a take that records or
     /// finishes its file, a clip without a valid reader, a reader without
     /// channels.
