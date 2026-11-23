@@ -681,7 +681,7 @@ TAudioTrack* TAudioClip::get_track( ) const
 // Once per clip made for a sheet: its waveform, its history stack, its
 // plugin chain's session. Not done by set_track(), which runs on every add,
 // undo, redo and move. Its reader goes into io with the mutation that adds
-// the clip (TSheet::apply_clip_mutation())
+// the clip (TClipMutationRoute::apply())
 void TAudioClip::attach_to_sheet()
 {
     Q_ASSERT(m_track);

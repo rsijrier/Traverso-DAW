@@ -5,11 +5,11 @@
 
 #include <algorithm>
 
-TMutationReply TMutationReply::decide(const TClipMutation& mutation, const std::vector<TIOStream*>& ready,
+TClipMutationReply TClipMutationReply::decide(const TClipMutation& mutation, const std::vector<TIOStream*>& ready,
                                       const std::function<bool(TAudioClip*)>& inGui,
                                       const std::function<TIOStream*(TAudioClip*)>& streamOf)
 {
-    TMutationReply reply;
+    TClipMutationReply reply;
     for (const QList<TAudioClip*>& clips : mutation.toAdd) {
         for (TAudioClip* clip : clips) {
             // Its stream ready (or none: no io), and still in the GUI: an undo

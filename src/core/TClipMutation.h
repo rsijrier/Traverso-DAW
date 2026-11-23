@@ -20,7 +20,7 @@ using TClipsPerTrack = QMap<TAudioTrack*, QList<TAudioClip*>>;
 
 /// What one user action changes on the clips of a sheet, as one unit: an
 /// import, a removal, a split, a crop, a copy, their undo, a project load.
-/// TSheet::apply_clip_mutation() takes it through gui -> rt -> io -> gui ->
+/// TClipMutationRoute::apply() takes it through gui -> rt -> io -> gui ->
 /// rt; the mutation command (TSheet::create_command_mutate_clips()) keeps it
 /// for redo and undo.
 struct TClipMutation
@@ -43,7 +43,7 @@ struct TClipMutation
 /// - a clip to remove leaves when the GUI no longer holds it, whatever
 ///   entered: an undo that put it back keeps it, and a removal of the new
 ///   clips before the answer does not keep it playing.
-struct TMutationReply
+struct TClipMutationReply
 {
     QList<TAudioClip*> enter;
     QList<TAudioClip*> leave;
@@ -54,7 +54,7 @@ struct TMutationReply
     /// @param ready the streams io answered as ready.
     /// @param inGui whether the GUI holds the clip now.
     /// @param streamOf the clip's stream; none when it has no valid reader.
-    static TMutationReply decide(const TClipMutation& mutation, const std::vector<TIOStream*>& ready,
+    static TClipMutationReply decide(const TClipMutation& mutation, const std::vector<TIOStream*>& ready,
                                  const std::function<bool(TAudioClip*)>& inGui,
                                  const std::function<TIOStream*(TAudioClip*)>& streamOf);
 };

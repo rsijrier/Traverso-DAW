@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TAudioTrack.h"
 #include "TRealTimeTransaction.h"
 #include "TClipMutation.h"
+#include "TClipMutationRoute.h"
 
 
 #include "Debugger.h"
@@ -152,7 +153,7 @@ void TAudioClipGroup::add_all_clips_to_tracks()
     for (TAudioClip* clip : m_clips) {
         mutation.toAdd[clip->get_track()].append(clip);
     }
-    m_clips.first()->get_sheet()->apply_clip_mutation(mutation);
+    m_clips.first()->get_sheet()->clip_mutation_route().apply(mutation);
 }
 
 void TAudioClipGroup::remove_all_clips_from_tracks()
@@ -165,7 +166,7 @@ void TAudioClipGroup::remove_all_clips_from_tracks()
     for (TAudioClip* clip : m_clips) {
         mutation.toRemove[clip->get_track()].append(clip);
     }
-    m_clips.first()->get_sheet()->apply_clip_mutation(mutation);
+    m_clips.first()->get_sheet()->clip_mutation_route().apply(mutation);
 }
 
 int TAudioClipGroup::check_valid_track_index_delta(int delta)

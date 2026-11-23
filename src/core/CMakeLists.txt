@@ -71,6 +71,7 @@ add_library(traversocore STATIC
     TTimeLineEntity.h
     TClipPlacement.h TClipPlacement.cpp
     TClipMutation.h TClipMutation.cpp
+    TClipMutationRoute.h TClipMutationRoute.cpp
     TClipPosition.h TClipPosition.cpp
     TTimeLineEntityIndex.h
     TTimeLineSearch.h

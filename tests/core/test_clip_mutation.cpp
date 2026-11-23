@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of TMutationReply::decide(): the decision of a clip
+// Headless test of TClipMutationReply::decide(): the decision of a clip
 // mutation's answer, whatever the io scheduler does underneath.
 //
 // What it checks, as a table: the orderings of a mutation, its undo and redo
@@ -31,7 +31,7 @@
 //     answer lets it enter (the new track holds it).
 //
 // Not checked here: the real track, its schedule side and the transaction
-// (TSheet::apply_clip_mutation(); T140, the core headless). The clips,
+// (TClipMutationRoute::apply(); T140, the core headless). The clips,
 // tracks and streams are opaque pointers: decide() reads none of them.
 
 #include "TClipMutation.h"
@@ -77,9 +77,9 @@ struct Gui
     std::function<bool(TAudioClip*)> in() const { return [this](TAudioClip* c) { return holds.contains(c); }; }
 };
 
-static TMutationReply answer(const TClipMutation& mutation, const std::vector<TIOStream*>& ready, const Gui& gui)
+static TClipMutationReply answer(const TClipMutation& mutation, const std::vector<TIOStream*>& ready, const Gui& gui)
 {
-    return TMutationReply::decide(mutation, ready, gui.in(), stream_of);
+    return TClipMutationReply::decide(mutation, ready, gui.in(), stream_of);
 }
 
 static TClipMutation add(QList<TAudioClip*> clips)
@@ -99,7 +99,7 @@ int main()
 
     // Add, answer
     gui.holds = {Added};
-    TMutationReply reply = answer(add({Added}), {stream_of(Added)}, gui);
+    TClipMutationReply reply = answer(add({Added}), {stream_of(Added)}, gui);
     check(reply.enter == Clips{Added} && reply.leave.isEmpty(), "add: the clip enters");
 
     // Fast undo: add, undo before the answer (the GUI let go; io may still
@@ -113,8 +113,8 @@ int main()
     // Undo then redo before the answer: two adds, two answers, the GUI holds
     // it at both
     gui.holds = {Added};
-    const TMutationReply first = answer(add({Added}), {stream_of(Added)}, gui);
-    const TMutationReply second = answer(add({Added}), {stream_of(Added)}, gui);
+    const TClipMutationReply first = answer(add({Added}), {stream_of(Added)}, gui);
+    const TClipMutationReply second = answer(add({Added}), {stream_of(Added)}, gui);
     check(first.enter == Clips{Added} && second.enter == Clips{Added},
           "undo then redo: each answer lets it enter (the schedule side is a set: once)");
 

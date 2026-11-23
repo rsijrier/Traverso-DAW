@@ -117,7 +117,7 @@ public :
     bool has_clip(const TAudioClip* clip) const;
     /// Returns the clips of a saved track (node), made and attached to the
     /// sheet, on no side yet: the sheet adds all its tracks' clips in one
-    /// mutation (TSheet::apply_clip_mutation()). A clip missing from the
+    /// mutation (TClipMutationRoute::apply()). A clip missing from the
     /// project's resources is reported and left out; a clip of length 0 is
     /// left out.
     /// GUI thread, at the load, after set_state().

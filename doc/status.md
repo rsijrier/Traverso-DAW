@@ -2787,7 +2787,7 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     move with phase B), then the diff for Remon's akkoord.
 - **T203 The N² cases of a clip mutation, measured on the 2000-clip load**
   (low; Remon, 2026-11-22: measure, fix only if it shows).
-  - `TSheet::answer_clip_mutation()` asks `TMutationReply::decide()`
+  - `TClipMutationRoute::answer_clip_mutation()` asks `TClipMutationReply::decide()`
     whether the GUI holds each clip: `TAudioTrack::has_clip()`, a linear
     search of the track's clips (`TTimeLineEntityIndex::contains()`). A load
     is one mutation, so per track it is quadratic in its clips. The others

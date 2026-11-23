@@ -25,7 +25,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include "TPeakBuildService.h"
 #include "TIOGroup.h"
 #include "TObjectIdTags.h"
-#include "TClipMutation.h"
 #include "TSession.h"
 
 #include <QDomNode>
@@ -57,7 +56,7 @@ class QUndoCommand;
 class TTimeLineEntity;
 class TSplitableTimeLineEntity;
 class TSelectionService;
-class TIOStream;
+class TClipMutationRoute;
 
 
 class TSheet : public TSession
@@ -157,51 +156,27 @@ public:
     qreal minimum_hzoom() const override;
 
     /// Returns the undo command of one clip mutation: its redo applies the
-    /// mutation (apply_clip_mutation()), its undo the reverse. A clip without
-    /// a track is left out.
+    /// mutation (TClipMutationRoute::apply()), its undo the reverse. A clip
+    /// without a track is left out.
     /// GUI thread.
     QUndoCommand* create_command_mutate_clips(const QList<TAudioClip*>& clipsToAdd,
                                               const QList<TAudioClip*>& clipsToRemove,
                                               const QString& description);
-    /// Applies one clip mutation: gui -> rt -> io -> gui -> rt. The GUI side
-    /// of every track changes now. A pure removal leaves the schedule in this
-    /// change and its streams leave io once the audio thread let go of them.
-    /// An add fills the added clips' streams; once io answers, the clips
-    /// whose stream is ready (or that have none) enter the schedule, and the
-    /// removed ones leave it, in one change (answer_clip_mutation()). Every
-    /// request to io is a forward (TRealTimeTransaction::after_applied()):
-    /// a direct add of a reader could overtake an earlier removal of it.
-    /// What enters and leaves is decided with the GUI as it is when the
-    /// answer comes (TMutationReply::decide()).
-    /// GUI thread. Called by the mutation command and the load.
-    void apply_clip_mutation(const TClipMutation& mutation);
+    /// The route of this song's clip mutations (the load, the mutation
+    /// command, the copy-drag).
+    /// GUI thread.
+    TClipMutationRoute& clip_mutation_route() const { return *m_clipMutationRoute; }
 
     QUndoCommand* create_command_split_entities(const QList<TSplitableTimeLineEntity*>& entities, const TTimeRef& splitLocation, const QString& description);
 
 private:
-    /// The answer of a mutation's add: the clips that enter and those that
-    /// leave the schedule side, in one transaction; the streams of those
-    /// that leave go out of io as a forward of it.
-    /// GUI thread.
-    /// @param ready the streams io answered as ready.
-    void answer_clip_mutation(const TClipMutation& mutation, const std::vector<TIOStream*>& ready);
-    /// The clips leave their tracks' schedule sides in transaction, and their
-    /// streams leave io as a forward of it: once the audio thread let go of
-    /// them. A pure removal and the clips that leave in a reply.
-    /// GUI thread.
-    void remove_from_io_and_clipschedule(const TClipsPerTrack& clipsPerTrack, TRealTimeTransaction& transaction);
-    /// Returns the streams of the clips that have one (stream_of()).
-    /// GUI thread.
-    static std::vector<TIOStream*> streams_of(const TClipsPerTrack& clipsPerTrack);
-    /// Returns the clip's stream in io, or none: a clip without sound
-    /// (TAudioClip::has_sound()), a take that records or finishes its file.
-    /// GUI thread.
-    static TIOStream* stream_of(const TAudioClip* clip);
     // The locate itself, without the refusal: also the rate change's own seek
     // (audiodevice_params_changed()), which splits the takes of a recording
     void locate_transport(TTimeRef location);
     // The song's recordings (TRecordingSession.h)
     std::unique_ptr<TRecordingSession> m_recordingSession;
+    // The song's clip mutations along their route (TClipMutationRoute.h)
+    std::unique_ptr<TClipMutationRoute> m_clipMutationRoute;
     // What the session uses of this song and its project
     TRecordingServices recording_services();
     // What the takes of a start are given: the files' place and rate, the
