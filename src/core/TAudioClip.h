@@ -109,9 +109,13 @@ public:
     bool is_recording() const;
     // GUI thread. Its take stopped recording and its file is being completed
     bool is_take_finishing() const;
+    // GUI thread. Whether the clip has something to play: a valid reader
+    // with channels. A clip of silence (the project's silent reader) or one
+    // whose file cannot be read has none
+    bool has_sound() const { return m_isReadSourceValid && get_channel_count() > 0; }
     // GUI thread. Whether the clip belongs in the clip schedule: yes when it
-    // has a valid reader with channels, unless it is being recorded or
-    // dragged without SyncDuringDrag. Mute does not count: a muted clip stays
+    // has sound (has_sound()), unless it is being recorded or dragged without
+    // SyncDuringDrag. Mute does not count: a muted clip stays
     // in, at gain 0, so its mute ramp can fade it.
     bool is_playable() const;
     // Audio thread, called by the track's clip schedule when the cycle meets

@@ -193,9 +193,8 @@ private:
     /// Returns the streams of the clips that have one (stream_of()).
     /// GUI thread.
     static std::vector<TIOStream*> streams_of(const TClipsPerTrack& clipsPerTrack);
-    /// Returns the clip's stream in io, or none: a take that records or
-    /// finishes its file, a clip without a valid reader, a reader without
-    /// channels.
+    /// Returns the clip's stream in io, or none: a clip without sound
+    /// (TAudioClip::has_sound()), a take that records or finishes its file.
     /// GUI thread.
     static TIOStream* stream_of(const TAudioClip* clip);
     // The locate itself, without the refusal: also the rate change's own seek

@@ -282,8 +282,7 @@ void TAudioClip::playability_changed(TRealTimeTransaction& transaction)
 bool TAudioClip::is_playable() const
 {
     const bool stopSyncDueMove = m_isMoving && !m_syncDuringDrag;
-    const bool hasSound = m_isReadSourceValid && get_channel_count() > 0;
-    return hasSound && !m_recorder && !stopSyncDueMove;
+    return has_sound() && !m_recorder && !stopSyncDueMove;
 }
 
 void TAudioClip::set_left_edge(const TTimeRef &location)

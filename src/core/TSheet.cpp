@@ -1362,17 +1362,15 @@ std::vector<TIOStream*> TSheet::streams_of(const TClipsPerTrack& clipsPerTrack)
 
 TIOStream* TSheet::stream_of(const TAudioClip* clip)
 {
-    // A take that records or finishes its file has no stream in io yet: its
-    // reader joins io when the file is written (TRecordingSession). The
-    // check is here because the take's clip holds a reader from its start,
-    // with no file to read, until T204. A reader without channels (the project's silent reader, Insert Silence) has
-    // nothing to fill; an invalid one cannot read
-    TBufferedAudioStreamReader* reader = clip->get_readsource();
-    if (clip->is_recording() || clip->is_take_finishing() || !reader || clip->is_readsource_invalid()
-        || reader->get_channel_count() == 0) {
+    // A clip without sound (has_sound()) has nothing to fill. A take that
+    // records or finishes its file has no stream in io yet: its reader joins
+    // io when the file is written (TRecordingSession). That check is here
+    // because the take's clip holds a reader from its start, with no file to
+    // read, until T204
+    if (!clip->has_sound() || clip->is_recording() || clip->is_take_finishing()) {
         return nullptr;
     }
-    return reader;
+    return clip->get_readsource();
 }
 
 QUndoCommand* TSheet::create_command_split_entities(const QList<TSplitableTimeLineEntity*>& entities, const TTimeRef& splitLocation, const QString& description)
