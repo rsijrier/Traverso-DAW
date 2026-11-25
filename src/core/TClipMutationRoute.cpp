@@ -26,11 +26,12 @@ TClipMutationRoute::TClipMutationRoute(TIOScheduler& ioScheduler, TIOGroup& ioGr
 
 void TClipMutationRoute::apply(const TClipMutation& clipMutation)
 {
-    // One change for the audio thread; it joins an open transaction (an undo
-    // group's, a command's, the load's)
+    // One transaction for the audio thread; it joins the one open around it,
+    // if any (joined transactions: TRealTimeTransaction)
     TRealTimeTransaction rtTransaction;
 
-    // gui: the truth changes now: what leaves, on every track, then what joins
+    // gui: the GUI sides change now, with the clip manager: first the clips
+    // to remove, on every track, then the clips to add
     for (const auto& [track, clips] : clipMutation.toRemove.asKeyValueRange()) {
         for (TAudioClip* clip : clips) {
             m_clipManager.remove_clip(clip);
@@ -44,25 +45,28 @@ void TClipMutationRoute::apply(const TClipMutation& clipMutation)
         }
     }
 
-    // Nothing joins: nothing waits for io. What leaves goes out of the
-    // schedule now, its streams out of io once the audio thread let go
+    // A pure removal waits for nothing: its clips leave their schedule sides
+    // in this transaction, their streams go out of io once the audio thread
+    // let go of them
     if (clipMutation.toAdd.isEmpty()) {
         remove_from_io_and_clipschedule(clipMutation.toRemove, rtTransaction);
         return;
     }
 
-    // Clips join: they enter the schedule with io's reply, and what leaves
-    // stays on it until then, so a split sounds seamless
+    // Clips to add: they enter their schedule sides at the decision (at once
+    // below, or at io's reply), and the clips to remove stay on their
+    // schedule sides until then, so a split's original and its halves swap
+    // in one cycle
     const std::vector<TIOStream*> streams = streams_of(clipMutation.toAdd);
     if (streams.empty()) {
-        // Nothing to fill (Insert Silence): the reply at once, in this
-        // transaction
+        // No clip to add has a stream (Insert Silence, a recording's takes):
+        // decided at once, in this transaction, without an add set and its
+        // reply
         answer_clip_mutation(clipMutation, {});
         return;
     }
-    // Every add of readers is a forward: a direct add can overtake the
-    // forward of an earlier removal of the same stream (the fast undo of a
-    // removal)
+    // The streams as one add set of the song, with one reply, sent as a
+    // forward of this transaction, never directly (why: TClipMutationRoute.h)
     TIOTransaction ioTransaction(m_ioScheduler, &m_ioGroup);
     for (TIOStream* stream : streams) {
         ioTransaction.add_stream(stream);
@@ -74,7 +78,9 @@ void TClipMutationRoute::apply(const TClipMutation& clipMutation)
 void TClipMutationRoute::answer_clip_mutation(const TClipMutation& mutation, const std::vector<TIOStream*>& ready)
 {
     // The GUI as it is now decides: an undo or a later mutation may have
-    // changed it since the mutation was applied
+    // changed it since the mutation was applied. A clip is in the GUI when
+    // its track holds it, also a track it moved to meanwhile, whose schedule
+    // side it then enters
     const TClipMutationReply mutationReply = TClipMutationReply::decide(
         mutation, ready, [](TAudioClip* clip) { return clip->get_track()->has_clip(clip); },
         [](TAudioClip* clip) { return stream_of(clip); });
@@ -89,8 +95,8 @@ void TClipMutationRoute::answer_clip_mutation(const TClipMutation& mutation, con
     }
 
     // One transaction for both: the clips that enter and those that leave
-    // change in one cycle; the streams that leave go out of io once the
-    // audio thread let go of them
+    // their schedule sides change in one cycle; the streams of those that
+    // leave go out of io once the audio thread let go of them
     TRealTimeTransaction transaction;
     for (const auto& [track, clips] : std::as_const(enteringClips).asKeyValueRange()) {
         track->add_to_schedule(clips, transaction);
@@ -100,6 +106,9 @@ void TClipMutationRoute::answer_clip_mutation(const TClipMutation& mutation, con
 
 void TClipMutationRoute::remove_from_io_and_clipschedule(const TClipsPerTrack& clipsPerTrack, TRealTimeTransaction& transaction)
 {
+    // One removal request for io, without a reply, forwarded once the audio
+    // thread applied the transaction: until then it may still read the
+    // streams
     TIOTransaction ioTransaction(m_ioScheduler);
     for (const auto& [track, clips] : clipsPerTrack.asKeyValueRange()) {
         track->remove_from_schedule(clips, transaction);
@@ -127,11 +136,11 @@ std::vector<TIOStream*> TClipMutationRoute::streams_of(const TClipsPerTrack& cli
 
 TIOStream* TClipMutationRoute::stream_of(const TAudioClip* clip)
 {
-    // A clip without sound (has_sound()) has nothing to fill. A take that
-    // records or finishes its file has no stream in io yet: its reader joins
-    // io when the file is written (TRecordingSession). That check is here
-    // because the take's clip holds a reader from its start, with no file to
-    // read, until T204
+    // A clip without sound (has_sound()) has nothing to fill. A take's clip
+    // that records or finishes its file is left out too. Known gap (T204):
+    // that clip holds a reader from its start, with no file to read;
+    // TRecordingSession::finish_take() adds the reader to io directly once
+    // the file is written and opens
     if (!clip->has_sound() || clip->is_recording() || clip->is_take_finishing()) {
         return nullptr;
     }
