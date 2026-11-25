@@ -12,8 +12,9 @@ TClipMutationReply TClipMutationReply::decide(const TClipMutation& mutation, con
     TClipMutationReply reply;
     for (const QList<TAudioClip*>& clips : mutation.toAdd) {
         for (TAudioClip* clip : clips) {
-            // Its stream ready (or none: no io), and still in the GUI: an undo
-            // that ran before this answer took it out, and then it stays out
+            // Its stream named ready by the reply (or none: no io for it), and
+            // still in the GUI: an undo that ran before this decision took it
+            // out, and then it stays out
             TIOStream* stream = streamOf(clip);
             if ((!stream || std::ranges::find(ready, stream) != ready.end()) && inGui(clip)) {
                 reply.enter.append(clip);
@@ -21,11 +22,11 @@ TClipMutationReply TClipMutationReply::decide(const TClipMutation& mutation, con
         }
     }
 
-    // A clip to remove leaves when the GUI no longer holds it, whatever
-    // entered. An undo before a split's answer put the old clip back: it
-    // stays. Left and right removed before the answer (the old clip
-    // untouched): nothing enters, and the old clip still leaves, else it
-    // would play on with no GUI holding it
+    // A clip to remove leaves its schedule side when the GUI no longer holds
+    // it, whatever entered. An undo before a split's decision put the old
+    // clip back: it stays. Left and right removed before the decision (the
+    // old clip untouched): nothing enters, and the old clip still leaves,
+    // else it would play on with no GUI holding it
     for (const QList<TAudioClip*>& clips : mutation.toRemove) {
         for (TAudioClip* clip : clips) {
             if (!inGui(clip)) {
