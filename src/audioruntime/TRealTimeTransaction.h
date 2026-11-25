@@ -18,214 +18,273 @@ class QObject;
 
 class TRealTimeTransaction;
 
-/**
- * @brief One change to apply in the audio thread as part of a TRealTimeTransaction.
- *
- * What it is for: carrying one change of a user action to the audio thread.
- *
- * Its life, in three threads:
- *   - made in the GUI thread, when the transaction commits
- *     (TRealTimePublishable::create_change());
- *   - applied in the audio thread, at the start of a cycle
- *     (apply_in_audio_thread());
- *   - deleted in the messenger's delivery thread, after the audio thread
- *     applied the whole batch (the batch's afterApplied,
- *     TRealTimeMessage). So a change may own memory that has to
- *     be freed once the audio thread no longer uses it.
- *
- * Closed: TRealTimeChange's constructor is private. Only these may make a change:
- *   - TRealTimeSnapshot's SwapChange and TRealTimeAtomic's StoreChange: they do work in the
- *     audio thread.
- * A change's destructor only frees what the audio thread let go of; it runs
- * no continuation. "Once the audio thread applied it" is said with the
- * transaction's after_applied(), never with a change class of its own (the
- * Hoppy pattern).
- * A new change class does not compile. Adding one is Remon's decision: second,
- * third and fourth versions of this mechanism kept being written
- * (a callback list on the transaction, T138, and others) although the comments
- * said it existed.
- * TRealTimeChangeTestAccess is the tests' way in: declared here, defined in the
- * tests only.
- *
- * The deletion contract: an object in the real-time path is deleted only
- * after real-time.
- *   - After the batch that took it out of the audio thread came back. The
- *     queue is first in, first out, so every earlier batch that names the
- *     object came back first: work after real-time that captured it finds it
- *     alive.
- *   - Closing a project: one final transaction takes the whole project out
- *     of the audio thread; once it came back, the GUI deletes the tree
- *     directly.
- *   - If the undo stack ever frees removed objects (a limit, a clear), that
- *     free goes after real-time too. The first path that frees an object on
- *     its own gets an assert that it was released after real-time.
- * Breaking the contract is a design or implementation error, not a case to
- * handle.
- */
+/// One change of a real-time transaction (TRealTimeTransaction): it brings
+/// one publishable's new state to the audio thread.
+///
+/// Its life, in three threads:
+/// - made on the GUI thread when the transaction commits
+///   (TRealTimePublishable::create_change());
+/// - applied in the audio thread, together with the other changes of its
+///   transaction (apply_in_audio_thread(); where in the cycle:
+///   TRealTimeMessenger);
+/// - deleted in the messenger's delivery thread, on the transaction's
+///   return, once the audio thread applied all of them (TRealTimeMessage).
+///   So a change may own what the audio thread lets go of and free it
+///   there.
+///
+/// Closed: the only change classes are TRealTimeSnapshot's SwapChange and
+/// TRealTimeAtomic's StoreChange. A class outside those two templates does
+/// not compile (the constructor is private); inside them it is a convention
+/// (not checked). A new change class or a new friend is Remon's decision.
+/// TRealTimeChangeTestAccess is the tests' way in: a friend by name, defined
+/// in the tests only (not checked).
 class TRealTimeChange
 {
 public:
+    /// Frees what the audio thread let go of, and nothing else: it runs no
+    /// continuation. What follows once the audio thread applied a
+    /// transaction is a forward (TRealTimeTransaction::after_applied()).
+    /// Delivery thread.
     virtual ~TRealTimeChange() = default;
 
-    // Runs in the audio thread: no allocation, no freeing, no locks.
+    /// Applies the change: from now on the audio thread sees the new state.
+    /// Real-time safe (T_REALTIME_SAFE): no allocation, no freeing, no lock,
+    /// no wait.
+    /// Audio thread.
     virtual void apply_in_audio_thread() T_REALTIME_SAFE = 0;
 
 private:
+    /// Private: only the friends below make a change (the class comment).
+    /// GUI thread.
     TRealTimeChange() = default;
 
+    // The two makers of changes, and the tests' way in
     template <class T> friend class TRealTimeSnapshot;
     template <class T> friend class TRealTimeAtomic;
     friend class TRealTimeChangeTestAccess;
 };
 
-/**
- * @brief Base class for state that a TRealTimeTransaction publishes to the audio
- *        thread, see TRealTimeList and TRealTimeSnapshot.
- */
+/// The base of the state a real-time transaction publishes to the audio
+/// thread: TRealTimeSnapshot (which TRealTimeValue and TRealTimeList hold)
+/// and TRealTimeAtomic. A change of that state calls publish_in(); at the
+/// commit the transaction asks it for its change (create_change()).
 class TRealTimePublishable
 {
 public:
-    // Takes itself out of the open transaction, if it is in one. So an object
-    // that dies before the commit is not asked for its change (that would be a
-    // use after free). GUI thread, like every transaction. A stop-gap for
-    // one path, which goes with T136 (TRealTimeTransaction.cpp)
+    /// Leaves the open transaction it is in, on the GUI thread: a
+    /// publishable destroyed before the commit is not asked for its change,
+    /// and what it changed is not published. On another thread it does
+    /// nothing. A stop-gap, not a mechanism to build on (T136).
+    /// Any thread.
+    /// @pre Destroyed on another thread: not in an open transaction (not
+    ///      checked).
     virtual ~TRealTimePublishable();
 
-    // Used by debug assertions to check that each side is only used from its
-    // own thread. Real-time safe: the audio thread's side asserts it too
+    /// Returns whether the calling thread is the GUI thread: for the
+    /// assertions of both sides, and for ~TRealTimePublishable(). Real-time
+    /// safe, so the audio thread's side asserts with it too.
+    /// Any thread.
     static bool is_gui_thread() T_REALTIME_SAFE;
 
 protected:
-    // GUI thread: publish this object's state when transaction ends.
+    /// Publishes this object's state at the commit of transaction (of the
+    /// outermost one, when transaction joined another): once, however often
+    /// it is called before; its change is made then, from its state then.
+    /// GUI thread (asserts).
     void publish_in(TRealTimeTransaction& transaction);
 
 private:
     friend class TRealTimeTransaction;
 
-    // GUI thread: create the change that publishes the current state.
+    /// Returns the change that publishes the current state; the commit asks
+    /// for it once.
+    /// GUI thread.
+    /// @return a change, never nullptr (not checked).
     virtual std::unique_ptr<TRealTimeChange> create_change() = 0;
 };
 
-/**
- * @brief Collects all changes to real-time state made during one user action
- *        and publishes them to the audio thread as a single message.
- *
- * Create one on the stack in the GUI thread and pass it to every function that
- * changes real-time state; a TRealTimeList can only be changed with a transaction.
- * It publishes when it goes out of scope.
- *
- *     {
- *         TRealTimeTransaction transaction;
- *         track->add_to_schedule(clips, transaction);
- *     } // one message posted for everything changed above
- *
- * A transaction created while another one is open joins it, and only the
- * outermost one publishes. Undo commands rely on that: QUndoCommand::redo()
- * takes no arguments, so a command opens its own transaction, which joins
- * the one of a command or hold it runs in.
- *
- * A publishable destroyed before the commit leaves the transaction
- * (~TRealTimePublishable()): what it changed is not published.
- *
- * What must follow once the real-time thread applied a transaction (ending a
- * writer's input, telling an owner):
- *   - from inside the transaction: after_applied(), to io or to an owner,
- *     the Hoppy pattern. No change class of your own;
- *   - from outside, after the transaction closed: a plain message whose
- *     afterApplied does it; the queue is first in, first out, so it comes
- *     after the batch (TRealTimeMessenger).
- * Never post a message of your own while a transaction is open: it would
- * overtake that transaction's batch, which the outermost commit posts later.
- *
- * The deletion contract (TRealTimeChange): an object in the real-time path is
- * deleted only after real-time. Closing a project: one final transaction,
- * then the GUI deletes the tree. If the undo stack ever frees objects, that
- * free goes after real-time too. So what after real-time work captures is
- * alive when it runs.
- *
- * The message is always posted, never applied in the GUI thread: the audio
- * thread runs from the start of the application until its end (Traverso
- * starts the dummy driver, TAudioDevice falls back to it), and while the
- * audio device switches drivers the next driver's thread applies it.
- *
- * What callers may rely on (a redesign keeps this):
- *   - One transaction is one message: the audio thread applies all its
- *     changes in one cycle, together; nothing rolls back.
- *   - A transaction opened while another is open joins it; only the
- *     outermost one is posted, with the changes and the after_applied()
- *     hops of every transaction that joined it.
- *   - after_applied(): one destination per call, an io transaction or an
- *     owner; several calls on one transaction are fine. Every hop goes
- *     after the audio thread applied the transaction, in the order of the
- *     calls; a transaction with hops and no changes still waits one cycle.
- *   - An owner's hop runs once, on the GUI thread, and not at all when the
- *     owner went. An io hop reaches its scheduler's inbox only after the
- *     transaction was applied.
- *   - A change's destructor only frees; no continuation runs from it.
- *   - Nothing is left unapplied at the end: the owner waits until the audio
- *     thread applied everything before the device's shutdown (~Traverso()),
- *     and the messenger's stop() asserts it.
- */
+/// The changes of real-time state of one user action, collected on the GUI
+/// thread and published to the audio thread as one message, with the
+/// forwards that follow once the audio thread applied them
+/// (after_applied()).
+///
+/// Make one on the stack and pass it to every function that changes
+/// real-time state: every publishable and every type that holds one
+/// (TRealTimeSnapshot, TRealTimeAtomic; TRealTimeValue, TRealTimeList)
+/// changes only in one. The outermost one commits when it goes out of scope:
+///
+///     {
+///         TRealTimeTransaction transaction;
+///         track->add_to_schedule(clips, transaction);
+///     }   // committed here: one message
+///
+/// What must follow once the audio thread applied the changes is a forward
+/// of the same transaction, as TClipMutationRoute::
+/// remove_from_io_and_clipschedule() takes streams out of io:
+///
+///     TIOTransaction ioTransaction(m_ioScheduler);
+///     track->remove_from_schedule(clips, transaction);
+///     ioTransaction.remove_stream(stream);
+///     transaction.after_applied(std::move(ioTransaction));   // to io once applied
+///
+/// A transaction made while another is open joins it. Undo commands rely on
+/// that: QUndoCommand::redo() takes no arguments, so a command opens its own
+/// transaction (TUndoCommand), which joins the one open around it: the
+/// finish of a hold (TInputEventDispatcher::finish_hold()),
+/// TRecordingSession::start()'s. A command group (CommandGroup) opens one
+/// around its children's do_action(), which the transactions they open join.
+///
+/// What callers may rely on (a redesign keeps this):
+/// - One transaction is one message: the audio thread applies all its
+///   changes in one cycle, together; nothing rolls back.
+/// - Joined transactions: the outermost commits, with the changes of all
+///   that joined it and their forwards; the forwards are sent in the order
+///   of the after_applied() calls (to one destination they arrive so;
+///   between an inbox and an owner there is no order).
+/// - A publishable gives one change per transaction, made at the commit
+///   from its state then (publish_in()).
+/// - A transaction without changes and forwards posts nothing. One with
+///   forwards and no changes still goes through the audio thread: its
+///   forwards wait for the cycle that applies it.
+/// - A forward goes only once the audio thread applied the transaction, to
+///   its one destination: an io scheduler's inbox, or an owner on the GUI
+///   thread (after_applied()). The order of the forwards of successive
+///   transactions, and that there is none between a forward and a direct
+///   request: TRealTimeMessenger.
+/// - The message is always posted, never applied on the GUI thread. While no
+///   audio thread applies (a driver switch, a driver's thread that ended or
+///   stalled, until the GUI thread replaced it) it waits in the queue, and
+///   the next driver's thread applies it. A commit on a full queue waits
+///   until the audio thread made room, for ever while none applies
+///   (TRealTimeMessenger::post_from_gui_thread()).
+/// - The end: every transaction committed before the application's owner's
+///   wait_until_applied() (~Traverso()) is applied before the device's
+///   shutdown (its order at the end: TRealTimeMessenger); one
+///   committed later may stay unapplied, and stop() asserts that none did.
+///   A forward to an owner at the end: after_applied().
+///
+/// What callers must do:
+/// - Post no message of their own while a transaction is open
+///   (TRealTimeMessenger::post_rt_task(), post_from_gui_thread(); not
+///   checked): the audio thread would apply it before the transaction's
+///   message, which the outermost commit posts later. Known gap (T210):
+///   TJackDriver::add_channel() posts during a project load; harmless
+///   today: nothing in the load's changes has to be applied before its
+///   port pair.
+///   What follows the transaction goes into after_applied(); a message
+///   posted after the outermost transaction closed (its destructor
+///   returned, not only the caller's own; is_open() is false earlier,
+///   already while it commits) is applied after the transaction's message
+///   and has its return after it (both queues first in, first out).
+/// - Delete an object the audio thread reads only after the transaction that
+///   took it out of the audio thread was applied: in a step that follows its
+///   forward (TRecordingSession::finish_take() deletes a take in io's reply
+///   to the end set forwarded by the transaction that detached its
+///   recorder), or after the two waits before a deletion
+///   (TRealTimeMessenger), as TAudioDevice::remove_client() does before a
+///   closed project is deleted. A forward's closure is guarded by its owner
+///   only: what else it captures must outlive it. Breaking this is a design
+///   or implementation error, not a case to handle.
+/// - Operations on one object take one route (doc/design/principles.md).
+///
+/// GUI thread only.
 class TRealTimeTransaction
 {
 public:
+    /// Opens a transaction; when one is open already, this one joins it.
+    /// GUI thread (asserts).
     TRealTimeTransaction();
+    /// Closes the transaction. The outermost one commits: it asks each
+    /// publishable for its change and posts the changes and the forwards of
+    /// all that joined as one message (TRealTimeMessenger::post_rt_task());
+    /// when it posts nothing: the class comment. A joined one commits
+    /// nothing itself.
+    /// GUI thread.
+    /// @pre It is the innermost open transaction (not checked; on the stack
+    ///      the scopes keep that order). When it commits changes or
+    ///      forwards: a messenger and an audio device live (asserts: tsmp(),
+    ///      audiodevice()).
     ~TRealTimeTransaction();
 
     TRealTimeTransaction(const TRealTimeTransaction&) = delete;
     TRealTimeTransaction& operator=(const TRealTimeTransaction&) = delete;
 
-    // Only on the stack, so it publishes when the change is done instead of
-    // living on unnoticed
+    // A plain new-expression (new, std::make_unique) does not compile, so a
+    // transaction is not left on the heap unnoticed; as a member or in a
+    // std::optional it still compiles (the destructor's @pre)
     static void* operator new(std::size_t) = delete;
     static void* operator new[](std::size_t) = delete;
 
-    // True while a transaction is open in the GUI thread: changes made now
-    // are published when the outermost one ends, not at once
+    /// Returns whether a transaction is open: a change made now is published
+    /// when the outermost one closes, not at once. False already while the
+    /// outermost one commits: its message is not posted yet.
+    /// GUI thread.
     static bool is_open();
 
-    // GUI thread. One hop each, after the audio thread applied this
-    // transaction: the outermost one, when this one joined another, which
-    // sends the hops of all that joined it once it is applied, in the order
-    // of the calls. A transaction with hops and no changes still waits one
-    // cycle. The delivery thread carries them; it runs no domain code.
-    //
-    // To io: transaction.after_applied(std::move(ioTransaction)). The io
-    // transaction is one request from here (wrapped on the GUI thread); the
-    // delivery thread posts it into its scheduler's inbox, and the scheduler
-    // frees it once taken. An empty io transaction is no hop
+    /// Forwards ioRequest once the audio thread applied this transaction:
+    /// the delivery thread posts it into its destination, its scheduler's
+    /// inbox (TIOMessages.h). An io transaction converts to it:
+    ///
+    ///     transaction.after_applied(std::move(ioTransaction));
+    ///
+    /// An empty one (from an empty io transaction) is no forward. In a joined
+    /// transaction the forward goes with the outermost (the class comment).
+    /// GUI thread.
+    /// @param ioRequest the request with its destination, handed on here
+    ///        (TIOAddressedRequest).
+    /// @pre A request has its destination (asserts).
     void after_applied(TIOAddressedRequest ioRequest);
-    // To an owner: closure runs on the GUI thread, once, unless owner is gone
-    // by then. owner: watched, not borrowed: a QPointer to it is made here,
-    // on the GUI thread, and wraps the closure; the delivery thread posts the
-    // wrapped closure as a queued call to the messenger (which lives on the
-    // GUI thread and outlives every hop), never to the owner, and the closure
-    // checks the QPointer there, on the GUI thread. So the hop holds no raw
-    // pointer to the owner, and an owner deleted after the commit is never
-    // reached: its closure does not run
+    /// Forwards closure to owner once the audio thread applied this
+    /// transaction: it runs once, on the GUI thread, as a queued call to the
+    /// messenger; not at all when owner was deleted before it runs, or when
+    /// no event processing follows (the application's end: TRealTimeMessenger).
+    /// In a joined transaction the forward goes with the outermost (the
+    /// class comment).
+    /// GUI thread.
+    /// @param owner watched; the delivery thread never touches it.
+    /// @param closure guarded by owner only (the class comment: what callers
+    ///        must do).
+    /// @pre owner and closure are given (asserts); owner lives on the GUI
+    ///      thread (not checked).
     void after_applied(QObject* owner, std::function<void()> closure);
 
 private:
     friend class TRealTimePublishable;
-    // Carries the hops (after_applied()) to the delivery thread
+    // Carries the forwards (AfterApplied) to the delivery thread
     friend struct TRealTimeChangeBatch;
 
+    /// Adds publishable to the outermost transaction's list, once.
+    /// GUI thread.
     void publish_at_end(TRealTimePublishable* publishable);
-    // A publishable that dies while a transaction is open leaves it
+    /// Takes publishable out of the open transaction, if it is in it
+    /// (~TRealTimePublishable()).
+    /// GUI thread.
     static void withdraw(TRealTimePublishable* publishable);
+    /// Makes each publishable's change and posts the changes and the
+    /// forwards as one message; when it posts nothing: the class comment.
+    /// GUI thread.
     void commit();
 
+    /// Returns the outermost transaction this one joined, or this one when
+    /// it is the outermost.
+    /// GUI thread.
     TRealTimeTransaction* outermost();
 
-    // One hop of after_applied(): to io (ioRequest), or to an owner (closure,
-    // wrapped with the owner's QPointer)
+    /// One forward of after_applied(): to io, or to an owner.
     struct AfterApplied
     {
-        TIOAddressedRequest ioRequest;
+        TIOAddressedRequest ioRequest;  ///< a forward to io; empty for one to an owner
+        /// A forward to an owner: it checks the owner's QPointer before it
+        /// calls the caller's closure. Empty for one to io.
         std::function<void()> closure;
     };
 
+    /// The transaction this one joined; nullptr: this one is the outermost.
     TRealTimeTransaction*            m_outer{nullptr};
+    /// The publishables asked for their change at the commit, each once.
+    /// The outermost's only.
     QList<TRealTimePublishable*>     m_toPublish;
-    std::vector<AfterApplied>        m_afterApplied;   // the outermost's
+    /// The forwards of all that joined, in the order of the calls. The
+    /// outermost's only.
+    std::vector<AfterApplied>        m_afterApplied;
 };
