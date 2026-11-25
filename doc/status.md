@@ -549,7 +549,8 @@ Other open tasks:
   emitted). Not in it: `param_changed` (a rate change by the server is
   not handled; a task of its own when needed). Done when a project load
   of seconds does not delay the stream's start.
-- **T152 A memory pool for locked audio memory, in the ioscheduler**
+- **T152 A memory pool for locked audio memory, in support, owned by the
+  application**
   (Remon, 2026-11-13; rank: Remon to place). Today every slot of every
   stream allocates and `mlock()`s its own `TLockedChannelBuffer` per
   channel (`TBufferedAudioStream::prepare_ring_buffers()`,
@@ -565,6 +566,47 @@ Other open tasks:
   allocations, so for the load time; not for the amount of memory in
   use, which stays as it is. Done when a stream's buffers come from the
   pool and the load at 64 frames no longer scales with the slot count.
+  - Turned around (Remon, 2026-11-25): the pool is not the ioscheduler's.
+    Locked memory has users outside io: the buses' channels
+    (`AudioChannel.h:70`), PortAudio's buffers (`TPortAudioDriver.h:66-67`),
+    the session's curve buffer (`TSession.h:160`), `RingBufferNPT`
+    (`RingBufferNPT.h:43`; the SpectralMeter, CoreAudio's input ring). The
+    pool lives in support: one budget for every user, owned by the
+    application (`Traverso`), lent to its users, no singleton, never called
+    on the audio thread. The rings grow it inside an io job; the small users
+    grow it at their setup, on the thread they use today, under the same
+    mutex; no user makes a thread of its own. The pool outlives its users
+    (the first member of `Traverso`).
+  - Sizes (Remon, 2026-11-25):
+    - It grows by huge pages. Here that means 2 MiB chunks, aligned, with
+      `madvise(MADV_HUGEPAGE)`: transparent huge pages run in madvise mode,
+      and no explicit huge pages are reserved (`HugePages_Total: 0`), so
+      `MAP_HUGETLB` would fail without the administrator. Where the system
+      has no huge pages, the chunks are the same size with normal pages.
+    - One huge page at the start for the small users. That is 64 channels
+      at 8192 frames, more at smaller buffers; they grow it at their setup
+      if they need more.
+    - The large users (the rings) start with what a user may lock without
+      extra privileges: the `RLIMIT_MEMLOCK` soft limit, which is the
+      kernel's `MLOCK_LIMIT` of 8 MiB on kernels since 5.16 (64 KiB before),
+      or 8 MiB when the limit is unlimited (the audio group, as on this
+      machine). 8 MiB is about 21 stereo 48 kHz streams of today's 1 s
+      ring. They grow from there inside io jobs.
+    - Past the lock limit, the pool still grows but the chunk stays
+      unlocked, and it is reported once, as a failed lock is today
+      (`TChannelBuffer.h:58-69`, `TInformUser.cpp:49-54`).
+    - To measure: at which project sizes the rings use the start size, with
+      one ring per clip today and with streams assigned by the cursor (the
+      PoC): the pool's peak, the number of huge pages, and the load time
+      (4.7 s above).
+    - To know: on a kernel without PREEMPT_RT, compaction may move locked
+      pages (`vm.compact_unevictable_allowed` is 1 here). That is a minor
+      fault on the audio thread that `mlock()` does not prevent.
+  - Later, not in the PoC of 2026-11-25: moving today's `mlock()` users to
+    the pool. Today there are two implementations of the lock,
+    `TChannelBuffer` (dsp) and `RingBufferNPT` (support). Without a singleton
+    the pool is passed down, so the constructors of the small users (via
+    `AudioBus`, `TSession`, the plugins) get it as a parameter.
   - Replaces an interim of rebuild phase A (Remon, 2026-11-21): a stream's rings are made in its first seek on a pool thread (`TBufferedAudioStream::step()`; the contract of `TIOStream::prepare_ring_buffers()` says so); with the pool that place is designed again.
 - **T153 `-ffp-contract=off` project-wide** (Remon, 2026-11-14; rank: Remon
   to place). Same bits on every platform; needed once reference renders are
@@ -2897,6 +2939,93 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   the node's, used by tracks too, so it stays out of the clip's
   `ProcessView`. Proposal: look at it with the node (as the pan's
   `TRealTimeAtomic`, `TAudioProcessingNode.h:95`).
+- **T207 A removal set does not name a stream whose running step was its
+  seek** (found 2026-11-23 in the documentation pass, `TIOScheduler.h`). A
+  removal with a reply names in `finished` the streams that left io; a
+  stream whose running step was its seek leaves without being named
+  (`TIOScheduler.cpp:377-382`, `:550-556`, `:405-412`, `:213-218`). Latent:
+  no caller asks a removal for a reply yet; the first is T131.
+  `TIOTransaction.h:29-31` promises the opposite. Proposal:
+  `stream_ready()` skips removal sets.
+- **T208 A `set_resampler()` during a round can be lost** (found
+  2026-11-23 in the documentation pass, `TIOScheduler.h:311`). The
+  resampler is read (`TIOScheduler.cpp:637`) before the flag is exchanged
+  (`:644`), so one set between the two is taken as done. A race with a
+  small window. Proposal: read the resampler after the flag.
+- **T209 `TRealTimeMessenger::stop()` checks its requests to io only after
+  its last round** (found 2026-11-23 in the documentation pass,
+  `TRealTimeMessenger.h:229-230`, `:454`). The assert that every request
+  reached io comes after the last round (`TRealTimeMessenger.cpp:94` against
+  `:177`), so it cannot fire, and a request left behind goes into an inbox
+  that is already deleted (`Traverso.cpp:101` before `:103`). Latent: the
+  owner waits with `wait_until_delivered()` first. Proposal: the check before
+  the last round, for the forwards too.
+- **T210 `TJackDriver::add_channel()` posts a message inside the project
+  load's transaction** (found 2026-11-24 in the documentation pass,
+  `TRealTimeTransaction.h:170-173`). The rule "no message of one's own while
+  a transaction is open" is broken at every load under JACK: the load opens
+  its transaction, and the channels it adds reach `add_channel()`, which
+  posts when the driver runs. Harmless today by Fable's analysis (not
+  verified): nothing in the load's changes has to be applied before its port
+  pair. Proposal: the port pair as a change of the load's transaction, or
+  posted after it.
+- **T211 `TIOStream::Progress::fill` is the fill from before the step**
+  (found 2026-11-24 in the documentation pass, `TIOStream.h:143-145`).
+  `TBufferedAudioStream::step()` reads the status before the step's work
+  (`TBufferedAudioStream.cpp:220`, `:242`), so a seek reports the fill
+  before the seek and a refill the fill before the refill, and the meters
+  show that (`TIOScheduler.cpp:784`). A re-seek of a ring that was over 80
+  percent full is left at about 70 percent. Proposal: the fill after the
+  step's work.
+- **T212 `TBufferedAudioStreamStatus` writes 80 itself instead of
+  `TIOPlanner::IdleStartThreshold`** (found 2026-11-24 in the documentation
+  pass, `TIOPlanner.h:62-64`). `needs_disk_work()` compares the fill with a
+  literal 80 (`TBufferedAudioStreamStatus.h:53`). Proposal: the constant.
+- **T213 An io reply sent before a later removal of the same stream still
+  names it ready** (found 2026-11-24 in the documentation pass, Fable,
+  `TClipMutation.h:52-55`, `TClipMutationRoute.h:56-57`; argued from the
+  code, not reproduced). An add, a removal and an add of one clip before the
+  first reply is handled: the first reply lets the clip enter its schedule
+  side while io takes its stream out (`TClipMutationRoute.cpp:100`;
+  `TIOScheduler.cpp:385`, `:205-224`), and the audio thread can read rings
+  that are freed. Triggers: a short copy-drag, or add, undo, redo with the
+  first reply under way; a window of about one cycle. One route does not
+  close it: the reply and the later requests cross. Proposal: the PoC of
+  2026-11-25 (streams assigned by the audio thread) removes the route's io
+  leg for readers; otherwise the route remembers the last mutation per clip.
+- **T214 The clip library (`ResourcesWidget`): which song a removed clip
+  belongs to, and its usability** (later; Remon, 2026-11-25: mostly legacy,
+  and the library has to be reviewed for its usability anyway). The filter
+  per song reads `m_clip->get_track()->get_sheet()` for a clip
+  (`ResourcesWidget.cpp:433`) and the source's `get_orig_sheet_id()` for a
+  source (`:436`, `:462`). Once the clip no longer knows its track (the PoC
+  of 2026-11-25, step 8), a removed clip has none. Remon: the song is the
+  one whose history holds the clip, not the source's origin. No history can
+  answer that today: a removed clip is held only by the `TClipMutation` of a
+  command on the undo stack. Proposal (a, 2026-11-25): the mutation command
+  answers whether it holds a clip, and a song asks the commands of its undo
+  stack; O(commands) per clip that no track holds.
+- **T215 Advice to the user when the audio thread is not deterministic:
+  compaction of locked pages** (Remon, 2026-11-25; found with T152). On a
+  kernel without PREEMPT_RT, compaction may move locked pages
+  (`vm.compact_unevictable_allowed` is 1 by default, and here): a minor
+  fault on the audio thread that `mlock()` does not prevent. The advice, the
+  smaller step first:
+  - set `vm.compact_unevictable_allowed = 0` (root, kept in
+    `/etc/sysctl.d/`), which removes this cause without another kernel;
+  - a PREEMPT_RT kernel (in mainline since 6.12; distributions ship one),
+    which sets it to 0 and improves latency in other ways too.
+  Told as a failed lock is today: once per kind, in the log and to the user
+  (`TInformUser.cpp:49-54`). Options:
+  - (a) read the setting at start (1 and no PREEMPT_RT): a log line only;
+    the advice to the user goes with the first report of an xrun or a late
+    cycle. Little new code; it names a possible cause, not a proven one.
+    The agent's advice.
+  - (b) measure the audio thread's minor faults: another thread reads its
+    counter in `/proc/self/task/<tid>/stat` as a meter samples, and advises
+    when faults come while the song rolls. Precise, but new code.
+  Not checked: whether Traverso reports xruns and late cycles to the user
+  today, or only in the log.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
