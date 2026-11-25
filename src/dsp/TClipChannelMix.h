@@ -11,47 +11,59 @@
 
 #include <cstdint>
 
-// How a clip's channels go into the render bus (left, right):
-// - Normal: a mono clip into both channels; a stereo clip left to left,
-//   right to right.
-// - Downmix: (L + R) * 0.5 into both channels.
-// - Left, Right: that channel of the clip into both channels.
+/// How a clip's channels go into the two channels of a bus
+/// (TClipChannelMix::mix()). Every mode adds to what the bus holds:
+/// - Normal: a clip of one channel into both; of two, the first into left
+///   and the second into right.
+/// - Downmix: the mean of the first two, (L + R) * 0.5, into both.
+/// - Left, Right: the first or the second channel into both.
 enum class TClipChannelMode : uint8_t { Normal, Downmix, Left, Right };
 
-// TClipChannelMix
-//
-// What it is for: putting a clip's channels into the render bus of its
-// track, after the clip's fades, gain and mute, and folding a mono track's
-// bus to mono after all its clips. It knows channels, not tracks: the caller
-// chooses the mode. TAudioClip::process() mixes Normal; a mono track folds
-// its bus once (fold_to_mono(), TAudioTrack::fold_process_bus_to_mono()):
-// the same sound as Downmix per stereo clip, as the mix is a sum. Nothing
-// chooses Downmix, Left or Right per clip yet.
-//
-// Downmix averages, it does not sum: a stereo file with two equal channels
-// (a mono recording saved as stereo) sounds exactly as loud as the same
-// mono clip, bit for bit, as (x + x) * 0.5 is x and it then goes the mono
-// clip's way into the bus; summing would give +6 dB and could clip.
-//
-// For later: a per-clip setting may come (a user preference); a clip
-// without that attribute gets the computed mode, which is how every project
-// up to then sounds.
+/// Mixes a clip's channels into the two channels of a bus, by mode, and
+/// folds a bus to mono. It knows channels, not clips or tracks: the caller
+/// chooses the mode. Downmix, Left and Right have no caller outside the
+/// tests (doc/ahead-of-use.md).
+///
+/// What callers may rely on (a redesign keeps this):
+/// - Downmix averages, it does not sum: a stereo clip with two equal
+///   channels (a mono recording saved as stereo) adds to the bus exactly what
+///   the same mono clip adds in Normal, bit for bit, as (x + x) * 0.5 is x; a
+///   sum would be 6 dB louder and could clip.
+/// - Every clip in Normal, then one fold: the same sound as each stereo clip
+///   in Downmix (and each mono clip in Normal), as the mix is a sum. Bit for
+///   bit for mono clips alone and for one stereo clip into a silent bus;
+///   otherwise up to float rounding.
+/// - Of a clip with more than two channels only the first two are read (not
+///   tested).
+/// - Real-time safe: nothing allocates or waits.
 class TClipChannelMix
 {
 public:
-    // Audio thread: mixes (adds) nframes of the clip's channels into left
-    // and right. clipChannels: clipChannelCount pointers to its channels
-    // (the channels of an AudioBus are not one array). Normal needs at least
-    // one channel, Downmix and Right at least two
-    // Audio thread: averages nframes of left and right into both, in place:
-    // (L + R) * 0.5. For L = R it gives that sample exactly, so a bus of mono
-    // clips (each written into both channels) stays bit for bit as it was
+    /// Averages nframes of left and right into both, in place: (L + R) * 0.5.
+    /// Where L = R it gives that sample exactly, so a bus of mono clips (each
+    /// in both channels) stays bit for bit as it was.
+    /// Audio thread.
+    /// @pre nframes is at most the size of left and of right (asserts).
     static void fold_to_mono(TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes) T_REALTIME_SAFE;
+    /// Mixes (adds) nframes of the clip's channels into left and right, by
+    /// mode (TClipChannelMode).
+    /// Audio thread.
+    /// @param clipChannels clipChannelCount pointers to the clip's channels:
+    ///        the channels of an AudioBus are not one array.
+    /// @pre clipChannelCount is at least 1, and at least 2 for Downmix and
+    ///      Right (asserts); clipChannels holds that many channels (not
+    ///      checked).
+    /// @pre nframes is at most the size of left, of right and of every clip
+    ///      channel the mode reads (asserts).
+    /// @pre No clip channel is left or right (asserts for each clip channel
+    ///      against the bus channel it goes into; not checked in Downmix and
+    ///      across channels).
     static void mix(TClipChannelMode mode, const TChannelBuffer* const clipChannels[], uint clipChannelCount,
                     TChannelBuffer& left, TChannelBuffer& right, nframes_t nframes) T_REALTIME_SAFE;
 
 private:
-    // One channel of the clip into both channels of the bus
+    /// Mixes one channel of the clip into both channels of the bus.
+    /// Audio thread.
     static void mix_into_both(const TChannelBuffer& channel, TChannelBuffer& left, TChannelBuffer& right,
                               nframes_t nframes) T_REALTIME_SAFE;
 };
