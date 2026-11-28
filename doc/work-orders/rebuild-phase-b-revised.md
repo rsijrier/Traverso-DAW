@@ -66,12 +66,13 @@ Each step has its own commit. Fable reviews in proportion to the change:
 - **Kept from the PoC:** reading by arithmetic, the stamps, ownership by position, the acknowledge, the outcomes of a read (ready, not ready, late, resync), the stress test.
 - **Not kept:** the hot-line layout steps, as their own goal (3b and C7 saved misses but no time), and the near-miss tally as a measurement-only feature.
 
-### Step 10. The clip's source as a value (from the clip-streams PoC, steps 3 and 5a)
+### Step 10. The clip's source as a value (from the clip-streams PoC, steps 3, 5a and 5b)
 
 - **What:**
   - the clip holds its `AudioSourceId` and no reader;
   - the GUI reads the source's facts in one place (`TResourcesManager`'s `SourceData`);
-  - `get_readsource()` goes.
+  - `get_readsource()` goes;
+  - the source's record leaves the reader: `TResourcesManager`'s `SourceData` no longer holds a reader as the source's record (name, file, state, channels, error; PoC step 5b, `1e1b21c6`).
 - **The legacy readers** (the waveform, a copy, the converter) keep reading their file directly. They stop being `TIOStream`s here, or in a step of their own, as Remon decides.
 - **Prerequisite of:** step 11, because the stream reads the clip's source.
 
@@ -137,5 +138,5 @@ Each step has its own commit. Fable reviews in proportion to the change:
 1. **Noticing the times:** a stored next-change time per track, recomputed at the apply of a new schedule (step 12).
 2. **A reader per stream (per clip),** opened at enter. io starts 4 s before the clip, and the memory comes from the pool, so only the open and the fill are left in that time. An earlier enter time for a large compressed file, or a reader pool, comes later, and only if a measurement shows the open matters.
 3. **A seek waits for the whole window** for now (about 4 ms warm for 80 streams). It is revisited if step 12's seek measurement shows a problem.
-4. **The legacy readers stop being `TIOStream`s in a step of their own,** right after step 11, once the new stream exists.
+4. **The legacy readers stop being `TIOStream`s in a step of their own,** right after step 11, once the new stream exists. After step 10 that step is mostly mechanical: the waveform, the copy and the converter use only the file read and the source's facts, which `TAudioReader` gives.
 5. **The RAB:** 32 blocks, 20 ahead and 12 behind (step 9).
