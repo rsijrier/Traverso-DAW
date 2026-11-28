@@ -45,3 +45,13 @@ add_test(NAME thread_queue COMMAND traverso_thread_queue_test)
 add_executable(traverso_thread_wake_test test_thread_wake.cpp)
 target_link_libraries(traverso_thread_wake_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME thread_wake COMMAND traverso_thread_wake_test)
+
+# Headless test of the pool of locked memory (TLockedMemoryPool.h): a class
+# per size, regions passing between classes, no buffer handed out twice, a
+# song, a seek, a rate change, two threads, a lowered lock limit. Linux only:
+# it uses fork(), /proc and Linux's lock limit
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(traverso_locked_memory_pool_test test_locked_memory_pool.cpp)
+    target_link_libraries(traverso_locked_memory_pool_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+    add_test(NAME locked_memory_pool COMMAND traverso_locked_memory_pool_test)
+endif()
