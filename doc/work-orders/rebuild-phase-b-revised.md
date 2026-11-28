@@ -96,6 +96,18 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
 
 How the legacy stream classes are removed in one step, along step 11's build list: their users, what each item of the list changes, and in which order. Research only, as for step 10.
 
+**Findings to take along (Remon, 2026-11-28): a seek whose target the RAB already holds does not reset.**
+- **What the RAB allows today:** a jump forward within the segments ahead, or back within the segments behind, reads directly: `has_frames()` is true, so no `start_at()` is needed. Further back needs scrubbing in the RAB (9e) or a new start.
+- **The seek path as designed always resets:** io takes the RABs and gives new ones, and the seek waits for the whole window (evaluation §4.5, §7.3 here).
+- **The shortcut to add:** if every stream's RAB holds the target, the audio thread only moves its read position. No io seek set, no wait. Otherwise the full seek.
+- **To check in the research:**
+  - the audio thread asks each stream's `has_frames()` at the target, once per seek. That cost is O(streams);
+  - a forward `has_frames()` raises that stream's read segment. If a later stream lacks the target, the full seek follows, and `start_at()` resets the raised ones.
+- **What it gives:** snippet scrub (short forward plays at jumping positions) becomes a series of such seeks.
+- **Dependencies, not in this work order:**
+  - T134: the first rolling cycle after a seek starts at the published, old position;
+  - "a locate during a seek is dropped" (evaluation §3 item 10).
+
 ### Before the switch
 
 - **Evaluation item 5,** if the research says it is needed: the legacy reader is still a `TIOStream` although it never enters io.

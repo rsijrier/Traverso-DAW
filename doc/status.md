@@ -3133,6 +3133,28 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   the reader's `m_readSegment`, so the two threads write the same cache
   line (false sharing). Measure first (step 12's play measurement), then
   group the fields by writer.
+- **T221 Reverse play from the RAB: research** (Remon, 2026-11-28; later,
+  not in this work order). The RAB is forward-only: its read segment only
+  grows, and the filler frees only slots left behind. Scrubbing works as
+  seeking (a jump within the window reads directly, a jump further is a new
+  start).
+  - **The design (Remon):** reverse play is the RAB in mirrored frames
+    (m = end − 1 − f). The RAB stays as in 9b, and a reversal is a new start.
+  - **Reverse before resampling, not after:** decode forward, reverse the
+    block, then resample. The resampler then sees one continuous stream in
+    mirrored frames, so there is no click at segment edges. The resampler
+    lives in the audiofileio reader, so the reversal belongs inside the
+    reader, before its resampler: the work is a backward mode of the
+    audiofileio reader (it delivers decoded blocks in mirrored order), and
+    io's filler stays as it is.
+  - **Open:**
+    - the cost of seeking back per segment in MP3 and AAC (frame
+      boundaries, AAC preroll);
+    - the gap at every reversal (a new start waits for the first segments)
+      for a tape scrub that turns often.
+  - **Set aside:** scrubbing in place in the RAB (step 9e, a reader window
+    with a reversal acknowledge), checked by Fable on 2026-11-28: three
+    blockers, and new state on both threads.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
