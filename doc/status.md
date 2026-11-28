@@ -3108,6 +3108,25 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     when faults come while the song rolls. Precise, but new code.
   Not checked: whether Traverso reports xruns and late cycles to the user
   today, or only in the log.
+- **T218 audiofileio's frame positions to 64 bits, `frame_position_t`**
+  (Remon, 2026-11-28; found with phase B step 9). `TAudioReader` counts its
+  positions in `nframes_t` (32 bits): `file_frame_count()`,
+  `output_frame_count()`, `read_file_frames(firstFrame)`, `reposition()`,
+  and takes a read's place as a `TTimeRef`. That caps a source at about
+  24.8 hours at 48 kHz and 6.2 hours at 192 kHz. The RAB counts the same
+  frames (a reader's output frames) in `frame_position_t` (64 bits, signed,
+  `TTypes.h`). Done when audiofileio's positions, the file's own frames and
+  the output frames, are `frame_position_t`, and `nframes_t` is left for
+  counts within a read. A change of audiofileio's public API.
+- **T219 The real-time checks as errors** (Remon, 2026-11-28; found with
+  phase B step 9). `cmake/CompilerFlags.cmake:42-46` turns on
+  `-Wfunction-effects` (Clang) as a warning, "an error once it is clean".
+  The full build has 7 such warnings today, none in the pool, the RAB or
+  its storage. So `T_REALTIME_SAFE` and `T_BLOCKING` are reported but do
+  not stop a build: a call to a `T_BLOCKING` destructor (the RAB's, the
+  pool's) from a real-time safe function is a warning (checked with a
+  small program, 2026-11-28). Done when the 7 are cleared and the flag is
+  `-Werror=function-effects`.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
