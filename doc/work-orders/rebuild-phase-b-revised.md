@@ -135,7 +135,7 @@ Each step has its own commit. Fable reviews in proportion to the change:
 ## 7. Remon's answers (2026-11-28)
 
 1. **Noticing the times:** a stored next-change time per track, recomputed at the apply of a new schedule (step 12).
-2. **A reader per stream (per clip),** opened at enter. For a large compressed file the GUI gives an earlier enter time (start − L − the open's cost, from the source's format and length). A reader pool only if a measurement shows the open matters.
+2. **A reader per stream (per clip),** opened at enter. io starts 4 s before the clip, and the memory comes from the pool, so only the open and the fill are left in that time. An earlier enter time for a large compressed file, or a reader pool, comes later, and only if a measurement shows the open matters.
 3. **A seek waits for the whole window** for now (about 4 ms warm for 80 streams). It is revisited if step 12's seek measurement shows a problem.
 4. **The legacy readers stop being `TIOStream`s in a step of their own,** right after step 11, once the new stream exists.
 5. **The RAB:** 32 blocks, 20 ahead and 12 behind (step 9).
