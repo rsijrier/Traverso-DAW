@@ -619,6 +619,25 @@ Other open tasks:
     - To know: on a kernel without PREEMPT_RT, compaction may move locked
       pages (`vm.compact_unevictable_allowed` is 1 here). That is a minor
       fault on the audio thread that `mlock()` does not prevent.
+  - Remon's design (2026-11-28, after the RAB PoC):
+    - **A sub-pool per size:** every request of one size comes from the same
+      class of fixed-size blocks. No fragmentation, and the indexing is a
+      free list per class (hand out and take back in O(1)). The pool has
+      few users, and most ask one size.
+    - **One mutex for all requests:** they come from io's workers or the
+      GUI, never from the audio thread.
+    - **A class grows by chunks of 2 MiB** (huge pages, `madvise`), locked
+      once per chunk and cut into blocks of its size.
+    - **The RAB's block is one channel:** a mono stream asks one, a stereo
+      stream two, from the same class.
+    - **The RAB's size divides 2 MiB exactly**, and grows with the rate:
+      - 44.1/48 kHz: 64 × 2048 frames, 512 KiB per channel, 4 per chunk;
+      - 88.2/96 kHz: 1 MiB, 2 per chunk;
+      - 176.4/192 kHz: 2 MiB, 1 per chunk.
+      The time in the buffer stays the same at every rate.
+    - **A rate change:** a stop and start of the audio thread. io gives every
+      RAB back and the new rate's class is used from then on. A class that
+      is empty can give its chunks back.
   - Later, not in the PoC of 2026-11-25: moving today's `mlock()` users to
     the pool. Today there are two implementations of the lock,
     `TChannelBuffer` (dsp) and `RingBufferNPT` (support). Without a singleton
