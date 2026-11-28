@@ -467,6 +467,23 @@ Other open tasks:
   watchdog reports "the PipeWire audio thread stopped processing" and
   switches to the Dummy driver (`TAudioDevice.cpp:1016`); freewheel on
   PipeWire does not work (not yet analysed).
+  - **Remon's design (2026-11-28):**
+    - **Freewheel is not real time:** in freewheel the audio thread may
+      block when io cannot keep up. Waiting is accepted behaviour there, not
+      a failure.
+    - **On the Dummy driver:** the process callback is taken out of the
+      real driver for the export. A Dummy driver is started and runs the
+      export range in freewheel, then the callback goes back to the real
+      driver. A driver's own freewheel (JACK) is not needed for it.
+    - **The export goes through the call graph:** the mix is routed into an
+      audio recorder, with a start and stop over a range.
+  - **From the RAB PoC (`poc/rab`):** a freewheeling read waits on its
+    stream's wake, with a one-second watchdog. That can last until the
+    watchdog when no one asks io for the next refill, because io refills
+    once a tick and the waiting read blocks the cycle. The export's cycle
+    must tick io before it reads (or the stream must reach io).
+  - **New code must not stand in the way of this:** freewheel and the
+    export stay this task.
 - **T35 Split `TSheet::transport_control()`** into an audio-thread callback and a
   GUI function (removes 3 of the 7 Clang `-Wfunction-effects` reports).
   With it (TAudioDevice review, 2026-10-28): `transport_start/stop/locate`
