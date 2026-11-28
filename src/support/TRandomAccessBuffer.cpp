@@ -7,7 +7,7 @@
 #include <cassert>
 #include <cstring>
 
-static_assert(std::atomic<frame_position_t>::is_always_lock_free, "the audio thread reads the end without a lock");
+static_assert(std::atomic<frame_position_t>::is_always_lock_free, "the reader loads the end without a lock");
 
 std::unique_ptr<TRandomAccessBuffer> TRandomAccessBuffer::make(TLockedMemoryPool& pool, std::uint32_t channels,
                                                                std::uint32_t segmentsAhead, std::uint32_t segmentsBehind)
@@ -46,67 +46,18 @@ segment_position_t TRandomAccessBuffer::segment_of(frame_position_t frame) T_REA
     return segment_position_t(frame) / SegmentFrames;
 }
 
+segment_position_t TRandomAccessBuffer::end_segment_of(frame_position_t endFrame) T_REALTIME_SAFE
+{
+    if (endFrame == NoEnd) {
+        return NoSegment;
+    }
+    return (segment_position_t(endFrame) + SegmentFrames - 1) / SegmentFrames;
+}
+
 segment_position_t TRandomAccessBuffer::lowest_readable_segment(segment_position_t readSegment) const T_REALTIME_SAFE
 {
     const segment_position_t keptFrom = readSegment > m_segmentsBehind ? readSegment - m_segmentsBehind : 0;
     return std::max(keptFrom, m_startSegment.load(std::memory_order_relaxed));
-}
-
-segment_position_t TRandomAccessBuffer::end_segment() const T_REALTIME_SAFE
-{
-    const auto endFrame = segment_position_t(m_endFrame.load(std::memory_order_relaxed));
-    return (endFrame + SegmentFrames - 1) / SegmentFrames;
-}
-
-TRandomAccessBuffer::ReadResult TRandomAccessBuffer::read(frame_position_t frame, nframes_t frameCount,
-                                                          audio_sample_t* const* destination) T_REALTIME_SAFE
-{
-    assert(frame >= 0 && frame + frame_position_t(frameCount) <= m_endFrame.load(std::memory_order_relaxed));
-    assert(within_reach(frame, frameCount));
-
-    ReadResult result;
-    if (frameCount == 0) {
-        return result;
-    }
-
-    // The read segment first, before any copy: io empties only segments left behind it
-    const segment_position_t readSegment = raise_read_segment(frame);
-    const frame_position_t pastLast = frame + frame_position_t(frameCount);
-    // NeedsStart leaves no part of the destination unwritten: zeros from where it stopped
-    auto needs_start = [&](nframes_t at) T_REALTIME_SAFE {
-        for (std::uint32_t channel = 0; channel < channels(); ++channel) {
-            std::memset(destination[channel] + at, 0, (frameCount - at) * sizeof(audio_sample_t));
-        }
-        return ReadResult{Outcome::NeedsStart, 0};
-    };
-    const segment_position_t lowest = lowest_readable_segment(readSegment);
-
-    nframes_t at = 0;
-    while (frame < pastLast) {
-        const segment_position_t segment = segment_of(frame);
-        const auto offset = nframes_t(frame - frame_position_t(segment * SegmentFrames));
-        const auto length = nframes_t(std::min<frame_position_t>(SegmentFrames - offset, pastLast - frame));
-        const bool whole = m_slots.holds(segment);
-        // Below the lowest readable segment, or passed while late: io fills
-        // from the read segment it last saw on, so such a segment may never come
-        if (segment < lowest || (!whole && segment < readSegment)) {
-            return needs_start(at);
-        }
-        if (whole) {
-            m_slots.copy_out(segment, offset, length, destination, at);
-        } else {
-            for (std::uint32_t channel = 0; channel < channels(); ++channel) {
-                std::memset(destination[channel] + at, 0, length * sizeof(audio_sample_t));
-            }
-            result.lateFrames += length;
-        }
-        at += length;
-        frame += length;
-    }
-    if (result.lateFrames > 0) {
-        result.outcome = Outcome::Late;
-    }
-    return result;
 }
 
 segment_position_t TRandomAccessBuffer::raise_read_segment(frame_position_t frame) T_REALTIME_SAFE
@@ -119,24 +70,6 @@ segment_position_t TRandomAccessBuffer::raise_read_segment(frame_position_t fram
     return readSegment;
 }
 
-bool TRandomAccessBuffer::has_frames(frame_position_t frame, nframes_t frameCount) T_REALTIME_SAFE
-{
-    assert(frame >= 0 && frame + frame_position_t(frameCount) <= m_endFrame.load(std::memory_order_relaxed));
-    assert(within_reach(frame, frameCount));
-    if (frameCount == 0) {
-        return true;
-    }
-    // As read(): the caller asks where it will read, so io fills from there
-    const segment_position_t lowest = lowest_readable_segment(raise_read_segment(frame));
-    const segment_position_t last = segment_of(frame + frame_position_t(frameCount) - 1);
-    for (segment_position_t segment = segment_of(frame); segment <= last; ++segment) {
-        if (segment < lowest || !m_slots.holds(segment)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool TRandomAccessBuffer::within_reach(frame_position_t frame, nframes_t frameCount) const T_REALTIME_SAFE
 {
     if (frameCount == 0) {
@@ -146,6 +79,104 @@ bool TRandomAccessBuffer::within_reach(frame_position_t frame, nframes_t frameCo
     return segment_of(frame + frame_position_t(frameCount) - 1) < from + m_segmentsAhead;
 }
 
+void TRandomAccessBuffer::raise_progress(segment_position_t segment) T_REALTIME_SAFE
+{
+    if (segment > m_fillProgress.load(std::memory_order_relaxed)) {
+        m_fillProgress.store(segment, std::memory_order_release);
+    }
+}
+
+TRandomAccessBuffer::ReadResult TRandomAccessBuffer::read(frame_position_t frame, nframes_t frameCount,
+                                                          audio_sample_t* const* destination) T_REALTIME_SAFE
+{
+    assert(frame >= 0);
+    assert(within_reach(frame, frameCount));
+
+    ReadResult result;
+    if (frameCount == 0) {
+        return result;
+    }
+
+    // The filler's progress before any segment's number: a segment ended
+    // after this load reads as late, never as missing
+    const segment_position_t progress = m_fillProgress.load(std::memory_order_acquire);
+    // Stored before the progress (set_end()): frames past it are zeros, not counted
+    const frame_position_t endFrame = m_endFrame.load(std::memory_order_relaxed);
+    // The read segment before any copy: the filler empties only segments left behind it
+    const segment_position_t readSegment = raise_read_segment(frame);
+
+    if (frame < endFrame && segment_of(frame) < lowest_readable_segment(readSegment)) {
+        for (std::uint32_t channel = 0; channel < channels(); ++channel) {
+            std::memset(destination[channel], 0, frameCount * sizeof(audio_sample_t));
+        }
+        result.outcome = Outcome::NeedsStart;
+        return result;
+    }
+
+    const frame_position_t pastLast = frame + frame_position_t(frameCount);
+    nframes_t at = 0;
+    while (frame < pastLast) {
+        const segment_position_t segment = segment_of(frame);
+        const auto offset = nframes_t(frame - at_segment_start(segment));
+        const auto length = nframes_t(std::min<frame_position_t>(SegmentFrames - offset, pastLast - frame));
+        // Frames at or past the end are zeros and not counted
+        auto counted_to = [&](frame_position_t end) T_REALTIME_SAFE {
+            return end == NoEnd ? offset + length
+                                : nframes_t(std::clamp<frame_position_t>(end - at_segment_start(segment), offset, offset + length));
+        };
+        if (m_slots.holds(segment)) {
+            m_slots.copy_out(segment, offset, length, destination, at);
+            // The end again after the segment's number: end_last_fill() stored
+            // it before, so the tail of the last segment is not counted
+            const nframes_t countTo = counted_to(endFrame != NoEnd ? endFrame : m_endFrame.load(std::memory_order_relaxed));
+            // Zeros the filler wrote around a cut are missing frames too
+            const TSegmentSlots::ValidFrames valid = m_slots.valid_frames(segment);
+            const nframes_t validFrom = std::clamp(valid.from, offset, countTo);
+            const nframes_t validTo = std::clamp(valid.to, validFrom, countTo);
+            result.missingFrames += (countTo - offset) - (validTo - validFrom);
+        } else {
+            for (std::uint32_t channel = 0; channel < channels(); ++channel) {
+                std::memset(destination[channel] + at, 0, length * sizeof(audio_sample_t));
+            }
+            // The end was stored before the progress loaded above
+            const nframes_t countTo = counted_to(endFrame);
+            // Below the progress it never comes; at or above it, it may still
+            if (segment < progress) {
+                result.missingFrames += countTo - offset;
+            } else {
+                result.lateFrames += countTo - offset;
+            }
+        }
+        at += length;
+        frame += length;
+    }
+    if (result.lateFrames > 0) {
+        result.outcome = Outcome::Late;
+    }
+    return result;
+}
+
+bool TRandomAccessBuffer::has_frames(frame_position_t frame, nframes_t frameCount) T_REALTIME_SAFE
+{
+    assert(frame >= 0);
+    assert(within_reach(frame, frameCount));
+    if (frameCount == 0) {
+        return true;
+    }
+    const segment_position_t progress = m_fillProgress.load(std::memory_order_acquire);
+    // Stored before the progress: segments at or past the end are there (zeros)
+    const segment_position_t end = end_segment();
+    // As read(): the caller asks where it will read, so the filler fills from there
+    const segment_position_t lowest = lowest_readable_segment(raise_read_segment(frame));
+    const segment_position_t last = segment_of(frame + frame_position_t(frameCount) - 1);
+    for (segment_position_t segment = segment_of(frame); segment <= last && segment < end; ++segment) {
+        if (segment < lowest || (!m_slots.holds(segment) && segment >= progress)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void TRandomAccessBuffer::start_at(frame_position_t frame, frame_position_t endFrame)
 {
     assert(frame >= 0 && frame <= endFrame);
@@ -153,15 +184,18 @@ void TRandomAccessBuffer::start_at(frame_position_t frame, frame_position_t endF
     const segment_position_t segment = segment_of(frame);
     m_endFrame.store(endFrame, std::memory_order_relaxed);
     m_startSegment.store(segment, std::memory_order_relaxed);
-    // The stream's acknowledge publishes all of this to the audio thread
+    m_fillProgress.store(segment, std::memory_order_relaxed);
+    // The handover to the roles publishes all of this (the reader stream:
+    // the stream's acknowledge; the writer: the stream's start)
     m_readSegment.store(segment, std::memory_order_relaxed);
 }
 
-std::optional<segment_position_t> TRandomAccessBuffer::next_segment_to_fill() const
+std::optional<segment_position_t> TRandomAccessBuffer::next_segment_to_fill() const T_REALTIME_SAFE
 {
     const segment_position_t readSegment = m_readSegment.load(std::memory_order_acquire);
+    const segment_position_t from = std::max(readSegment, m_fillProgress.load(std::memory_order_relaxed));
     const segment_position_t end = std::min(readSegment + m_segmentsAhead, end_segment());
-    for (segment_position_t segment = readSegment; segment < end; ++segment) {
+    for (segment_position_t segment = from; segment < end; ++segment) {
         const segment_position_t held = m_slots.segment_in_slot_of(segment);
         if (held == segment) {
             continue;
@@ -175,30 +209,86 @@ std::optional<segment_position_t> TRandomAccessBuffer::next_segment_to_fill() co
     return std::nullopt;
 }
 
-void TRandomAccessBuffer::begin_fill(segment_position_t segment)
+void TRandomAccessBuffer::begin_fill(segment_position_t segment, nframes_t firstFrame) T_REALTIME_SAFE
 {
     // The read segment may have grown since next_segment_to_fill() gave
     // segment, even past it: still safe, because a segment left behind stays
-    // left behind. A read back of a passed segment then finds it late or
-    // whole, depending on when it reads (NeedsStart, or Complete)
+    // left behind
     const segment_position_t readSegment = m_readSegment.load(std::memory_order_acquire);
-    // At or above the start: a segment taken before a start_at() is not begun after it
-    assert(segment >= m_startSegment.load(std::memory_order_relaxed));
+    // Forward only (the progress starts at the start segment): a segment
+    // taken before a start_at() is not begun after it
+    assert(segment >= m_fillProgress.load(std::memory_order_relaxed));
     assert(segment < readSegment + m_segmentsAhead && segment < end_segment());
+    assert(firstFrame < SegmentFrames);
     const segment_position_t held = m_slots.segment_in_slot_of(segment);
     assert(held == NoSegment || left_behind(held, readSegment));
     (void)readSegment;
     (void)held;
     m_slots.begin_fill(segment);
+    m_fillFrom = firstFrame;
+    if (firstFrame > 0) {
+        m_slots.zero_frames(segment, 0, firstFrame);
+    }
 }
 
-std::uint32_t TRandomAccessBuffer::segments_filled_ahead() const
+void TRandomAccessBuffer::end_fill(segment_position_t segment, nframes_t filledFrames) T_REALTIME_SAFE
 {
+    assert(filledFrames >= m_fillFrom && filledFrames <= SegmentFrames);
+    // A known end: the valid frames stop at it, so the tail is zeros
+    assert(m_endFrame.load(std::memory_order_relaxed) == NoEnd
+           || at_segment_start(segment) + frame_position_t(filledFrames) <= m_endFrame.load(std::memory_order_relaxed));
+    if (filledFrames < SegmentFrames) {
+        m_slots.zero_frames(segment, filledFrames, SegmentFrames);
+    }
+    m_slots.end_fill(segment, {m_fillFrom, filledFrames});
+    // Only after the segment is whole: before, it would read as missing
+    raise_progress(segment + 1);
+}
+
+void TRandomAccessBuffer::cancel_fill(segment_position_t segment) T_REALTIME_SAFE
+{
+    m_slots.cancel_fill(segment);
+    raise_progress(segment + 1);
+}
+
+void TRandomAccessBuffer::skip_to(segment_position_t segment) T_REALTIME_SAFE
+{
+    assert(!m_slots.filling());
+    raise_progress(segment);
+}
+
+void TRandomAccessBuffer::end_last_fill(segment_position_t segment, nframes_t filledFrames) T_REALTIME_SAFE
+{
+    assert(m_endFrame.load(std::memory_order_relaxed) == NoEnd && "the end is set once");
+    // The end before the segment's number (its release in end_fill()): a
+    // reader that finds the segment whole knows the end
+    m_endFrame.store(at_segment_start(segment) + frame_position_t(filledFrames), std::memory_order_relaxed);
+    end_fill(segment, filledFrames);
+}
+
+void TRandomAccessBuffer::set_end(frame_position_t endFrame) T_REALTIME_SAFE
+{
+    assert(m_endFrame.load(std::memory_order_relaxed) == NoEnd && "the end is set once");
+    assert(!m_slots.filling());
+    // The end's segment is at or above the progress: nothing in it was ended,
+    // given up or skipped past, so no reader can have taken it with no end
+    // known (a stop inside an ended segment is end_last_fill())
+    assert(endFrame >= 0 && segment_of(endFrame) >= m_fillProgress.load(std::memory_order_relaxed));
+    m_endFrame.store(endFrame, std::memory_order_release);
+    // After the end: a reader that sees the progress raised sees the end. On
+    // a segment's edge the progress does not move; the edge's segment then
+    // reads late until the reader sees the end
+    raise_progress(end_segment_of(endFrame));
+}
+
+std::uint32_t TRandomAccessBuffer::segments_filled_ahead() const T_REALTIME_SAFE
+{
+    const segment_position_t progress = m_fillProgress.load(std::memory_order_acquire);
     const segment_position_t readSegment = m_readSegment.load(std::memory_order_acquire);
     const segment_position_t end = end_segment();
     std::uint32_t filled = 0;
     for (segment_position_t segment = readSegment; filled < m_segmentsAhead; ++segment, ++filled) {
-        if (segment < end && !m_slots.holds(segment)) {
+        if (segment < end && segment >= progress && !m_slots.holds(segment)) {
             break;
         }
     }

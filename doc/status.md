@@ -3127,6 +3127,12 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   pool's) from a real-time safe function is a warning (checked with a
   small program, 2026-11-28). Done when the 7 are cleared and the flag is
   `-Werror=function-effects`.
+- **T220 The RAB's layout: the filler's and the reader's fields on their
+  own cache lines** (Remon, 2026-11-28; found in the review of step 9b).
+  `TRandomAccessBuffer` keeps the filler's `m_fillFrom` and progress next to
+  the reader's `m_readSegment`, so the two threads write the same cache
+  line (false sharing). Measure first (step 12's play measurement), then
+  group the fields by writer.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`

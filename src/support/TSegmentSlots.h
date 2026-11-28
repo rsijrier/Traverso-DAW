@@ -30,8 +30,9 @@
  * (an acquire load) sees the samples.
  *
  * It decides nothing about which segment may be filled or read: those are
- * the rules of its user (TRandomAccessBuffer). One writer at a time, one
- * fill at a time (asserted); a reader on another thread.
+ * the rules of its user (TRandomAccessBuffer). Two roles, each on its own
+ * thread: the filler (one fill at a time, asserted) and the reader. Either
+ * may be the audio thread, so both roles' calls are real-time safe.
  *
  * The memory: one pool buffer per channel of N × S frames, laid out
  * [slot][frame], given back to the pool when it is destroyed.
@@ -76,14 +77,30 @@ public:
     std::uint32_t slot_count() const T_REALTIME_SAFE { return m_slotCount; }
     std::size_t slot_of(segment_position_t segment) const T_REALTIME_SAFE { return std::size_t(segment % m_slotCount); }
 
-    /// Whether @p segment's slot holds it, whole. The reader and the writer.
+    /// The frames of a whole segment that hold real audio: [from, to). The
+    /// rest are zeros a fill wrote (a drop, a short read), counted by the reader.
+    struct ValidFrames
+    {
+        nframes_t from = 0;
+        nframes_t to = SegmentFrames;
+    };
+
+    /// Whether @p segment's slot holds it, whole. The reader and the filler.
     bool holds(segment_position_t segment) const T_REALTIME_SAFE
     {
         return m_slotSegment[slot_of(segment)].load(std::memory_order_acquire) == segment;
     }
 
-    /// What @p segment's slot holds now: a segment, or NoSegment. The writer.
-    segment_position_t segment_in_slot_of(segment_position_t segment) const
+    /// Which frames of @p segment hold real audio. @pre holds(segment),
+    /// loaded after it (the reader).
+    ValidFrames valid_frames(segment_position_t segment) const T_REALTIME_SAFE
+    {
+        const std::uint32_t packed = m_slotValid[slot_of(segment)].load(std::memory_order_relaxed);
+        return {nframes_t(packed & 0xffffu), nframes_t(packed >> 16)};
+    }
+
+    /// What @p segment's slot holds now: a segment, or NoSegment. The filler.
+    segment_position_t segment_in_slot_of(segment_position_t segment) const T_REALTIME_SAFE
     {
         return m_slotSegment[slot_of(segment)].load(std::memory_order_relaxed);
     }
@@ -96,18 +113,27 @@ public:
     void copy_out(segment_position_t segment, nframes_t offset, nframes_t frameCount, audio_sample_t* const* destination,
                   nframes_t at) const T_REALTIME_SAFE;
 
-    // The writer
+    // The filler
 
     /// Starts filling @p segment: its slot to NoSegment.
-    void begin_fill(segment_position_t segment);
+    void begin_fill(segment_position_t segment) T_REALTIME_SAFE;
     /// The memory for @p segment's samples in @p channel, SegmentFrames long.
     /// @pre begin_fill(segment) ran, end_fill() or cancel_fill() not yet.
-    audio_sample_t* fill_samples(segment_position_t segment, std::uint32_t channel);
-    /// Ends filling @p segment: its slot holds it from now on.
-    void end_fill(segment_position_t segment);
+    audio_sample_t* fill_samples(segment_position_t segment, std::uint32_t channel) T_REALTIME_SAFE;
+    /// Writes zeros over the frames [from, to) of @p segment, every channel:
+    /// frames a fill does not write must not keep old samples.
+    /// @pre as fill_samples(); from <= to <= SegmentFrames.
+    void zero_frames(segment_position_t segment, nframes_t from, nframes_t to) T_REALTIME_SAFE;
+    /// Ends filling @p segment, with the frames [validFrom, validTo) real
+    /// audio (stored before the segment's number): its slot holds it from now on.
+    void end_fill(segment_position_t segment, ValidFrames valid) T_REALTIME_SAFE;
+    /// Ends filling @p segment with every frame real audio.
+    void end_fill(segment_position_t segment) T_REALTIME_SAFE { end_fill(segment, ValidFrames{0, SegmentFrames}); }
     /// Gives up filling @p segment: its slot stays empty.
-    void cancel_fill(segment_position_t segment);
-    /// Every slot empty. @pre no fill going on; nobody reads.
+    void cancel_fill(segment_position_t segment) T_REALTIME_SAFE;
+    /// Whether a fill is going on.
+    bool filling() const T_REALTIME_SAFE { return m_filling.load(std::memory_order_relaxed) != NoSegment; }
+    /// Every slot empty. @pre no fill going on; neither role acts.
     void empty_all();
 
 private:
@@ -116,6 +142,8 @@ private:
     const std::vector<audio_sample_t*> m_channelSamples;
     const std::uint32_t m_slotCount;
     const std::unique_ptr<std::atomic<segment_position_t>[]> m_slotSegment;
+    /// Per slot the valid frames, from in the low 16 bits, to in the high
+    const std::unique_ptr<std::atomic<std::uint32_t>[]> m_slotValid;
     /// The segment being filled, or NoSegment: one fill at a time, and its
     /// calls name the same segment (asserted)
     std::atomic<segment_position_t> m_filling{NoSegment};
