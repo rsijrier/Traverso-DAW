@@ -7,6 +7,7 @@ add_library(traverso_test_common INTERFACE)
 target_include_directories(traverso_test_common INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/common)
 
 add_subdirectory(support)
+add_subdirectory(rtmemory)
 add_subdirectory(dsp)
 add_subdirectory(audiofileio)
 add_subdirectory(curves)

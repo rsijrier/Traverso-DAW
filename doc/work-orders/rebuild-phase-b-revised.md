@@ -45,7 +45,7 @@ Each step has its own commit. Fable reviews in proportion to the change:
 - a step whose design is settled: a work list and one diff review on intent and correctness;
 - a mechanical step: compile only.
 
-### Step 8. The memory pool (T152), in support — done (cedf5f65)
+### Step 8. The memory pool (T152) — done (cedf5f65), in rtmemory since step 9c
 
 The pool's design is T152. Its review is step 9d.
 
@@ -53,7 +53,7 @@ The pool's design is T152. Its review is step 9d.
 
 A buffer of one stream's audio around a read position, built from the contracts in the rows of 2026-11-28: segments of 2048 frames in slots, ownership by position, the outcomes Complete, Late and NeedsStart; 20 segments ahead and 12 behind for playback.
 
-### Step 9b. The RAB for the writer too
+### Step 9b. The RAB for the writer too — done (b01f54c4)
 
 - **What:** the RAB works with the roles reversed (the audio thread fills, io reads), as one class with roles (filler, reader), not a mode flag. Remon's decisions of 2026-11-28 (9b rows):
   - the roles in the docs and the annotations;
@@ -63,7 +63,7 @@ A buffer of one stream's audio around a read position, built from the contracts 
   - frames at or past the end are zeros, not counted. io learns the end from `end_frame()` after each read and writes the file only up to it.
 - **The requirement and its test:** when io cannot keep up for a while and then catches up, the file has the take's full length, every frame at its own position, and zeros exactly where io could not keep up.
 
-### Step 9c. The library rtmemory
+### Step 9c. The library rtmemory — done
 
 - **What:** the pool, the RAB and its storage move out of support to `src/rtmemory` (target `traversortmemory`, tests in `tests/rtmemory`). The class names stay.
 - **Kind:** mechanical, its own commit, compile only.
