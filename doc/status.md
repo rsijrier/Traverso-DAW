@@ -631,9 +631,11 @@ Other open tasks:
     - **The RAB's block is one channel:** a mono stream asks one, a stereo
       stream two, from the same class.
     - **The RAB's size divides 2 MiB exactly**, and grows with the rate:
-      - 44.1/48 kHz: 64 × 2048 frames, 512 KiB per channel, 4 per chunk;
-      - 88.2/96 kHz: 1 MiB, 2 per chunk;
-      - 176.4/192 kHz: 2 MiB, 1 per chunk.
+      - 44.1/48 kHz: 32 × 2048 frames, 256 KiB per channel, 8 per chunk;
+      - 88.2/96 kHz: 512 KiB, 4 per chunk;
+      - 176.4/192 kHz: 1 MiB, 2 per chunk.
+      20 blocks ahead and 12 behind (0.85 s and 0.51 s; Remon, to be
+      adjusted after measuring).
       The time in the buffer stays the same at every rate.
     - **A rate change:** a stop and start of the audio thread. io gives every
       RAB back and the new rate's class is used from then on. A class that
