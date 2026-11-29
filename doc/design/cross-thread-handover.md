@@ -37,7 +37,7 @@
 
 One per role of a buffer: the RAB has two, one for the filler and one for the reader. The owner holds both between the roles' turns.
 
-- **`Group`** is a tag type per permit (`TRABFillerWrites`, `TRABReaderWrites`, *proposal*). It lets the compiler check that a value and its partner (3.6) belong to the same permit.
+- **`Group`** is a tag type per permit (`TRABFillerWrites`, `TRABReaderWrites`, *proposal*). It lets the compiler check that a value and its publishing value (3.6) belong to the same permit.
 - **Made with** the owner's role and the holder's role (`TCrossThreadWritePermit(TThreadRole owner, TThreadRole holder)`). The owner holds it at the start.
 - **`hand_over()`:** the owner gives the permit to the holder. It orders nothing by itself: the caller's own release (the stream's acknowledge, the writer's start) publishes what the owner wrote.
 - **`take_back()`:** the owner takes the permit back. @pre the holder no longer writes, and its last writes are ordered before this call by the caller's route (for playback, the reader's new assignment count, observed by io).
@@ -52,18 +52,18 @@ One per role of a buffer: the RAB has two, one for the filler and one for the re
 A value whose writer is whoever holds its write permit now.
 
 - **The verbs of `TCrossThreadValue`,** which assert through the permit:
-  - `publish(T)` (release), `own()` (relaxed, the writer's own), `add(T)` (relaxed fetch_add, the writer's);
+  - `publish(T)` (release; it wakes nobody: whoever looks sees it), `my_value()` (relaxed, the writer's own), `add(T)` (relaxed fetch_add, the writer's);
   - `observe()` (acquire, any thread).
 - **Made with** a reference to its write permit, kept in Debug only. In Release it is exactly `std::atomic<T>` (a `static_assert` under `NDEBUG`).
 - **(a) on its own** is the same type with a permit that is never handed over. `m_filling` and the filler's slot fields use it with the filler's permit.
-- **The partner verbs of 3.6** (`stage()`, `observe_via()`) exist on both types.
+- **`store_before()` and `observe_after()` of 3.6** exist on both types.
 
 ### 3.3 The RAB's roles at making
 
 `make(pool, channels, segmentsAhead, segmentsBehind, roles)`, with `roles = {filler, reader}` (*proposal*, a change to rtmemory's public API).
 
 - The owner is io, by rule: io makes every RAB (decision of 2026-11-28, Q4). The tests take the role io for the owner's calls, as 9f's tests do.
-- `m_startSegment` has the owner as its only writer: a `TCrossThreadValue<segment_position_t, TThreadRole::Io>`. The reader's load becomes `observe()`: stronger than today's relaxed load, which the policy allows.
+- `m_startSegment` has the owner as its only writer: a `TCrossThreadValue<segment_position_t, TThreadRole::IO>`. The reader's load becomes `observe()`: stronger than today's relaxed load, which the policy allows.
 
 ### 3.4 Which value has which permit
 
@@ -78,33 +78,33 @@ A value whose writer is whoever holds its write permit now.
 
 ### 3.5 `m_filling`
 
-- **No exchange.** One filler per buffer, so `own()`, the assert `== NoSegment` and a store do what the exchange did.
+- **No exchange.** One filler per buffer, so `my_value()`, the assert `== NoSegment` and a store do what the exchange did.
 - **The one-fill-at-a-time assert stays.** The role does not catch a second `begin_fill()` on the same thread.
-- **The filler's reads** (`filling()`, `filling_segment()`, which `end_at()` uses to pick its branch: decision of 2026-11-29) are `own()`; **the owner's read** in `empty_all()`'s assert is an `observe()`.
+- **The filler's reads** (`filling()`, `filling_segment()`, which `end_at()` uses to pick its branch: decision of 2026-11-29) are `my_value()`; **the owner's read** in `empty_all()`'s assert is an `observe()`.
 - **`m_filling` stays in Release:** `end_at()` picks its branch by it (Remon, 2026-11-29); the option to make it Debug-only lapsed.
 
 ### 3.6 The orderings, by Remon's readability rule of 2026-11-29
 
 **The rule:** for every cross-thread value, a reader sees without translating from memory orders who writes it and what that side guarantees, and who reads it on the other thread and what that side guarantees.
-- **At the declaration:** the fixed comment "Who writes / Guarantees / Who reads / Guarantees", and for a value that rides on another, "Rides on X: written before its publish(), read after its observe()". The RAB's two headers have it now, before the conversion (`TRandomAccessBuffer.h`, `TSegmentSlots.h`).
-- **The verbs, everywhere:** `publish()`, `observe()`, `own()`, `add()`, and the partner verbs `stage(v, partner)` and `observe_via(partner)`, on `TCrossThreadValue` and on `TCrossThreadHeldValue`.
+- **At the declaration:** the fixed comment "Who writes / Guarantees / Who reads / Guarantees", and for a value carried by another one's publish(), "Stored before X's publish(), observed after X's observe()". The RAB's two headers have it now, before the conversion (`TRandomAccessBuffer.h`, `TSegmentSlots.h`).
+- **The verbs, everywhere:** `publish()`, `observe()`, `my_value()`, `add()`, `store_before(publishingValue, v)` and `observe_after(publishingValue)`, on `TCrossThreadValue` and on `TCrossThreadHeldValue`. The names state the rule: stored before the publishing value's `publish()`, observed after its `observe()`. The publishing value is another variable, not a thread (Remon, 2026-11-29).
 - **Never weaker than today without Fable's proof:** the RAB has no seq_cst access today.
 
 **The RAB with these verbs:**
-- **The owner's stores in `start_at()`** become `publish()`: stronger than today's relaxed stores, and the same x86 instruction. No value then rides on the handover itself.
-- **`stage(v, partner)`** for a value written before its partner's `publish()`:
+- **The owner's stores in `start_at()`** become `publish()`: stronger than today's relaxed stores, and the same x86 instruction. No value is then carried by the handover itself.
+- **`store_before(publishingValue, v)`** for a value written before its publishing value's `publish()`:
   - the valid frames before the segment's number (`TSegmentSlots::end_fill()`);
   - the end before the last segment's number (`end_at()` with a fill going on).
-- **`observe_via(partner)`** for a value read after its partner's `observe()`:
+- **`observe_after(publishingValue)`** for a value read after its publishing value's `observe()`:
   - the valid frames after the segment's number (`TSegmentSlots::valid_frames()`);
   - the end after the progress or the segment's number (`read()`, and `end_segment_after_progress()` in `has_frames()` and `segments_filled_ahead()`).
-  - `end_segment()` splits into the filler's own (`own()`) and the reader's (`observe_via()`).
+  - `end_segment()` splits into the filler's own (`my_value()`) and the reader's (`observe_after()`).
 - **The reader's load of `m_startSegment`** becomes `observe()`.
-- **The compile-time check:** `observe_via(partner)` compiles only for a partner with the same writer role (`TCrossThreadValue`) or the same permit (`TCrossThreadHeldValue`, a tag type per permit). `stage(v, partner)` names its partner at the call too, with the same check (Remon, 2026-11-29).
+- **The compile-time check:** `observe_after(publishingValue)` compiles only for a publishing value with the same writer role (`TCrossThreadValue`) or the same permit (`TCrossThreadHeldValue`, a tag type per permit). `store_before(publishingValue, v)` names its publishing value at the call too, with the same check (Remon, 2026-11-29).
 
 ### 3.7 The proof
 
-- **Release assembly per converted function,** as in 9f. It must be identical on x86: every relaxed access with a partner is kept (3.6), and what becomes stronger (the owner's stores, the reader's load of `m_startSegment`) is the same x86 instruction.
+- **Release assembly per converted function,** as in 9f. It must be identical on x86: every relaxed access with a publishing value is kept (3.6), and what becomes stronger (the owner's stores, the reader's load of `m_startSegment`) is the same x86 instruction.
   - **The intended differences (Remon, 2026-11-29):**
     - `TSegmentSlots::begin_fill()`: the relaxed exchange of `m_filling` (an `xchg` on x86) becomes a load and a store (3.5, no exchange);
     - the constructors of `TSegmentSlots` and `TRandomAccessBuffer`: they take the permit and the roles, and the slot arrays get their first values at making;
@@ -113,11 +113,11 @@ A value whose writer is whoever holds its write permit now.
 - **The tests:**
   - the RAB's and the pool's tests, unchanged in what they check, with roles set in their threads;
   - new: the role asserts fire for a filler call on the reader's role, for a write by the owner after `hand_over()`, and for a `take_back()` from another role (a child process each, as in 9f);
-  - a partner of another group or role does not compile (a ctest that builds `tests/support/compile_check_partner.cpp` once per case);
+  - a publishing value of another group or role does not compile (a ctest that builds `tests/support/compile_check_publishing_value.cpp` once per case);
   - TSan on the stress tests.
-- **Fable reviews the diff** against the header's ownership rules: every proof must still hold, and every `stage()` and `observe_via()` with its comment.
+- **Fable reviews the diff** against the header's ownership rules: every proof must still hold, and every `store_before()` and `observe_after()` with its comment.
 
 ## 4. Remon's answers (2026-11-29)
 
-1. **Readability is the requirement** (replaces the two earlier answers). At every declaration the fixed comment "Who writes / Guarantees / Who reads / Guarantees" (and "Rides on X"), checked by Fable; the verbs `publish()`, `observe()`, `own()`, `add()`, `stage(v, partner)` (the partner at the call: Remon's later remark) and `observe_via(partner)` everywhere, the partner checked at compile time; seq_cst stays until Fable shows no "store mine, then load theirs". The RAB's header with the comments goes to Remon before the conversion.
+1. **Readability is the requirement** (replaces the two earlier answers). At every declaration the fixed comment "Who writes / Guarantees / Who reads / Guarantees" (and "Rides on X"), checked by Fable; the verbs `publish()`, `observe()`, `my_value()`, `add()`, `store_before(publishingValue, v)` (the publishing value at the call: Remon's later remark) and `observe_after(publishingValue)` everywhere, the publishing value checked at compile time; seq_cst stays until Fable shows no "store mine, then load theirs". The RAB's header with the comments goes to Remon before the conversion.
 2. **A:** one permit per group (`TCrossThreadWritePermit`, `TCrossThreadHeldValue<T>`).

@@ -26,10 +26,10 @@
 | `m_description` | `const TStreamDescription` (*proposal*) | written at making (`gui_`), read by every role |
 | `m_reader` | `std::unique_ptr<TAudioReader>` | `io_`: opened at enter, closed at leave |
 | `m_rab` | `std::unique_ptr<TRandomAccessBuffer>` | `io_` makes it at enter (`make()`, 20 ahead, 12 behind) and destroys it at leave; `rt_` reads it after the acknowledge. A plain member, ordered by the acknowledge |
-| `m_assignedFrame` | `TCrossThreadValue<frame_position_t, Rt>` | `rt_` publishes it before the count; `io_` observes it after the count |
-| `m_assignment` | `TCrossThreadValue<std::uint64_t, Rt>` (*proposal*: the assignment count) | `rt_` publishes the new count at `rt_assign()` and `rt_free()`; `io_` observes it |
-| `m_acknowledged` | `TCrossThreadValue<std::uint64_t, Io>` | `io_` publishes it after `start_at()` and the fill; `rt_` observes it before every read. The handover of the RAB's read segment (contract 5) |
-| `m_lateFrames`, `m_missingFrames` | `TCrossThreadValue<std::uint64_t, Rt>` | `rt_` adds after each read; the GUI observes them at a transport stop (Q2) |
+| `m_assignedFrame` | `TCrossThreadValue<frame_position_t, RT>` | `rt_` publishes it before the count; `io_` observes it after the count |
+| `m_assignment` | `TCrossThreadValue<std::uint64_t, RT>` (*proposal*: the assignment count) | `rt_` publishes the new count at `rt_assign()` and `rt_free()`; `io_` observes it |
+| `m_acknowledged` | `TCrossThreadValue<std::uint64_t, IO>` | `io_` publishes it after `start_at()` and the fill; `rt_` observes it before every read. The handover of the RAB's read segment (contract 5) |
+| `m_lateFrames`, `m_missingFrames` | `TCrossThreadValue<std::uint64_t, RT>` | `rt_` adds after each read; the GUI observes them at a transport stop (Q2) |
 | `m_inFailureRun` | `bool` | `rt_` only: for one log line at the start of a run of failures |
 
 **A free assignment** is a count with no frame (`NoFrame`, *proposal*: a `frame_position_t` constant).

@@ -35,7 +35,7 @@ TThreadRole t_thread_role() T_REALTIME_SAFE;
 
 ```cpp
 /// A value with one writer that other threads observe. The writer's role is
-/// part of the type; publish(), own() and add() assert it in Debug.
+/// part of the type; publish(), my_value() and add() assert it in Debug.
 template <class T, TThreadRole Writer>
 class TCrossThreadValue
 {
@@ -54,7 +54,7 @@ public:
 
     /// The writer: its own last value (a relaxed load; only the writer may,
     /// asserted).
-    T own() const T_REALTIME_SAFE;
+    T my_value() const T_REALTIME_SAFE;
 
     /// The writer: adds amount (a relaxed fetch_add), a counter. Observers see
     /// the sum, without order towards other data.
@@ -71,11 +71,11 @@ private:
 ### The filled-in example (Remon's): the RAB's read segment
 
 ```cpp
-TCrossThreadValue<segment_position_t, TThreadRole::Rt> m_readSegment;
+TCrossThreadValue<segment_position_t, TThreadRole::RT> m_readSegment;
 
 m_readSegment.publish(segment);  // the audio thread, in read(): io may free the slots left behind
 m_readSegment.observe();         // io, in next_segment_to_fill()
-m_readSegment.own();             // the audio thread, at the start of read()
+m_readSegment.my_value();             // the audio thread, at the start of read()
 ```
 
 **A gap this example shows, for the later conversion of the RAB (not this step):** today the RAB's read segment has two writers one after the other. The owner writes it in `start_at()` while nobody reads, and the audio thread writes it after the acknowledge (contract 5). With one writer role in the type, `start_at()` on io fails `publish()`'s assert. That is a question for when the RAB is converted: for example a handover method, or `start_at()` writing it under its precondition without the role assert.
@@ -83,7 +83,7 @@ m_readSegment.own();             // the audio thread, at the start of read()
 ### A domain example: the peak stream's written frames
 
 ```cpp
-TCrossThreadValue<qint64, TThreadRole::Io> m_writtenFrames;   // TPeakStream.h:128
+TCrossThreadValue<qint64, TThreadRole::IO> m_writtenFrames;   // TPeakStream.h:128
 
 m_writtenFrames.publish(m_frames - m_blockFill);   // TPeakStream.cpp:240, write_records() on io's worker
 qint64 written_frames() const { return m_writtenFrames.observe(); }   // TPeakStream.h:52, the GUI's waveform
@@ -94,7 +94,7 @@ qint64 written_frames() const { return m_writtenFrames.observe(); }   // TPeakSt
 `src/audioruntime/TRealTimeValue.h`:
 - **What they are:** a value the GUI thread owns and changes in a real-time transaction. The audio thread sees it from the start of the cycle that applies the transaction, and the GUI keeps its own copy (`gui_value()`).
 - **`TRealTimeAtomic`'s atomic** (`RtSide::value`) is written by the audio thread when it applies the change (`apply_in_audio_thread()`, a relaxed store, `:128`), and read by the audio thread (`rt_value()`, a relaxed load, `:114`). No other thread touches it, and the order comes from the transaction's queue.
-- **So:** `TRealTime*` means "changed by the GUI, applied at a cycle". `TCrossThreadValue` means "one writer, observed at any moment". They are two ideas with two names. When the building blocks are converted, `TRealTimeAtomic`'s inner atomic can become a `TCrossThreadValue<T, TThreadRole::Rt>` (`publish()` at the apply, `own()` in `rt_value()`).
+- **So:** `TRealTime*` means "changed by the GUI, applied at a cycle". `TCrossThreadValue` means "one writer, observed at any moment". They are two ideas with two names. When the building blocks are converted, `TRealTimeAtomic`'s inner atomic can become a `TCrossThreadValue<T, TThreadRole::RT>` (`publish()` at the apply, `my_value()` in `rt_value()`).
 
 ## 4. The uses in core and waveform (step 3's list)
 

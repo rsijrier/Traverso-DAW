@@ -104,8 +104,8 @@ Remon's answers of 2026-11-28 (decision log) settle its design:
 
 - **What (Remon, 2026-11-28):**
   - a thread-local role in support (rt, io, gui), set by each thread at its start, checked in Debug only;
-  - `TCrossThreadValue<T, TThreadRole writer>` in support: a value with one writer that other threads observe, with `publish()` (store release), `observe()` (load acquire), `own()` (relaxed load by the writer) and `add()` (relaxed fetch_add, integral `T` only);
-  - `publish()`, `own()` and `add()` assert the writer's role in Debug; no exchange in this type;
+  - `TCrossThreadValue<T, TThreadRole writer>` in support: a value with one writer that other threads observe, with `publish()` (store release), `observe()` (load acquire), `my_value()` (relaxed load by the writer) and `add()` (relaxed fetch_add, integral `T` only);
+  - `publish()`, `my_value()` and `add()` assert the writer's role in Debug; no exchange in this type;
   - no `memory_order` outside it in new code.
 - **Order:**
   1. both APIs shown to Remon with a filled-in example, before building (done: `doc/design/cross-thread-values.md`, approved 2026-11-28);
@@ -127,7 +127,7 @@ Remon's answers of 2026-11-28 (decision log) settle its design:
      - the fill progress (the owner, then the filler);
      - the end (the owner, or the filler once in `end_at()`);
      - the slots in `empty_all()` (the owner, while neither role acts).
-     It also confirms that `TSegmentSlots`' `m_filling` needs no exchange: with one filler per instance, `own()`, the assert and `publish()` do the same. The one-fill-at-a-time check stays an assert: the role does not catch a second `begin_fill()` on the same thread. The owner's `filling()` becomes an `observe()`.
+     It also confirms that `TSegmentSlots`' `m_filling` needs no exchange: with one filler per instance, `my_value()`, the assert and `publish()` do the same. The one-fill-at-a-time check stays an assert: the role does not catch a second `begin_fill()` on the same thread. The owner's `filling()` becomes an `observe()`.
   2. **Convert `TRandomAccessBuffer` and `TSegmentSlots`** mechanically, each ordering kept; `m_filling` stays in Release (making it Debug-only is a decision of its own).
   3. **The proof, as in 9f:** the Release assembly compared per converted function.
   4. **Fable reviews the diff against 9b's ownership rules** (the RAB's header, `src/rtmemory/TRandomAccessBuffer.h:31-60`): every proof must still hold after the conversion.

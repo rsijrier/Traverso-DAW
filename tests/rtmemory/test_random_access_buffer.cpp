@@ -68,11 +68,11 @@ using Outcome = TRandomAccessBuffer::Outcome;
 
 // The roles of a buffer's sides (the owner is io). The tests on one thread
 // run every role on the main thread, which has the role io
-static constexpr Rab::Roles OneThread{.filler = TThreadRole::Io, .reader = TThreadRole::Io};
+static constexpr Rab::Roles OneThread{.filler = TThreadRole::IO, .reader = TThreadRole::IO};
 // The reader stream: io fills, the audio thread reads
-static constexpr Rab::Roles ReaderStreamRoles{.filler = TThreadRole::Io, .reader = TThreadRole::Rt};
+static constexpr Rab::Roles ReaderStreamRoles{.filler = TThreadRole::IO, .reader = TThreadRole::RT};
 // The writer: the audio thread fills, io reads
-static constexpr Rab::Roles WriterRoles{.filler = TThreadRole::Rt, .reader = TThreadRole::Io};
+static constexpr Rab::Roles WriterRoles{.filler = TThreadRole::RT, .reader = TThreadRole::IO};
 
 static constexpr std::uint32_t Ahead = 20;
 static constexpr std::uint32_t Behind = 12;
@@ -167,7 +167,7 @@ static void test_segment_slots()
     std::optional<std::vector<TLockedMemoryPool::Buffer>> buffers = TSegmentSlots::take_buffers(pool, 2, slots);
     check(buffers && buffers->size() == 2 && pool.buffers_in_use() == 2, "storage: two buffers taken");
     {
-        TSegmentSlots::FillerPermit fillerPermit(TThreadRole::Io, TThreadRole::Io);
+        TSegmentSlots::FillerPermit fillerPermit(TThreadRole::IO, TThreadRole::IO);
         TSegmentSlots storage(pool, *buffers, slots, fillerPermit);
         check(storage.channels() == 2 && storage.slot_count() == slots, "storage: two channels, 32 slots");
         check(storage.slot_of(100) == 100 % slots, "storage: segment k in slot k mod N");
@@ -717,7 +717,7 @@ static void test_debug_checks()
               TLockedMemoryPool pool;
               std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, ReaderStreamRoles);
               rab->start_at(0);
-              t_set_thread_role(TThreadRole::Rt);
+              t_set_thread_role(TThreadRole::RT);
               rab->begin_fill(0);
           }),
           "permits: a filler call on the reader's role asserts");
@@ -732,7 +732,7 @@ static void test_debug_checks()
               TLockedMemoryPool pool;
               std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, ReaderStreamRoles);
               rab->start_at(0);
-              t_set_thread_role(TThreadRole::Rt);
+              t_set_thread_role(TThreadRole::RT);
               rab->start_at(at_segment(4));
           }),
           "permits: a start from another role than the owner's asserts");
@@ -740,10 +740,10 @@ static void test_debug_checks()
               TLockedMemoryPool pool;
               std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, WriterRoles);
               rab->start_at(0);
-              t_set_thread_role(TThreadRole::Rt);
+              t_set_thread_role(TThreadRole::RT);
               rab->begin_fill(0);
               rab->end_fill(0);
-              t_set_thread_role(TThreadRole::Io);
+              t_set_thread_role(TThreadRole::IO);
               rab->start_at(at_segment(4));
           }),
           "permits: each role on its side, and the owner after it, do not assert");
@@ -775,7 +775,7 @@ static void test_stop_race()
         std::atomic<bool> go{false};
         std::atomic<bool> lastRead{false};
         std::thread filler([&] {
-            t_set_thread_role(TThreadRole::Rt);
+            t_set_thread_role(TThreadRole::RT);
             for (segment_position_t segment = 0; segment < 2; ++segment) {
                 fill(*rab, segment);
             }
@@ -858,7 +858,7 @@ static void test_writer_catches_up()
     bool readPastTheTake = false;
 
     std::thread filler([&] {
-        t_set_thread_role(TThreadRole::Rt);
+        t_set_thread_role(TThreadRole::RT);
         std::mt19937 random(5);
         frame_position_t position = 0;
         std::optional<segment_position_t> filling;
@@ -908,7 +908,7 @@ static void test_writer_catches_up()
     });
 
     std::thread reader([&] {
-        t_set_thread_role(TThreadRole::Io);
+        t_set_thread_role(TThreadRole::IO);
         const segment_position_t stalls[] = {40, 150, 300};
         segment_position_t segment = 0;
         while (true) {
@@ -985,7 +985,7 @@ static void test_two_threads()
     TLockedMemoryPool pool;
     std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, ReaderStreamRoles);
     // This thread is the audio thread here: it reads
-    t_set_thread_role(TThreadRole::Rt);
+    t_set_thread_role(TThreadRole::RT);
     const frame_position_t end = frame_position_t(1) << 20;
     constexpr long Reads = 20000;
 
@@ -996,7 +996,7 @@ static void test_two_threads()
     std::atomic<long> readsDone{0};
 
     std::thread io([&] {
-        t_set_thread_role(TThreadRole::Io);
+        t_set_thread_role(TThreadRole::IO);
         std::mt19937 random(7);
         std::uint64_t seen = 0;
         long pauseUntil = 0;
@@ -1124,7 +1124,7 @@ static void test_two_threads()
     }
     done.store(true);
     io.join();
-    t_set_thread_role(TThreadRole::Io);
+    t_set_thread_role(TThreadRole::IO);
     std::printf("two threads: %ld complete, %ld late, %ld starts, %ld starts before an answer, %ld reads back, %ld wrong\n",
                 complete, late, starts, startsBeforeAnswer, readBack, wrong);
     check(wrong == 0, "two threads: every sample its frame's and its start's, zeros only where late or missing");
@@ -1135,7 +1135,7 @@ static void test_two_threads()
 int main()
 {
     // The owner is io; the tests on one thread run every role here
-    t_set_thread_role(TThreadRole::Io);
+    t_set_thread_role(TThreadRole::IO);
     test_segment_slots();
     test_making();
     test_fill_and_read();

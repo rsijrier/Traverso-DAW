@@ -101,7 +101,7 @@ private:
 
     // io's worker cancels (in the service's step(), when the future was
     // cancelled) and observes it in step()
-    TCrossThreadValue<bool, TThreadRole::Io> m_cancelled{false};
+    TCrossThreadValue<bool, TThreadRole::IO> m_cancelled{false};
     State m_state{State::Waiting};
     QString m_error;
     int m_progress{0};

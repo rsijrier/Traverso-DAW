@@ -106,17 +106,17 @@ public:
     ValidFrames valid_frames(segment_position_t segment) const T_REALTIME_SAFE
     {
         const std::size_t slot = slot_of(segment);
-        const std::uint32_t packed = m_slotValid[slot].observe_via(m_slotSegment[slot]);
+        const std::uint32_t packed = m_slotValid[slot].observe_after(m_slotSegment[slot]);
         return {nframes_t(packed & 0xffffu), nframes_t(packed >> 16)};
     }
 
     /// What @p segment's slot holds now: a segment, or NoSegment. The filler.
     segment_position_t segment_in_slot_of(segment_position_t segment) const T_REALTIME_SAFE
     {
-        return m_slotSegment[slot_of(segment)].own();
+        return m_slotSegment[slot_of(segment)].my_value();
     }
 
-    /// The number of @p segment's slot, for a value that rides on it (the
+    /// The number of @p segment's slot, the publishing value of a value stored before it (the
     /// RAB's end at the stop).
     const SegmentNumber& segment_number_of(segment_position_t segment) const T_REALTIME_SAFE
     {
@@ -150,9 +150,9 @@ public:
     /// Gives up filling @p segment: its slot stays empty.
     void cancel_fill(segment_position_t segment) T_REALTIME_SAFE;
     /// Whether a fill is going on.
-    bool filling() const T_REALTIME_SAFE { return m_filling.own() != NoSegment; }
+    bool filling() const T_REALTIME_SAFE { return m_filling.my_value() != NoSegment; }
     /// The segment being filled, or NoSegment. The filler (the RAB's stop).
-    segment_position_t filling_segment() const T_REALTIME_SAFE { return m_filling.own(); }
+    segment_position_t filling_segment() const T_REALTIME_SAFE { return m_filling.my_value(); }
     /// Every slot empty. @pre no fill going on; neither role acts; the owner
     /// holds the filler's permit.
     void empty_all();
@@ -161,8 +161,8 @@ private:
     TLockedMemoryPool& m_pool;
     const std::vector<TLockedMemoryPool::Buffer> m_buffers;
     /// The samples, per channel: plain memory.
-    /// Rides on the slot's segment number: written before its publish()
-    ///   (end_fill()), read after its observe() (holds(), then copy_out()).
+    /// Stored before the slot's segment number's publish()
+    ///   (end_fill()), observed after its observe() (holds(), then copy_out()).
     const std::vector<audio_sample_t*> m_channelSamples;
     const std::uint32_t m_slotCount;
 
@@ -187,8 +187,8 @@ private:
     ///   audio; the rest are zeros a fill wrote (a drop, a short read).
     /// Who reads: the reader (valid_frames()), to count the zeros as missing.
     /// Guarantees: the valid frames belong to the segment holds() found.
-    /// Rides on the slot's segment number: written before its publish()
-    ///   (end_fill()), read after its observe() (holds()).
+    /// Stored before the slot's segment number's publish()
+    ///   (end_fill()), observed after its observe() (holds()).
     TCrossThreadHeldArray<std::uint32_t, TRABFillerWrites> m_slotValid;
 
     /// The segment being filled, or NoSegment.

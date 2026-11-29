@@ -104,7 +104,7 @@ private:
     AudioBus* const             m_inputBus;
     // Frames captured so far. The audio thread is its only writer; the GUI
     // thread observes it for captured_length()
-    TCrossThreadValue<qint64, TThreadRole::Rt> m_captured{0};
+    TCrossThreadValue<qint64, TThreadRole::RT> m_captured{0};
     // Frames the writer drops at the start (the latency compensation)
     const qint64                m_compensation;
     // The device's rate, in which m_captured counts

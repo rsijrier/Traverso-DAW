@@ -22,7 +22,8 @@
  * audio thread for record).
  *
  * @p Group is a tag type, one per permit of a class (the values the RAB's filler writes,
- * those its reader writes): a value and its partner (stage(), observe_via()) must
+ * those its reader writes): a value and its publishing value (store_before(),
+ * observe_after()) must
  * belong to the same group, checked at compile time.
  *
  * - hand_over(): the owner gives the permit to the holder. It publishes
@@ -94,16 +95,18 @@ private:
  * (TCrossThreadWritePermit). The verbs are those of TCrossThreadValue, and
  * they assert the permit in Debug:
  * - publish(): the writer makes the value visible, with all it wrote before
- *   (a release store);
+ *   (a release store). It wakes nobody: whoever looks sees it;
  * - observe(): any thread reads the last published value, and sees all the
  *   writer wrote before it (an acquire load);
- * - own(): the writer reads its own last value (a relaxed load);
- * - stage(v, partner): the writer stores a value that rides on @p partner:
- *   the partner's next publish() makes it visible (a relaxed store);
- * - observe_via(partner): any thread reads a value that rides on
- *   @p partner, after an observe() of the partner (a relaxed load).
- * The partner must belong to the same group (the type), and in Debug to the
- * same permit (the same buffer).
+ * - my_value(): the writer reads its own last value (a relaxed load);
+ * - store_before(publishingValue, v): the writer stores a value that
+ *   @p publishingValue's next publish() makes visible (a relaxed store);
+ * - observe_after(publishingValue): any thread reads a value stored before
+ *   @p publishingValue's publish(), after an observe() of it (a relaxed
+ *   load).
+ * The publishing value is another variable, not a thread: it must belong to
+ * the same group (the type), and in Debug to the same permit (the same
+ * buffer).
  *
  * In Release it is exactly a std::atomic<T>.
  */
@@ -128,7 +131,8 @@ public:
     TCrossThreadHeldValue(const TCrossThreadHeldValue&) = delete;
     TCrossThreadHeldValue& operator=(const TCrossThreadHeldValue&) = delete;
 
-    /// The writer: makes @p value visible, with all it wrote before it.
+    /// The writer: makes @p value visible, with all it wrote before it. It
+    /// wakes nobody: whoever looks sees it.
     void publish(T value) T_REALTIME_SAFE
     {
         assert_writer();
@@ -139,28 +143,28 @@ public:
     T observe() const T_REALTIME_SAFE { return m_value.load(std::memory_order_acquire); }
 
     /// The writer: its own last value.
-    T own() const T_REALTIME_SAFE
+    T my_value() const T_REALTIME_SAFE
     {
         assert_writer();
         return m_value.load(std::memory_order_relaxed);
     }
 
-    /// The writer: stores @p value without publishing it; @p partner's next
-    /// publish() publishes it.
+    /// The writer: stores @p value without publishing it; @p publishingValue's
+    /// next publish() publishes it.
     template <class U>
-    void stage(T value, [[maybe_unused]] const TCrossThreadHeldValue<U, Group>& partner) T_REALTIME_SAFE
+    void store_before([[maybe_unused]] const TCrossThreadHeldValue<U, Group>& publishingValue, T value) T_REALTIME_SAFE
     {
         assert_writer();
-        assert(partner.m_permit == m_permit && "the partner belongs to the same permit");
+        assert(publishingValue.m_permit == m_permit && "the publishing value belongs to the same permit");
         m_value.store(value, std::memory_order_relaxed);
     }
 
-    /// Any thread: the value, read after an observe() of @p partner, which
-    /// the writer published after it.
+    /// Any thread: the value, read after an observe() of @p publishingValue,
+    /// which the writer published after storing this one.
     template <class U>
-    T observe_via([[maybe_unused]] const TCrossThreadHeldValue<U, Group>& partner) const T_REALTIME_SAFE
+    T observe_after([[maybe_unused]] const TCrossThreadHeldValue<U, Group>& publishingValue) const T_REALTIME_SAFE
     {
-        assert(partner.m_permit == m_permit && "the partner belongs to the same permit");
+        assert(publishingValue.m_permit == m_permit && "the publishing value belongs to the same permit");
         return m_value.load(std::memory_order_relaxed);
     }
 

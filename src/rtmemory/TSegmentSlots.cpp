@@ -80,10 +80,10 @@ void TSegmentSlots::begin_fill(segment_position_t segment) T_REALTIME_SAFE
     assert(segment != NoSegment);
     // One filler: its own load and a store do what an exchange would. The
     // role does not catch a second begin_fill() on the same thread: the assert does
-    assert(m_filling.own() == NoSegment && "one fill at a time");
+    assert(m_filling.my_value() == NoSegment && "one fill at a time");
     m_filling.publish(segment);
     SegmentNumber& slot = m_slotSegment[slot_of(segment)];
-    if (slot.own() != NoSegment) {
+    if (slot.my_value() != NoSegment) {
         slot.publish(NoSegment);
     }
 }
@@ -91,13 +91,13 @@ void TSegmentSlots::begin_fill(segment_position_t segment) T_REALTIME_SAFE
 audio_sample_t* TSegmentSlots::fill_samples(segment_position_t segment, std::uint32_t channel) T_REALTIME_SAFE
 {
     assert(channel < m_channelSamples.size());
-    assert(m_filling.own() == segment && "samples of a segment not being filled");
+    assert(m_filling.my_value() == segment && "samples of a segment not being filled");
     return m_channelSamples[channel] + slot_of(segment) * SegmentFrames;
 }
 
 void TSegmentSlots::zero_frames(segment_position_t segment, nframes_t from, nframes_t to) T_REALTIME_SAFE
 {
-    assert(m_filling.own() == segment && "zeros in a segment not being filled");
+    assert(m_filling.my_value() == segment && "zeros in a segment not being filled");
     assert(from <= to && to <= SegmentFrames);
     const std::size_t first = slot_of(segment) * SegmentFrames + from;
     for (audio_sample_t* samples : m_channelSamples) {
@@ -107,17 +107,17 @@ void TSegmentSlots::zero_frames(segment_position_t segment, nframes_t from, nfra
 
 void TSegmentSlots::end_fill(segment_position_t segment, ValidFrames valid) T_REALTIME_SAFE
 {
-    assert(m_filling.own() == segment && "the end of a fill not begun");
+    assert(m_filling.my_value() == segment && "the end of a fill not begun");
     assert(valid.from <= valid.to && valid.to <= SegmentFrames);
     // The valid frames before the number: a reader that finds the number sees them
-    m_slotValid[slot_of(segment)].stage(std::uint32_t(valid.from) | (std::uint32_t(valid.to) << 16), m_slotSegment[slot_of(segment)]);
+    m_slotValid[slot_of(segment)].store_before(m_slotSegment[slot_of(segment)], std::uint32_t(valid.from) | (std::uint32_t(valid.to) << 16));
     m_slotSegment[slot_of(segment)].publish(segment);
     m_filling.publish(NoSegment);
 }
 
 void TSegmentSlots::cancel_fill(segment_position_t segment) T_REALTIME_SAFE
 {
-    assert(m_filling.own() == segment && "a cancel of a fill not begun");
+    assert(m_filling.my_value() == segment && "a cancel of a fill not begun");
     (void)segment;
     m_filling.publish(NoSegment);
 }

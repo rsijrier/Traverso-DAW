@@ -31,8 +31,8 @@ std::unique_ptr<TRandomAccessBuffer> TRandomAccessBuffer::make(TLockedMemoryPool
 
 TRandomAccessBuffer::TRandomAccessBuffer(TLockedMemoryPool& pool, std::vector<TLockedMemoryPool::Buffer> buffers,
                                          std::uint32_t segmentsAhead, std::uint32_t segmentsBehind, Roles roles)
-    : m_fillerPermit(TThreadRole::Io, roles.filler)
-    , m_readerPermit(TThreadRole::Io, roles.reader)
+    : m_fillerPermit(TThreadRole::IO, roles.filler)
+    , m_readerPermit(TThreadRole::IO, roles.reader)
     , m_slots(pool, std::move(buffers), segmentsAhead + segmentsBehind, m_fillerPermit)
     , m_segmentsAhead(segmentsAhead)
     , m_segmentsBehind(segmentsBehind)
@@ -63,7 +63,7 @@ segment_position_t TRandomAccessBuffer::lowest_readable_segment(segment_position
 
 segment_position_t TRandomAccessBuffer::raise_read_segment(frame_position_t frame) T_REALTIME_SAFE
 {
-    segment_position_t readSegment = m_readSegment.own();
+    segment_position_t readSegment = m_readSegment.my_value();
     if (segment_of(frame) > readSegment) {
         readSegment = segment_of(frame);
         m_readSegment.publish(readSegment);
@@ -76,13 +76,13 @@ bool TRandomAccessBuffer::within_reach(frame_position_t frame, nframes_t frameCo
     if (frameCount == 0) {
         return true;
     }
-    const segment_position_t from = std::max(m_readSegment.own(), segment_of(frame));
+    const segment_position_t from = std::max(m_readSegment.my_value(), segment_of(frame));
     return segment_of(frame + frame_position_t(frameCount) - 1) < from + m_segmentsAhead;
 }
 
 void TRandomAccessBuffer::raise_progress(segment_position_t segment) T_REALTIME_SAFE
 {
-    if (segment > m_fillProgress.own()) {
+    if (segment > m_fillProgress.my_value()) {
         m_fillProgress.publish(segment);
     }
 }
@@ -103,7 +103,7 @@ TRandomAccessBuffer::ReadResult TRandomAccessBuffer::read(frame_position_t frame
     const segment_position_t progress = m_fillProgress.observe();
     // Stored before the progress (end_at() with no fill going on): frames
     // past it are zeros, not counted
-    const frame_position_t endFrame = m_endFrame.observe_via(m_fillProgress);
+    const frame_position_t endFrame = m_endFrame.observe_after(m_fillProgress);
     // The read segment before any copy: the filler empties only segments left behind it
     const segment_position_t readSegment = raise_read_segment(frame);
 
@@ -131,7 +131,7 @@ TRandomAccessBuffer::ReadResult TRandomAccessBuffer::read(frame_position_t frame
             // The end again after the segment's number: end_at() with a fill
             // going on stored it before, so the tail of the last segment is
             // not counted
-            const nframes_t countTo = counted_to(endFrame != NoEnd ? endFrame : m_endFrame.observe_via(m_slots.segment_number_of(segment)));
+            const nframes_t countTo = counted_to(endFrame != NoEnd ? endFrame : m_endFrame.observe_after(m_slots.segment_number_of(segment)));
             // Zeros the filler wrote around a cut are missing frames too
             const TSegmentSlots::ValidFrames valid = m_slots.valid_frames(segment);
             const nframes_t validFrom = std::clamp(valid.from, offset, countTo);
@@ -201,7 +201,7 @@ void TRandomAccessBuffer::start_at(frame_position_t frame, frame_position_t endF
 std::optional<segment_position_t> TRandomAccessBuffer::next_segment_to_fill() const T_REALTIME_SAFE
 {
     const segment_position_t readSegment = m_readSegment.observe();
-    const segment_position_t from = std::max(readSegment, m_fillProgress.own());
+    const segment_position_t from = std::max(readSegment, m_fillProgress.my_value());
     const segment_position_t end = std::min(readSegment + m_segmentsAhead, end_segment());
     for (segment_position_t segment = from; segment < end; ++segment) {
         const segment_position_t held = m_slots.segment_in_slot_of(segment);
@@ -225,7 +225,7 @@ void TRandomAccessBuffer::begin_fill(segment_position_t segment, nframes_t first
     const segment_position_t readSegment = m_readSegment.observe();
     // Forward only (the progress starts at the start segment): a segment
     // taken before a start_at() is not begun after it
-    assert(segment >= m_fillProgress.own());
+    assert(segment >= m_fillProgress.my_value());
     assert(segment < readSegment + m_segmentsAhead && segment < end_segment());
     assert(firstFrame < SegmentFrames);
     const segment_position_t held = m_slots.segment_in_slot_of(segment);
@@ -243,7 +243,7 @@ void TRandomAccessBuffer::end_fill(segment_position_t segment, nframes_t filledF
 {
     assert(filledFrames >= m_fillFrom && filledFrames <= SegmentFrames);
     // A known end: the valid frames stop at it, so the tail is zeros
-    assert(m_endFrame.own() == NoEnd || at_segment_start(segment) + frame_position_t(filledFrames) <= m_endFrame.own());
+    assert(m_endFrame.my_value() == NoEnd || at_segment_start(segment) + frame_position_t(filledFrames) <= m_endFrame.my_value());
     if (filledFrames < SegmentFrames) {
         m_slots.zero_frames(segment, filledFrames, SegmentFrames);
     }
@@ -266,7 +266,7 @@ void TRandomAccessBuffer::skip_to(segment_position_t segment) T_REALTIME_SAFE
 
 void TRandomAccessBuffer::end_at(frame_position_t endFrame) T_REALTIME_SAFE
 {
-    assert(m_endFrame.own() == NoEnd && "the end is set once");
+    assert(m_endFrame.my_value() == NoEnd && "the end is set once");
     assert(endFrame >= 0);
     const segment_position_t filling = m_slots.filling_segment();
     if (filling != NoSegment) {
@@ -275,16 +275,16 @@ void TRandomAccessBuffer::end_at(frame_position_t endFrame) T_REALTIME_SAFE
         const frame_position_t filled = endFrame - at_segment_start(filling);
         assert(filled >= frame_position_t(m_fillFrom) && filled <= frame_position_t(SegmentFrames)
                && "the end lies in the fill going on");
-        // The end rides on the segment's number, which end_fill() publishes:
+        // The end is stored before the segment's number, which end_fill() publishes:
         // a reader that finds the segment whole knows the end
-        m_endFrame.stage(endFrame, m_slots.segment_number_of(filling));
+        m_endFrame.store_before(m_slots.segment_number_of(filling), endFrame);
         end_fill(filling, nframes_t(filled));
         return;
     }
     // No fill going on. The end's segment is at or above the progress:
     // nothing in it was ended, given up or skipped past, so no reader can
     // have taken it with no end known
-    assert(segment_of(endFrame) >= m_fillProgress.own());
+    assert(segment_of(endFrame) >= m_fillProgress.my_value());
     m_endFrame.publish(endFrame);
     // After the end: a reader that sees the progress raised sees the end. On
     // a segment's edge the progress does not move; the edge's segment then

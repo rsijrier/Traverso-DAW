@@ -272,12 +272,12 @@ private:
     /// One past the last segment that holds frames before @p endFrame.
     static segment_position_t end_segment_of(frame_position_t endFrame) T_REALTIME_SAFE;
     /// One past the end's segment, for the filler: its own end.
-    segment_position_t end_segment() const T_REALTIME_SAFE { return end_segment_of(m_endFrame.own()); }
+    segment_position_t end_segment() const T_REALTIME_SAFE { return end_segment_of(m_endFrame.my_value()); }
     /// One past the end's segment, for any other thread, after it observed
-    /// the progress (the end rides on it).
+    /// the progress (the end is stored before the progress's publish()).
     segment_position_t end_segment_after_progress() const T_REALTIME_SAFE
     {
-        return end_segment_of(m_endFrame.observe_via(m_fillProgress));
+        return end_segment_of(m_endFrame.observe_after(m_fillProgress));
     }
     /// Whether @p segment lies below the segments kept behind @p readSegment.
     bool left_behind(segment_position_t segment, segment_position_t readSegment) const T_REALTIME_SAFE
@@ -329,7 +329,7 @@ private:
     /// Who reads: the reader (lowest_readable_segment()).
     /// Guarantees: no segment below it is readable since start_at(): a read
     ///   there needs a new start (NeedsStart).
-    TCrossThreadValue<segment_position_t, TThreadRole::Io> m_startSegment{0};
+    TCrossThreadValue<segment_position_t, TThreadRole::IO> m_startSegment{0};
 
     /// The filler's progress: one past the last segment whose fill it
     /// ended, gave up or skipped; it only grows.
@@ -357,10 +357,10 @@ private:
     ///   segments_filled_ahead(); the filler its own (end_segment(), in
     ///   next_segment_to_fill()).
     /// Guarantees: frames at or past the end are zeros, not counted.
-    /// Rides on the progress: written before its publish() (end_at() with no
-    ///   fill going on), read after its observe() (read(), has_frames()).
-    /// Rides on the last segment's number: written before its publish()
-    ///   (end_at() with a fill going on, then end_fill()), read after its
+    /// Stored before the progress's publish() (end_at() with no
+    ///   fill going on), observed after its observe() (read(), has_frames()).
+    /// Stored before the last segment's number's publish()
+    ///   (end_at() with a fill going on, then end_fill()), observed after its
     ///   observe() (read(), when it finds the segment whole).
     TCrossThreadHeldValue<frame_position_t, TRABFillerWrites> m_endFrame{m_fillerPermit, NoEnd};
 };
