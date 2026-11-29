@@ -19,9 +19,15 @@
  *   writer wrote before it (an acquire load);
  * - own(): the writer reads its own last value (a relaxed load);
  * - add(): the writer adds to a counter (a relaxed fetch_add); observers
- *   see the sum, without order towards other data.
+ *   see the sum, without order towards other data;
+ * - stage(v, partner): the writer stores a value that rides on @p partner:
+ *   the partner's next publish() makes it visible (a relaxed store);
+ * - observe_via(partner): any thread reads a value that rides on
+ *   @p partner, after an observe() of the partner (a relaxed load).
+ * The partner verbs compile only for a partner with the same writer role:
+ * a value rides on what its own writer publishes.
  *
- * The writer's role is part of the type. publish(), own() and add() assert
+ * The writer's role is part of the type. publish(), own(), add() and stage() assert
  * it in Debug (TThreadRole.h): that catches the real race, a relaxed own()
  * or a writer on a thread of another role. It checks a role, not one thread:
  * io is its scheduler thread and every worker of its pool, so two io threads
@@ -65,6 +71,25 @@ public:
     {
         T_ASSERT_THREAD_ROLE(Writer);
         return m_value.fetch_add(amount, std::memory_order_relaxed);
+    }
+
+    /// The writer: stores @p value without publishing it; @p partner's next
+    /// publish() publishes it. The partner has the same writer (the type).
+    template <class U>
+    void stage(T value, const TCrossThreadValue<U, Writer>& partner) T_REALTIME_SAFE
+    {
+        (void)partner;
+        T_ASSERT_THREAD_ROLE(Writer);
+        m_value.store(value, std::memory_order_relaxed);
+    }
+
+    /// Any thread: the value, read after an observe() of @p partner, which
+    /// the writer published after it.
+    template <class U>
+    T observe_via(const TCrossThreadValue<U, Writer>& partner) const T_REALTIME_SAFE
+    {
+        (void)partner;
+        return m_value.load(std::memory_order_relaxed);
     }
 
 private:

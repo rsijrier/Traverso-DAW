@@ -30,6 +30,9 @@
 // - The writer: the audio thread fills, io reads to the file; io stalls for
 //   longer than the segments ahead and catches up; the file is checked
 //   frame by frame.
+// - The write permits (Debug): a filler call on the reader's role, the
+//   owner writing after the handover and a start from another role assert;
+//   each role on its side does not.
 // - The stop (end_at(), one call that picks by the buffer's state): with a
 //   fill going on inside its segment (also with io reading right at the
 //   stop), on the segment's start and end edges, and in a fill resumed after
@@ -37,6 +40,7 @@
 
 #include "TRandomAccessBuffer.h"
 #include "TSegmentSlots.h"
+#include "TThreadRole.h"
 
 #include <algorithm>
 #include <atomic>
@@ -61,6 +65,14 @@ static void check(bool ok, const char* what)
 
 using Rab = TRandomAccessBuffer;
 using Outcome = TRandomAccessBuffer::Outcome;
+
+// The roles of a buffer's sides (the owner is io). The tests on one thread
+// run every role on the main thread, which has the role io
+static constexpr Rab::Roles OneThread{.filler = TThreadRole::Io, .reader = TThreadRole::Io};
+// The reader stream: io fills, the audio thread reads
+static constexpr Rab::Roles ReaderStreamRoles{.filler = TThreadRole::Io, .reader = TThreadRole::Rt};
+// The writer: the audio thread fills, io reads
+static constexpr Rab::Roles WriterRoles{.filler = TThreadRole::Rt, .reader = TThreadRole::Io};
 
 static constexpr std::uint32_t Ahead = 20;
 static constexpr std::uint32_t Behind = 12;
@@ -155,7 +167,8 @@ static void test_segment_slots()
     std::optional<std::vector<TLockedMemoryPool::Buffer>> buffers = TSegmentSlots::take_buffers(pool, 2, slots);
     check(buffers && buffers->size() == 2 && pool.buffers_in_use() == 2, "storage: two buffers taken");
     {
-        TSegmentSlots storage(pool, *buffers, slots);
+        TSegmentSlots::FillerPermit fillerPermit(TThreadRole::Io, TThreadRole::Io);
+        TSegmentSlots storage(pool, *buffers, slots, fillerPermit);
         check(storage.channels() == 2 && storage.slot_count() == slots, "storage: two channels, 32 slots");
         check(storage.slot_of(100) == 100 % slots, "storage: segment k in slot k mod N");
         check(!storage.holds(0) && storage.segment_in_slot_of(0) == TSegmentSlots::NoSegment, "storage: every slot empty at making");
@@ -188,8 +201,8 @@ static void test_making()
 {
     TLockedMemoryPool pool;
     {
-        std::unique_ptr<Rab> stereo = Rab::make(pool, 2, Ahead, Behind);
-        std::unique_ptr<Rab> mono = Rab::make(pool, 1, Ahead, Behind);
+        std::unique_ptr<Rab> stereo = Rab::make(pool, 2, Ahead, Behind, OneThread);
+        std::unique_ptr<Rab> mono = Rab::make(pool, 1, Ahead, Behind, OneThread);
         check(stereo && mono && stereo->channels() == 2 && mono->channels() == 1, "making: a stereo and a mono buffer");
         check(pool.buffers_in_use() == 3, "making: one pool buffer per channel");
         check(stereo->segments_ahead() == Ahead && stereo->segments_behind() == Behind, "making: the shape asked for");
@@ -207,7 +220,7 @@ static void test_making()
     {
         std::vector<std::unique_ptr<Rab>> rabs;
         for (int i = 0; i < 12; ++i) {
-            rabs.push_back(Rab::make(fresh, 2, Ahead, Behind));
+            rabs.push_back(Rab::make(fresh, 2, Ahead, Behind, OneThread));
         }
         check(fresh.regions() == 4 && fresh.buffers_in_use() == 24, "making: 12 stereo streams fit what pool_need() reserved, no new region");
     }
@@ -217,7 +230,7 @@ static void test_making()
 static void test_fill_and_read()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, OneThread);
     const frame_position_t end = at_segment(400);
     start(*rab, 0, end);
     check(rab->segments_filled_ahead() == 0, "fill: nothing filled after the start");
@@ -265,7 +278,7 @@ static void test_fill_and_read()
 static void test_segment_passed_while_filled()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, OneThread);
     start(*rab, 0, at_segment(400));
     fill_ahead(*rab);
     Read ahead(*rab, at_segment(5), 64);
@@ -295,7 +308,7 @@ static void test_segment_passed_while_filled()
 static void test_missing()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, OneThread);
     start(*rab, 0, at_segment(400));
     for (segment_position_t segment = 0; segment < 5; ++segment) {
         fill(*rab, segment);
@@ -324,7 +337,7 @@ static void test_missing()
 static void test_zeros_around_a_cut()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, OneThread);
     start(*rab, 0, at_segment(400));
     // Segments 0 to 31 fill every slot; reading at 32 leaves 0 to 19 behind
     for (segment_position_t segment = 0; segment < 20; ++segment) {
@@ -366,7 +379,7 @@ static void test_zeros_around_a_cut()
 static void test_end_set_later()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, OneThread);
     start(*rab, 0);
     check(rab->end_frame() == Rab::NoEnd, "end: no end at a start without one");
     for (segment_position_t segment = 0; segment < 5; ++segment) {
@@ -407,7 +420,7 @@ static void test_stop_branches()
     // The end on the segment's end edge: the segment is whole, nothing missing
     {
         TLockedMemoryPool pool;
-        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, OneThread);
         start(*rab, 0);
         fill(*rab, 0);
         rab->begin_fill(1);
@@ -425,7 +438,7 @@ static void test_stop_branches()
     // The end on the segment's start edge: nothing of it filled, past the end
     {
         TLockedMemoryPool pool;
-        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, OneThread);
         start(*rab, 0);
         fill(*rab, 0);
         rab->begin_fill(1);
@@ -439,7 +452,7 @@ static void test_stop_branches()
     // A fill resumed inside a segment after a drop, then the stop in it
     {
         TLockedMemoryPool pool;
-        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, OneThread);
         start(*rab, 0);
         fill(*rab, 0);
         rab->begin_fill(1, 500);
@@ -464,7 +477,7 @@ static void test_stop_branches()
 static void test_stop_on_an_edge()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, OneThread);
     start(*rab, 0);
     for (segment_position_t segment = 0; segment < 4; ++segment) {
         fill(*rab, segment);
@@ -491,7 +504,7 @@ static void test_stop_on_an_edge()
 static void test_stop_after_a_drop()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, OneThread);
     start(*rab, 0);
     for (segment_position_t segment = 0; segment < 3; ++segment) {
         fill(*rab, segment);
@@ -510,7 +523,7 @@ static void test_stop_after_a_drop()
 static void test_start_at()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, OneThread);
     const frame_position_t end = at_segment(400);
 
     // A start in the middle: its segment is the lowest readable one
@@ -539,7 +552,7 @@ static void test_start_at()
 static void test_slots_reused()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, OneThread);
     start(*rab, 0, at_segment(400));
     // Play on for ten times the slots: every slot holds many segments in turn
     bool right = true;
@@ -554,7 +567,7 @@ static void test_slots_reused()
 static void test_has_frames()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, OneThread);
     start(*rab, at_segment(20), at_segment(400));
     for (segment_position_t segment = 20; segment < 25; ++segment) {
         fill(*rab, segment);
@@ -596,9 +609,21 @@ static void test_debug_checks()
         waitpid(child, &status, 0);
         return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
     };
+    // The child ran to its end and exited with 0: no abort, no other signal
+    auto exits_cleanly = [](auto&& body) {
+        std::fflush(stdout);
+        pid_t child = fork();
+        if (child == 0) {
+            body();
+            _exit(0);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    };
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind, OneThread);
               rab->start_at(0, at_segment(100));
               rab->begin_fill(0);
               rab->begin_fill(1);
@@ -606,7 +631,7 @@ static void test_debug_checks()
           "debug: two fills at once assert");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind, OneThread);
               rab->start_at(0, at_segment(100));
               rab->begin_fill(4);
               rab->end_fill(5);
@@ -614,7 +639,7 @@ static void test_debug_checks()
           "debug: ending a fill of another segment asserts");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind, OneThread);
               rab->start_at(0, at_segment(100));
               rab->begin_fill(0);
               rab->start_at(0, at_segment(100));
@@ -622,7 +647,7 @@ static void test_debug_checks()
           "debug: start_at() during a fill asserts");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind, OneThread);
               rab->start_at(0, at_segment(100));
               std::optional<segment_position_t> next = rab->next_segment_to_fill();
               rab->start_at(at_segment(10), at_segment(100));
@@ -631,7 +656,7 @@ static void test_debug_checks()
           "debug: a segment taken before a start and begun after it asserts");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind, OneThread);
               rab->start_at(0, at_segment(100));
               std::vector<audio_sample_t> out(Ahead * S + 1);
               audio_sample_t* destination[1] = {out.data()};
@@ -640,14 +665,14 @@ static void test_debug_checks()
           "debug: a read that ends past the segments io fills asserts");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, Ahead, Behind, OneThread);
               rab->start_at(at_segment(10), at_segment(100));
               (void)rab->has_frames(at_segment(10), Ahead * S + 1);
           }),
           "debug: has_frames() that ends past the segments io fills asserts");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, OneThread);
               rab->start_at(0);
               rab->begin_fill(0);
               rab->end_fill(0, 300);
@@ -656,7 +681,7 @@ static void test_debug_checks()
           "debug: a stop inside a segment already ended asserts (the stop ends the fill itself)");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, OneThread);
               rab->start_at(0);
               rab->begin_fill(0);
               rab->cancel_fill(0);
@@ -665,7 +690,7 @@ static void test_debug_checks()
           "debug: a stop inside a segment given up asserts");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, OneThread);
               rab->start_at(0);
               rab->begin_fill(0, 500);
               rab->end_at(300);
@@ -673,7 +698,7 @@ static void test_debug_checks()
           "debug: a stop before the first frame of the fill going on asserts");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, OneThread);
               rab->start_at(0);
               rab->begin_fill(0);
               rab->end_at(at_segment(1, 1));
@@ -681,12 +706,47 @@ static void test_debug_checks()
           "debug: a stop past the segment of the fill going on asserts");
     check(aborts([] {
               TLockedMemoryPool pool;
-              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, OneThread);
               rab->start_at(0);
               rab->end_at(at_segment(2));
               rab->end_at(at_segment(3));
           }),
           "debug: a second stop asserts (the end is set once)");
+    // The write permits (TCrossThreadHeldValue.h)
+    check(aborts([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, ReaderStreamRoles);
+              rab->start_at(0);
+              t_set_thread_role(TThreadRole::Rt);
+              rab->begin_fill(0);
+          }),
+          "permits: a filler call on the reader's role asserts");
+    check(aborts([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, WriterRoles);
+              rab->start_at(0);
+              rab->begin_fill(0);
+          }),
+          "permits: the owner writing the filler's values after the handover asserts");
+    check(aborts([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, ReaderStreamRoles);
+              rab->start_at(0);
+              t_set_thread_role(TThreadRole::Rt);
+              rab->start_at(at_segment(4));
+          }),
+          "permits: a start from another role than the owner's asserts");
+    check(exits_cleanly([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, WriterRoles);
+              rab->start_at(0);
+              t_set_thread_role(TThreadRole::Rt);
+              rab->begin_fill(0);
+              rab->end_fill(0);
+              t_set_thread_role(TThreadRole::Io);
+              rab->start_at(at_segment(4));
+          }),
+          "permits: each role on its side, and the owner after it, do not assert");
 #endif
 }
 
@@ -709,12 +769,13 @@ static void test_stop_race()
     long falseMissing = 0, wrongLength = 0;
     constexpr int Stops = 2000;
     for (int stop = 0; stop < Stops; ++stop) {
-        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, WriterRoles);
         rab->start_at(0);
         const frame_position_t take = at_segment(2, 1 + nframes_t(random() % (S - 1)));
         std::atomic<bool> go{false};
         std::atomic<bool> lastRead{false};
         std::thread filler([&] {
+            t_set_thread_role(TThreadRole::Rt);
             for (segment_position_t segment = 0; segment < 2; ++segment) {
                 fill(*rab, segment);
             }
@@ -783,7 +844,7 @@ static void test_stop_race()
 static void test_writer_catches_up()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, WriterRoles);
     rab->start_at(0);
     const frame_position_t take = at_segment(400, 777);
     std::vector<std::uint8_t> dropped(std::size_t(take), 0);
@@ -797,6 +858,7 @@ static void test_writer_catches_up()
     bool readPastTheTake = false;
 
     std::thread filler([&] {
+        t_set_thread_role(TThreadRole::Rt);
         std::mt19937 random(5);
         frame_position_t position = 0;
         std::optional<segment_position_t> filling;
@@ -846,6 +908,7 @@ static void test_writer_catches_up()
     });
 
     std::thread reader([&] {
+        t_set_thread_role(TThreadRole::Io);
         const segment_position_t stalls[] = {40, 150, 300};
         segment_position_t segment = 0;
         while (true) {
@@ -920,7 +983,9 @@ static void test_writer_catches_up()
 static void test_two_threads()
 {
     TLockedMemoryPool pool;
-    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind);
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, Ahead, Behind, ReaderStreamRoles);
+    // This thread is the audio thread here: it reads
+    t_set_thread_role(TThreadRole::Rt);
     const frame_position_t end = frame_position_t(1) << 20;
     constexpr long Reads = 20000;
 
@@ -931,6 +996,7 @@ static void test_two_threads()
     std::atomic<long> readsDone{0};
 
     std::thread io([&] {
+        t_set_thread_role(TThreadRole::Io);
         std::mt19937 random(7);
         std::uint64_t seen = 0;
         long pauseUntil = 0;
@@ -1058,6 +1124,7 @@ static void test_two_threads()
     }
     done.store(true);
     io.join();
+    t_set_thread_role(TThreadRole::Io);
     std::printf("two threads: %ld complete, %ld late, %ld starts, %ld starts before an answer, %ld reads back, %ld wrong\n",
                 complete, late, starts, startsBeforeAnswer, readBack, wrong);
     check(wrong == 0, "two threads: every sample its frame's and its start's, zeros only where late or missing");
@@ -1067,6 +1134,8 @@ static void test_two_threads()
 
 int main()
 {
+    // The owner is io; the tests on one thread run every role here
+    t_set_thread_role(TThreadRole::Io);
     test_segment_slots();
     test_making();
     test_fill_and_read();

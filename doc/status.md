@@ -2627,6 +2627,16 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     full ctest and again when rerun alone; the test and the code under it
     are as on `audio-recorder` at 6c38fb24. Output:
     `~/Development/Traverso/builds/poc-atomic-add-rtsan.night-2026-11-19.ctest.FAILED-keep.log`.
+  - Seen again on `phase-b/rab-cross-thread` (2026-11-29, step 9g): the
+    same mechanism in `random_access_buffer` and `cross_thread_value`, for
+    every death test of a real-time-safe call (the RAB's debug checks, the
+    role and permit asserts). Every RTSan report there is an assert's
+    allocation (`__assert_fail` -> `__dcigettext` -> `malloc`); at 891071a0,
+    before the conversion, the same tests fail the same way (13 checks;
+    the 10 more after it are 9g's new death tests). GCC Release, Clang
+    Debug and TSan pass them. Output:
+    `~/Development/Traverso/dev-lab/test-results/9g-rtsan-ctest-FAILED-2026-11-29.log`,
+    `9g-before-rtsan-891071a0-FAILED.log` beside it.
   - Proposal, to decide: the child runs without RTSan's halt
     (`RTSAN_OPTIONS=halt_on_error=false` for the child, so the assert's
     abort ends it), or the check accepts RTSan's exit as "it stopped".

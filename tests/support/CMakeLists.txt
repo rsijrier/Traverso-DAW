@@ -60,3 +60,23 @@ endif()
 # more than the ceiling in the script (they may only go down)
 add_test(NAME cross_thread_unresolved_count
     COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cross_thread_unresolved.cmake)
+
+# The partner verbs compile only for a partner with the same writer
+# (TCrossThreadValue.h, TCrossThreadHeldValue.h): ctest builds the check
+# once as it must compile, and four times as it must not, each failing on its
+# partner call (observe_via() or stage(), another group or another role). Not
+# part of the normal build; one at a time (they build in one tree). Qt6::Core
+# for TPlatform.h
+foreach(variant OK OBSERVE_OTHER_GROUP STAGE_OTHER_GROUP OBSERVE_OTHER_ROLE STAGE_OTHER_ROLE)
+    string(TOLOWER ${variant} name)
+    add_executable(traverso_compile_check_partner_${name} EXCLUDE_FROM_ALL compile_check_partner.cpp)
+    target_link_libraries(traverso_compile_check_partner_${name} PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+    target_compile_definitions(traverso_compile_check_partner_${name} PRIVATE PARTNER_${variant})
+    add_test(NAME cross_thread_partner_${name}
+        COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target traverso_compile_check_partner_${name})
+    set_tests_properties(cross_thread_partner_${name} PROPERTIES RESOURCE_LOCK compile_check_partner)
+    if(NOT variant STREQUAL "OK")
+        set_tests_properties(cross_thread_partner_${name} PROPERTIES
+            PASS_REGULAR_EXPRESSION "no matching member function for call to '(observe_via|stage)'|no matching function for call to .*(observe_via|stage)")
+    endif()
+endforeach()
