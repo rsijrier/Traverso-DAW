@@ -42,3 +42,13 @@ endif()
 # of ctest. Build it in Release.
 add_executable(traverso_peak_measure EXCLUDE_FROM_ALL measure_peaks.cpp)
 target_link_libraries(traverso_peak_measure PRIVATE traverso_compiler_settings traversowaveform traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
+
+# Headless test of a peak build whose io goes first: a scheduler destroyed
+# with a build waiting and with one running, the build handed back on the
+# GUI thread after io's threads ended
+add_executable(traverso_peak_build_end_test test_peak_build_end.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TPeakBuildService.h ${CMAKE_SOURCE_DIR}/src/core/TPeakBuildService.cpp)
+get_target_property(TRAVERSO_CORE_INCLUDES traversocore INCLUDE_DIRECTORIES)
+target_include_directories(traverso_peak_build_end_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+target_link_libraries(traverso_peak_build_end_test PRIVATE traverso_compiler_settings traverso_test_common traversoioscheduler traversoaudioruntime traversowaveform traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
+add_test(NAME peak_build_end COMMAND traverso_peak_build_end_test)

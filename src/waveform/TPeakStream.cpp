@@ -237,7 +237,7 @@ bool TPeakStream::write_records()
         return fail(m_file.errorString());   // nothing written from here on
     }
     m_records.clear();
-    m_writtenFrames.store(m_frames - m_blockFill, std::memory_order_release);
+    m_writtenFrames.store_release(m_frames - m_blockFill);
     return true;
 }
 
@@ -315,7 +315,7 @@ bool TPeakStream::post_process()
 #endif
         return failed(QStringLiteral("cannot rename the part file: %1").arg(error));
     }
-    m_published.store(true, std::memory_order_release);
+    m_published.store_release(true);
     return false;
 }
 

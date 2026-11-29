@@ -75,6 +75,23 @@ A buffer of one stream's audio around a read position, built from the contracts 
   1. The route by which a failed lock (`RLIMIT_MEMLOCK`) is told to the user (T152, open).
   2. Giving memory back: when free regions go back to the system, and up to which need (T152, open).
 
+### Step 9f. Thread roles and cross-thread values
+
+(9e was the scrubbing plan, set aside: decision row of 2026-11-28.)
+
+- **What (Remon, 2026-11-28):**
+  - a thread-local role in support (rt, io, gui), set by each thread at its start, checked in Debug only;
+  - `TCrossThreadValue<T, TThreadRole writer>` in support: a value with one writer that other threads observe, with `publish()` (store release), `observe()` (load acquire), `own()` (relaxed load by the writer) and `add()` (relaxed fetch_add, integral `T` only);
+  - `publish()`, `own()` and `add()` assert the writer's role in Debug; no exchange in this type;
+  - no `memory_order` outside it in new code.
+- **Order:**
+  1. both APIs shown to Remon with a filled-in example, before building (done: `doc/design/cross-thread-values.md`, approved 2026-11-28);
+  2. built with headless tests (the role asserts fire on the wrong thread in Debug);
+  3. a small refactor of domain code only: every raw atomic store, load or fetch_add with a memory order in core and waveform moves to `TCrossThreadValue`, behaviour unchanged. First the list of every use with file:line and its meaning; a use that fits none goes to Remon;
+  4. its own commit, and Fable reviews the diff on intent (each conversion keeps its ordering).
+- **Not in this step:** the building blocks (audioruntime, support, ioscheduler, rtmemory, the RAB). They are converted later, block by block (the findings list, §5).
+- **Step 10's classes** use `TCrossThreadValue`.
+
 ### Research for step 10. The streams as a forced composition
 
 The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, no code. Every question the design does not answer is written down, not decided.
@@ -138,6 +155,14 @@ Against the baseline before it.
 - **T134:** the transport location (the first rolling cycle after a seek starts at the published, old position) and the queued locate on `audio-recorder-queue`.
 - **The memory-path candidates C1–C6** of the evaluation.
 - **Moving today's `mlock()` users** (`TChannelBuffer`, `RingBufferNPT`) to the pool.
+
+**The end state for cross-thread access (Remon, 2026-11-28), on the findings list:**
+- every cross-thread variable goes through `TCrossThreadValue`, or a named form for an exchange or a handover, so cross-thread access is readable and asserted in Debug;
+- building blocks are not exempt in principle; they stay outside only where the vocabulary does not cover what they do:
+  - the RAB goes under it too: its single-writer fields (progress, end, stamps) with a writer role per instance (the filler is io for playback, the audio thread for record), and the read segment through a named handover form (the owner, then the reader after the acknowledge), to be designed;
+  - the queues (`TThreadQueue`, the messenger) stay outside until a named form for a claim (compare-exchange, several producers) exists;
+  - moodycamel (`cameron/`) stays outside: third-party code;
+- the rule as a check: a build or ctest step that fails when `memory_order_` appears outside an allow-list (`TCrossThreadValue` itself, the queues, the messenger, `cameron/`, until each is converted). The allow-list goes to Remon after 9f.
 
 ## 6. Measurements
 

@@ -588,7 +588,7 @@ int TSheet::process(TProcessContext &context) T_REALTIME_SAFE
 
     // Where this buffer starts and when its cycle began, for the GUI's
     // estimate of the position being heard
-    if (m_runStartPending.exchange(false, std::memory_order_relaxed)) {
+    if (m_runStartPending.exchange_relaxed(false)) {
         m_rtRunStart = m_transportLocation;
     }
     publish_transport_position(TTransportPosition{
@@ -930,7 +930,7 @@ void TSheet::seek_finished()
 // RT thread save function
 void TSheet::start_transport_rolling(bool realtime) T_REALTIME_SAFE
 {
-    m_runStartPending.store(true, std::memory_order_relaxed);
+    m_runStartPending.store_relaxed(true);
     set_transport_rolling_state(true);
     m_ioGroup.set_playing(true);
     TLOG_RT_I("transport", "rolling from {} universal frames", m_transportLocation.universal_frame());

@@ -9,6 +9,7 @@
 // a recording leaves no file. Peaks of an audio file through the reader and
 // its decoder (a scenario as the file) equal those of the same samples.
 
+#include "TThreadRole.h"
 #include "TPeakBuildTask.h"
 #include "TPeakFile.h"
 #include "TPeakPyramid.h"
@@ -444,6 +445,9 @@ static void test_audio_file_builds(const QTemporaryDir& dir, const QString& refe
 
 int main(int argc, char** argv)
 {
+    // This test runs the peak builds itself, as io does without a scheduler
+    // thread: its thread takes the role io (TThreadRole.h)
+    t_set_thread_role(TThreadRole::Io);
     const TestSeed seed(argc, argv, 20261018);
     s_random.seed(seed.seed());
     QTemporaryDir dir;

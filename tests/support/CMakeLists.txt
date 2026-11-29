@@ -45,3 +45,18 @@ add_test(NAME thread_queue COMMAND traverso_thread_queue_test)
 add_executable(traverso_thread_wake_test test_thread_wake.cpp)
 target_link_libraries(traverso_thread_wake_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME thread_wake COMMAND traverso_thread_wake_test)
+
+# Headless test of the thread role (TThreadRole.h) and TCrossThreadValue
+# (TCrossThreadValue.h): roles per thread, publish and observe across two
+# threads, own and add, and the role asserts in Debug. Linux only: the
+# assert cases use fork()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(traverso_cross_thread_value_test test_cross_thread_value.cpp)
+    target_link_libraries(traverso_cross_thread_value_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+    add_test(NAME cross_thread_value COMMAND traverso_cross_thread_value_test)
+endif()
+
+# The ratchet for TCrossThreadUnresolved: fails when its uses in src/ are
+# more than the ceiling in the script (they may only go down)
+add_test(NAME cross_thread_unresolved_count
+    COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cross_thread_unresolved.cmake)

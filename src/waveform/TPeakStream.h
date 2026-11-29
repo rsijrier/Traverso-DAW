@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "TCrossThreadUnresolved.h"
 #include "TPeakFile.h"
 #include "TPeakPyramid.h"
 
@@ -49,7 +50,7 @@ public:
     int channel_count() const { return m_channelCount; }
     const QString& peak_path() const { return m_peakPath; }
     // Any thread: the frames whose level-0 records are in the file
-    qint64 written_frames() const { return m_writtenFrames.load(std::memory_order_acquire); }
+    qint64 written_frames() const { return m_writtenFrames.load_acquire(); }
 
     // The writing thread. open() before the first append().
     TPeakFile::Status open(QString* error = nullptr);
@@ -62,7 +63,7 @@ public:
     // True while work remains (on Windows a rename that is refused is tried
     // again for a while); published() says then whether the file is in place.
     bool post_process();
-    bool published() const { return m_published.load(std::memory_order_acquire); }
+    bool published() const { return m_published.load_acquire(); }
     // Gives up the part file (a build that failed or was cancelled)
     void abandon();
     // Writing or post-processing failed: there will be no peak file
@@ -125,6 +126,7 @@ private:
     QElapsedTimer m_renaming;
 
     // Writer → readers: published after the records reached the file
-    std::atomic<qint64> m_writtenFrames{0};
-    std::atomic<bool> m_published{false};
+    // T225: one writer per instance, but io or a legacy copy or merge thread with no role
+    TCrossThreadUnresolved<qint64> m_writtenFrames{0};
+    TCrossThreadUnresolved<bool> m_published{false};
 };

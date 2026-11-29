@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "TCrossThreadUnresolved.h"
 #include "TPeakCache.h"
 
 #include "TLog.h"
@@ -26,7 +27,8 @@ struct TPeakCacheState
     bool created{false};
     qint64 limit{qint64(10240) << 20};
     QHash<QString, int> open;   // file name: how often open
-    std::atomic<bool> evicting{false};
+    // T224: a guard taken by whoever comes first, by an exchange
+    TCrossThreadUnresolved<bool> evicting{false};
 };
 
 static TPeakCacheState& cache_state()

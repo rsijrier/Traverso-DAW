@@ -184,7 +184,7 @@ nframes_t TBufferedAudioStreamWriter::ringbuffer_write(TProcessContext &context)
     // detached the recorder, so no write follows it. A write after it would
     // be lost without a word, and the take is deleted at the end set's reply
     // while the audio thread still writes into it
-    Q_ASSERT_X(m_isRecording.load(std::memory_order_relaxed), "TBufferedAudioStreamWriter::ringbuffer_write",
+    Q_ASSERT_X(m_isRecording.load_relaxed(), "TBufferedAudioStreamWriter::ringbuffer_write",
                "a write after the end of input");
     Q_ASSERT(m_rtBufferSlotsQueue);
     Q_ASSERT(m_freeBufferSlotsQueue);
@@ -245,7 +245,7 @@ void TBufferedAudioStreamWriter::process_realtime_buffers(TAudioBuffer &fileIOBu
     // The end is set by this step (step(), StepInfo::endOfInput), after the
     // audio thread let go of the recorder: what it put in is in the queue,
     // so this step writes it all before it finishes
-    const bool inputEnded = !m_isRecording.load(std::memory_order_relaxed);
+    const bool inputEnded = !m_isRecording.load_relaxed();
 
     // After a failed write nothing more goes to the file; the ring is still
     // emptied, so the recorder goes on until its take is ended
@@ -269,7 +269,7 @@ TIOStream::Progress TBufferedAudioStreamWriter::step(const StepInfo& info)
     // and the set reached this step through the scheduler's queues), so this
     // step writes it all, then finishes the file
     if (info.endOfInput) {
-        m_isRecording.store(false, std::memory_order_relaxed);
+        m_isRecording.store_relaxed(false);
     }
     Progress progress = TBufferedAudioStream::step(info);
     progress.finished = m_fileFinished;
@@ -306,7 +306,7 @@ void TBufferedAudioStreamWriter::set_process_peaks(bool process)
 
 void TBufferedAudioStreamWriter::start_recording()
 {
-    m_isRecording.store(true, std::memory_order_release);
+    m_isRecording.store_release(true);
     m_peaksAreRead = true;
 }
 
@@ -317,7 +317,7 @@ TBufferedAudioStreamStatus& TBufferedAudioStreamWriter::get_buffer_status()
     // 0: the state after the end of input, seen only inside the step that
     // carries it; the planner and the meter read the fill before that step
     // (disk_state()), while it still records
-    if (!m_isRecording.load(std::memory_order_acquire)) {
+    if (!m_isRecording.load_acquire()) {
         m_bufferstatus.set_fill_status(0);
     }
     m_bufferstatus.set_sync_status(TBufferedAudioStreamStatus::IN_SYNC);

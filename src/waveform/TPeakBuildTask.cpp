@@ -139,7 +139,7 @@ bool TPeakBuildTask::step()
     if (m_state != State::Waiting && m_state != State::Running) {
         return false;
     }
-    if (m_cancelled.load(std::memory_order_relaxed)) {
+    if (m_cancelled.observe()) {
         m_state = State::Cancelled;
         TLOG_D("peaks", "build of {} cancelled", peak_path().toStdString());
         m_stream->abandon();

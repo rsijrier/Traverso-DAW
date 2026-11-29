@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "TCrossThreadValue.h"
 #include "TPeakFile.h"
 #include "TPeakPyramid.h"
 #include "TPeakStream.h"
@@ -42,7 +43,7 @@ public:
  * about a second of the source, or post-processes a piece. The first step opens the source, so the decoder is opened on the
  * thread that builds. A reader of the stream sees the waveform grow. The
  * last step puts the file under its name. State, error and progress belong
- * to the thread that steps; cancel() may be called from any thread.
+ * to the thread that steps; cancel() is io's (the thread role io).
  */
 class TPeakBuildTask
 {
@@ -69,7 +70,7 @@ public:
     // One read of the source into the stream, or a piece of
     // post-processing; true while work remains
     bool step();
-    void cancel() { m_cancelled.store(true, std::memory_order_relaxed); }
+    void cancel() { m_cancelled.publish(true); }
 
     State state() const { return m_state; }
     const QString& error() const { return m_error; }
@@ -98,7 +99,9 @@ private:
     qint64 m_reportedFrames{0};
     qint64 m_position{0};
 
-    std::atomic<bool> m_cancelled{false};
+    // io's worker cancels (in the service's step(), when the future was
+    // cancelled) and observes it in step()
+    TCrossThreadValue<bool, TThreadRole::Io> m_cancelled{false};
     State m_state{State::Waiting};
     QString m_error;
     int m_progress{0};

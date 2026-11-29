@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #pragma once
 
+#include "TCrossThreadUnresolved.h"
 #include "TBufferedAudioStream.h"
 
 #include <atomic>
@@ -86,7 +87,8 @@ private:
     // the audio thread reads it for the precondition of ringbuffer_write().
     // An atomic: the writer's own state, later its state machine (writing,
     // finishing, closed)
-    std::atomic<bool> m_isRecording{false};
+    // T223: two writers (the GUI, io's step); the legacy writer goes in the switch
+    TCrossThreadUnresolved<bool> m_isRecording{false};
     // Set by its step at the first failed write; its steps report it
     // (Progress::writeFailed), the scheduler tells the owner once. After it
     // the writer writes nothing more to the file but still empties its
