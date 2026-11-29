@@ -13,10 +13,14 @@
 #include <QPromise>
 
 // A build (or a recording's post-processing) in DiskIO's idle time, one
-// step per round. The last step puts the file under its name. When the task
-// is over (or DiskIO goes first) DiskIO hands it back (retire()), on its own
-// thread or on the one that deletes it: the future finishes then, and a
-// waveform that opens the file finds it.
+// step per round. The last step puts the file under its name. DiskIO hands
+// the task back (retire()) on one of two routes, never while a step of it
+// runs (TIOIdleTask.h):
+// - when the task is over: on its scheduler thread, after the last step's
+//   report (TIOScheduler::take_reports());
+// - when DiskIO goes first: in ~TIOScheduler(), on the thread that deletes
+//   it, after its scheduler thread and its pool's threads have ended.
+// The future finishes then, and a waveform that opens the file finds it.
 class TPeakBuildJob final : public TIOIdleTask
 {
 public:
@@ -28,9 +32,12 @@ public:
     {
         const TPeakBuildTask::State state = m_task->state();
         if (state == TPeakBuildTask::State::Waiting || state == TPeakBuildTask::State::Running) {
-            // DiskIO went before the build ended (its sheet was deleted):
-            // cancelled, the waveform asks again
-            m_task->cancel();
+            // DiskIO went before the build ended (its sheet was deleted): the
+            // second route only, since a task that is over is no longer
+            // waiting or running. No step follows, so the task needs no
+            // cancel(); its unfinished part file goes with the stream
+            // (~TPeakStream()). The future is cancelled: the waveform asks
+            // again
             m_promise.future().cancel();
             m_promise.finish();
             return;

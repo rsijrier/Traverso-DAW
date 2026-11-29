@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "TCrossThreadValue.h"
 #include "TProcessContext.h"
 #include "TRealTime.h"
 #include "TRecordingLatency.h"
@@ -102,8 +103,8 @@ private:
     // The track's input at the start of the take (see create())
     AudioBus* const             m_inputBus;
     // Frames captured so far. The audio thread is its only writer; the GUI
-    // thread reads it for captured_length()
-    std::atomic<qint64>         m_captured{0};
+    // thread observes it for captured_length()
+    TCrossThreadValue<qint64, TThreadRole::Rt> m_captured{0};
     // Frames the writer drops at the start (the latency compensation)
     const qint64                m_compensation;
     // The device's rate, in which m_captured counts

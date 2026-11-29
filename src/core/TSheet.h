@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 
 #pragma once
 
+#include "TCrossThreadUnresolved.h"
 #include "TProcessContext.h"
 #include "TPeakBuildService.h"
 #include "TIOGroup.h"
@@ -203,7 +204,8 @@ private:
     std::atomic<bool>   m_transportStopRequested;
     // Set when the transport starts rolling, the audio thread takes the run
     // start location in its first cycle of the run
-    std::atomic<bool>   m_runStartPending{false};
+    // T224: a one-shot event taken by an exchange
+    TCrossThreadUnresolved<bool> m_runStartPending{false};
     TTimeRef            m_rtRunStart;
 
     inline void set_transport_locate_requested_state(bool transportLocate) {

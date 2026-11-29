@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 */
 
 #include "TIOScheduler.h"
+#include "TThreadRole.h"
 
 #include "TIOStream.h"
 #include "Debugger.h"
@@ -167,6 +168,7 @@ bool TIOScheduler::on_scheduler_thread() const
 void TIOScheduler::run()
 {
     TLog::name_thread("diskio");
+    t_set_thread_role(TThreadRole::Io);
 
     while (true) {
         // The wake: the audio thread's tick every cycle (also with the
@@ -772,6 +774,9 @@ void TIOScheduler::start_stream_step(StreamWork* work, bool idle, int plannedFil
     // work, stream: borrowed: m_streams keeps the StreamWork while its step
     // runs (inFlight), and a removal waits for the step
     QRunnable* step = QRunnable::create([this, work, stream, info, idle, plannedFill] {
+        // The pool's threads run only io's work; Qt has no hook at a pool
+        // thread's start, so each job sets the role (a thread_local store)
+        t_set_thread_role(TThreadRole::Io);
         s_handOverFence.load(std::memory_order_acquire);
         const trav_time_t start = TTimeRef::get_nanoseconds_since_epoch();
         // The fill to show: after a seek what the seek filled, otherwise
@@ -801,6 +806,7 @@ void TIOScheduler::start_task_step(TaskWork* task)
     ++m_runningIdle;
     TIOIdleTask* idleTask = task->task.get();
     QRunnable* step = QRunnable::create([this, task, idleTask] {
+        t_set_thread_role(TThreadRole::Io);
         s_handOverFence.load(std::memory_order_acquire);
         const trav_time_t start = TTimeRef::get_nanoseconds_since_epoch();
         Report done;

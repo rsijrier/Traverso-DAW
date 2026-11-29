@@ -3155,6 +3155,25 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - **Set aside:** scrubbing in place in the RAB (step 9e, a reader window
     with a reversal acknowledge), checked by Fable on 2026-11-28: three
     blockers, and new state on both threads.
+- **T222:** skipped: the number appears in an older commit message (eea918a1); not a task.
+- **T223 The legacy writer's `m_isRecording`: two writers** (Remon,
+  2026-11-28; step 9f). The GUI sets it in `start_recording()`
+  (`TBufferedAudioStreamWriter.cpp:309`), io's step clears it (`:272`); the
+  audio thread, io's step and the meter read it. It fits no
+  `TCrossThreadValue` and is a `TCrossThreadUnresolved` until the switch
+  removes the legacy writer (step 11's checklist).
+- **T224 Two exchanges: a named form for an event and a guard** (Remon,
+  2026-11-28; step 9f). `TSheet`'s `m_runStartPending`
+  (`TSheet.cpp:933` sets it, `:591` takes it once, an exchange) and
+  `TPeakCache`'s `evicting` (`TPeakCache.cpp:246`, a guard taken by whoever
+  comes first). They are `TCrossThreadUnresolved` until the vocabulary has a
+  named form for them.
+- **T225 The peak stream's values: one writer per instance, two kinds of
+  thread** (Remon, 2026-11-28; step 9f). `TPeakStream`'s `m_writtenFrames`
+  and `m_published` are written by io for a recording, and by a legacy
+  `QThread` with no role for an import or a merge (`TAudioFileCopyConvert`,
+  `TAudioFileMerger`, which also do disk access outside io). They are
+  `TCrossThreadUnresolved` until the copy and the merge go through io.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
@@ -3336,3 +3355,4 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   `realtime-audio-path.md` (old copy; the repo has the current one), the
   scenario-decoder work orders, `fable-review-2026-10-25.md`,
   `fable-review-2-2026-10-25.md`, `leerplan-ontwerpproces.md`.
+

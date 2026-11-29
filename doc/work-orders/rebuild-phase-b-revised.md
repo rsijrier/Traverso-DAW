@@ -233,6 +233,14 @@ Against the baseline before it.
   - the exchanges `m_runStartPending` (`TSheet.cpp:591`) and `TPeakCache.cpp:244` (Remon, a finding of step 9f);
   - the copy and the merge (`TAudioFileCopyConvert`, `TAudioFileMerger`) as `QThread`s of their own with no role and disk access outside io; their peak streams' values fit no `TCrossThreadValue` until they go through io.
 
+**The end state for cross-thread access (Remon, 2026-11-28), on the findings list:**
+- every cross-thread variable goes through `TCrossThreadValue`, or a named form for an exchange or a handover, so cross-thread access is readable and asserted in Debug;
+- building blocks are not exempt in principle; they stay outside only where the vocabulary does not cover what they do:
+  - the RAB goes under it too: its single-writer fields (progress, end, stamps) with a writer role per instance (the filler is io for playback, the audio thread for record), and the read segment through a named handover form (the owner, then the reader after the acknowledge), to be designed;
+  - the queues (`TThreadQueue`, the messenger) stay outside until a named form for a claim (compare-exchange, several producers) exists;
+  - moodycamel (`cameron/`) stays outside: third-party code;
+- the rule as a check: a build or ctest step that fails when `memory_order_` appears outside an allow-list (`TCrossThreadValue` itself, the queues, the messenger, `cameron/`, until each is converted). The allow-list goes to Remon after 9f.
+
 ## 6. Measurements
 
 - **Step 8:** making 100 RABs from the pool against `new` + `mlock()` (done 2026-11-28).

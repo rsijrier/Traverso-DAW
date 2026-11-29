@@ -73,8 +73,8 @@ int TAudioRecorder::process(TProcessContext& context) T_REALTIME_SAFE
     // input, not whatever the track's input is now
     context.set_ringbuffer_write_bus(m_inputBus);
     const nframes_t written = m_writer->ringbuffer_write(context);
-    // Relaxed: only a count for the GUI's length; nothing is read through it
-    m_captured.fetch_add(written, std::memory_order_relaxed);
+    // A count for the GUI's length; nothing is read through it
+    m_captured.add(written);
 
     const nframes_t toWrite = context.get_nframes_to_process();
     // A full ring buffer (the disk could not keep up): those frames are lost,
@@ -103,7 +103,7 @@ QString TAudioRecorder::file_name() const
 
 TTimeRef TAudioRecorder::captured_length() const
 {
-    const qint64 visible = TRecordingLatency::visible_frames(m_captured.load(std::memory_order_relaxed), m_compensation);
+    const qint64 visible = TRecordingLatency::visible_frames(m_captured.observe(), m_compensation);
     return TTimeRef(uint64_t(visible), m_rate);
 }
 

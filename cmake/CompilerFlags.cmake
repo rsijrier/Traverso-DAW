@@ -14,6 +14,9 @@ endif()
 
 # Base warnings and Large File Support (Always active across all build profiles)
 target_compile_options(traverso_compiler_settings INTERFACE -Wall -Wextra -Wno-unused-local-typedefs ${LFS_FLAGS})
+# TCrossThreadUnresolved is deprecated on purpose: its uses stay visible as
+# warnings, also once other warnings become errors (Remon, 2026-11-28)
+target_compile_options(traverso_compiler_settings INTERFACE -Wno-error=deprecated-declarations)
 
 # ThreadSanitizer for everything built with these settings, the tests
 # included (the peak tests run threads against the lock-free peak code).

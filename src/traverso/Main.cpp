@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 #include <sys/syslimits.h>
 #endif
 
+#include "TThreadRole.h"
 #include "TConfig.h"
 #include "Traverso.h"
 #include "TProject.h"
@@ -95,6 +96,8 @@ static void catch_close_signals()
 
 int main( int argc, char **argv )
 {
+	// The GUI thread's role, before anything else runs on it
+	t_set_thread_role(TThreadRole::Gui);
 #if defined (Q_OS_LINUX) || defined (Q_OS_MAC)
 	catch_close_signals();
 #endif

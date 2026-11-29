@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 */
 
 #include "TAudioDevice.h"
+#include "TThreadRole.h"
 #include "TDenormals.h"
 #include "TAudioDeviceThread.h"
 #include "TRealTimeMessenger.h"
@@ -275,6 +276,9 @@ int TAudioDevice::run_cycle( nframes_t nframes, float delayed_usecs ) T_REALTIME
     // Every cycle: a driver that made a new thread, or a plugin that changed
     // MXCSR, gets flush-to-zero back before anything is processed
     TDenormals::enforce();
+    // Every cycle too: the audio thread can change (JACK's freewheel takes
+    // over, a driver restart), so this thread takes the audio thread's role
+    t_set_thread_role(TThreadRole::Rt);
     // The mode for this cycle's processing and driver read/write: the context
     // stays a plain struct only this thread writes. A blocking driver's loop
     // chose its wait before this (_run_cycle()): on a switch that one cycle
