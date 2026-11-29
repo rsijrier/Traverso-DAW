@@ -181,6 +181,14 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
   - a resampler change for open readers;
   - a read failure in `TIOTransferResult`.
 - **Naming:** "step" leaves io (it is the call graph's word). What io does per stream is a transfer.
+- **The order (Remon, 2026-11-29):** step 10 first, then 10b. io's states come from the stream's transfers (`io_open()`, the recurring transfer, `io_stop()`) and from how a playback stream seeks; step 10 settles both, and its test loop's list of states and events (`doc/design/stream-classes.md` §7b) is the input for 10b's state table.
+- **Acceptance criteria (Remon, 2026-11-29):**
+  - io's contract fits in one paragraph: it runs transfers on workers in priority order and idle tasks in the free time, and it replies when a set is done;
+  - io knows source time and a priority per transfer only, for example urgent (a writer's flush, a seek while playing), normal (a refill) and idle. It knows no song, no transport, and no playing or recording (the rule that io knows source time only);
+  - a stream's life in io is a state table (state × event → state + action), tested headless, like `TIOPlanner`. T207 is a test case: a removal while a step runs has its own state, so it can never be taken for "ready";
+  - requests and sets get one type per kind, so that no field has two meanings (the cause of T207 is `FillSet::waiting`, which means three things).
+- **Open for the 10b research:** whether a playback seek is a transfer of its own or a restart.
+- **Open for Remon (ask-first, not decided):** whether the sets (`FillSet`) go with the stream half or stay in the route half.
 
 ### Research for step 11. The switch
 
@@ -217,6 +225,21 @@ It also delivers:
 
 ### Before the switch
 
+- **Research question: the peaks during a recording (Remon, 2026-11-29).** How does the record stream feed the peaks of the file it writes, so that the peaks belong to the file's peak domain (found by the file's id) and neither the clip nor the stream owns them?
+  - **The rule (Remon):** a peak file belongs to the audio file, not to a clip and not to a stream; one peak domain per audio file, found through the file's id; `TAudioClip` knows nothing of peaks (his direction of 2026-11-22).
+  - **The legacy ties, none to be copied** (checked on `rebuild/phase-b` at 2d64c495):
+    - `TBufferedAudioStreamWriter::set_process_peaks()` makes its `TPeakStream`, owns it (`shared_ptr`) and opens the part file, on the caller's thread: the GUI thread for a recording (`TAudioRecorder.cpp:52`), a legacy `QThread` for an import or a merge (`TAudioFileCopyConvert.cpp:108`, `TAudioFileMerger.cpp:99`);
+    - the writer finishes the peaks itself (`TBufferedAudioStreamWriter.cpp:102-110`); a recording's post-processing is started by `TRecordingSession::finish_take()` (`TRecordingSession.cpp:215`, through `TPeakBuildService::post_process()`), no longer by `TAudioClip::finish_write_source()` as on master of 2026-11-15; `TSheet::post_process_peaks()` (`TSheet.cpp:1304`) is a second way in;
+    - `TAudioClip::set_audio_source()` keeps one writer per peak file: a take being recorded keeps the recording's waveform and gets no file waveform, so no build (`TAudioClip.cpp`, the comment at the `!m_recorder` branch).
+  - **The answer covers at least:**
+    - who owns the peak writer during the recording (the file's peak domain; the stream only borrows it), and who opens the part file (io, not the GUI thread);
+    - who starts `finish()` and `post_process()` after the take, without `TAudioClip`;
+    - how the peak domain itself keeps one writer per peak file (no build while a recording feeds it);
+    - how the GUI reads the live waveform by the file's id (T225: `written_frames()` and `published()` across threads);
+    - that a peak write failure stays a log line: the recording goes on, and the waveform is built from the audio later.
+  - **First, what exists:** part of the peak domain per file may be there already (`TWaveform`, `TPeakBuildService`, `TPeakCache`).
+  - **Ask-first:** `TPeakStream` gets a new caller with this, so the research answer goes to Remon before anything is built.
+
 - **A change of rate or buffer size as a stop and start of the audio thread** (evaluation §4.6): a placeholder; its design comes from the step-11 research.
 - **Evaluation item 5,** if the research says it is needed: the legacy reader is still a `TIOStream` although it never enters io.
 - **The freewheel wait (T34).**
@@ -232,6 +255,7 @@ It also delivers:
   4. the GUI's computation of the memory need: the maximum overlap, including L, over the schedule, sent to io as `reserve()` (9d);
   5. the pool as the first member of `Traverso` (9d defers it to here);
   6. legacy removed: `TBufferedAudioStream`, its reader and writer, the queue slots, the bindings of the PoCs if any came in, and io's old stream half (`TIOStream` and what 10b replaces).
+- **The buffer-fill meter (Remon, 2026-11-29): a successor from the RAB, or it goes; decided here, not lost by accident.** The GUI's meter (`InfoWidgets.cpp:175-176`, through `TSheet::get_read_lowest_buffer_fill()` and `get_write_lowest_buffer_fill()`, `TSheet.cpp:1202-1210`) reads io's `m_lowestBufferFill` and `m_lowestWriterFill`, which go with io's old stream half. A successor could come from the RAB (`segments_filled_ahead()` per stream, the lowest of them); or the meter goes, with the counters (late, missing, dropped) as the report instead.
 - **The writer's calls** (`skip_to()`, `end_at()`, `NoEnd`, `begin_fill()`'s first frame) get their user here (`doc/ahead-of-use.md`, limit: this step's commit).
 
 ### The measurement after the switch

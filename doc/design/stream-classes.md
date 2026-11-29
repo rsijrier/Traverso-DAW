@@ -106,6 +106,7 @@
     - read the write position (`observe()`), then `end_at(write position)`: the owner's call, which takes the filler's permit back itself and ends the half segment outside real time. The order of the two does not matter: the stop's forward orders both after the audio thread's last cycle;
     - write the rest up to `end_frame()`, close the file;
     - give the RAB back to the pool;
+    - assert that the dropped count equals the missing count;
     - the reply names the stream (`decisions.md`, 2026-11-21, `:654`); the session reads the written frames and the failure itself.
 - **rt:**
   - **`rt_write(channels, frameCount)`, the filler:**
@@ -147,7 +148,9 @@ track      From that cycle on it calls rt_write(): that cycle is every
 stream     rt_write() (role rt): the write position starts there, at 0.
 ```
 
-**The latency:** the first L frames are dropped once, at the start, by the stream's `io_flush()` (role io): it reads from frame 0 and discards L (a read that starts at L would raise the read segment past the filler). The take's length is what the stream really wrote; nothing later corrects for latency. The GUI's live length (`TAudioRecorder::captured_length()`) is the one other place that knows L.
+**The latency:** the first L frames are dropped once, at the start, by the stream's `io_flush()` (role io): it reads from frame 0 and discards L (a read that starts at L would raise the read segment past the filler).
+
+**The peaks, later (Remon, 2026-11-29; not built in step 10):** the record stream will later feed the peaks of the file it writes: `io_flush()` hands them the same frames as the file, after the drop of the first L frames. The design leaves room for it: the drop of L lives in `io_flush()`, before the frames go anywhere, so the file and the peaks get the same frames from one place and nothing downstream knows L. The peaks belong to the file's peak domain, not to the stream (the work order's research question before the switch). The take's length is what the stream really wrote; nothing later corrects for latency. The GUI's live length (`TAudioRecorder::captured_length()`) is the one other place that knows L.
 
 **A refusal is per track** (Remon, Q2 A, for a failed open and for a pool without memory): at io's reply the session removes the failed writer, after the reply, and gives the user today's notice for that track (`tell_failure()`); the other recorders are attached in one transaction. The removal (the stream's, role io) closes its file, gives its RAB back if it has one, and deletes its empty file. The same route as a stop between 1 and 3.
 
@@ -172,7 +175,13 @@ stream  io_flush() (role io): reads the RAB and writes the file. After a
 io      A write failure: the write-failure event to the session.
 ```
 
-**One gap, two counts:** a drop is counted twice, from two sides: `rt_write()` counts it as dropped (`skip_to()`), and `io_flush()` counts the same frames as missing (`read()`). `finish_take()` reports the dropped count; the missing count is the check that both are equal (the tests), so one gap is never reported twice.
+**One gap, two counts:** a drop is counted twice, from two sides: `rt_write()` counts it as dropped (`skip_to()`), and `io_flush()` counts the same frames as missing (`read()`). `finish_take()` reports the dropped count, so one gap is never reported twice. The missing count is the check: `io_stop()` asserts that both are equal, after its last read and before the reply (Remon, 2026-11-29). Their equality follows from the design, so a difference is a bug, not normal use. Checked by reading, every case counts the same frames on both sides:
+- a drop inside a take: `skip_to()` on one side, the skipped segments read as missing on the other;
+- the resume inside a segment: the zeros before the resume point (`begin_fill()`'s first frame) are missing, and were dropped in the cycles before;
+- a stop during a drop: both count up to the end frame, frames past it are counted by neither;
+- a drop inside the first L frames: both count it, although io discards those frames;
+- a write failure: io goes on reading the RAB (a4), so the missing count goes on too.
+The dropped count is read with `observe()` after the stop's forward (the audio thread wrote it last before the stop's cycle).
 
 ### 3.3 The stop: one transaction (Q12, variant B; Remon, 2026-11-29)
 
@@ -193,7 +202,8 @@ stream     io_stop(), on that worker (role io):
               filler's permit back and ends the half segment, outside
               real time
            b. writes the rest up to end_frame() and closes the file
-           c. gives the RAB back to the pool (b5)
+           c. asserts dropped == missing, then gives the RAB back to the
+              pool (b5)
            A stream without a RAB here is an assert in io_stop(); a take
            of 0 frames is not (today's rule, Q1 A).
 io         d. Replies; the reply names the stream (:654).
@@ -284,6 +294,21 @@ session end_failed_take(): one real-time transaction with that one take,
 - **Option b's enter and leave check, headless:**
   - the next-change time per track, compared each cycle, recomputed at the apply of a new schedule;
   - measured at 4000 clips (work order §6).
+
+## 7b. The test loop: step 10 runs its transfers without io (Remon, 2026-11-29)
+
+**What it is for:** step 10 uses nothing of `TIOScheduler`, in code or in tests. Its headless tests run the stream's transfers directly, with a small loop that runs them in order. What the loop needs to run them correctly is the input for 10b's state table: io is then designed against tested transfers, not against a guessed interface.
+
+**The order of the work:** step 10 first, then io's new stream half (10b). io's states come from the stream's transfers (`io_open()`, the recurring transfer, `io_stop()`) and from how a playback stream seeks; step 10 settles both.
+
+**What the loop tracks, per stream** (a first list; step 10 completes it from the tests):
+- **record:**
+  - states: added; opening (`io_open()` runs); open (the RAB exists, the attach may come); refused; recording, nothing due; flushing (`io_flush()` runs); stop requested while a flush runs; stopping (`io_stop()` runs); done (replied);
+  - events: added; `io_open()` done (open or refused); segments to write (the audio thread filled one: a wake reason); `io_flush()` done (with a write failure or not); the stop's forward; `io_stop()` done; a removal (a refused stream, a stop before the add's reply).
+- **playback:**
+  - states: no RAB (free); starting (a new assignment count: open the reader, make the RAB, `start_at()`, fill, acknowledge); filled ahead, nothing due; refilling (`io_fill()` runs); outdated (a new count came while a fill runs: the next fill takes it); freeing (a free count: the RAB and the reader go); a removal while a transfer runs (its own state, never taken for ready: T207);
+  - events: a new assignment count (the audio thread rings it); room ahead (the reader raised its read segment: a wake reason); `io_fill()` done (a read failure gives `cancel_fill()`, read as missing); a free count; a removal.
+- **the order between them:** at most one transfer per stream at a time; a stop or a free waits for the running transfer; a removal never overtakes the add's reply.
 
 ## 8. Questions this plan does not answer (not decided)
 

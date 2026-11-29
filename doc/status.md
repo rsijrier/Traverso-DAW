@@ -3232,6 +3232,21 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   then a store (`RingBufferNPT.h:83`, from `TCoreAudioDriver.cpp:738`)
   while the consumer runs `read()` (`:644`): lost updates and torn audio,
   under seq_cst too. Not built or run here (macOS).
+- **T232 `idle_limit_for()` is a platform helper, not planning** (Remon,
+  2026-11-29; rank: Remon to place). `TIOScheduler::idle_limit_for()`
+  (`src/ioscheduler/TIOScheduler.cpp:823`) finds whether a directory lies
+  on a rotational disk (the block device's queue, Linux only), for the idle
+  limit `TSheet.cpp:1172` asks for. It is a fact about the platform, not a
+  part of io's planning: it can move to support, so that 10b's io keeps
+  only its planning.
+- **T233 The test `shortcut_parity` failed once under TSan** (Remon to
+  place). 2026-11-29, `rebuild/phase-b` at 2d64c495, the TSan build
+  against the TSan Qt, `ctest -j2`: Failed after 0.69 s with no output at
+  all; run alone (`tests/shortcut-parity/check.sh` on the same binary, and
+  `ctest -R` three times) it passes. The test starts the traverso binary
+  itself; under TSan a slow start or an exit code from the sanitizer would
+  look like this, not checked. Output:
+  `~/Development/Traverso/dev-lab/test-results/rebuild-phase-b-tsan-ctest-FAILED-2026-11-29.log`.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`
@@ -3274,6 +3289,11 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - To do: run ctest with `--output-on-failure` (or keep the test's
     output) so the next failure shows which check; then make that check
     independent of load, e.g. a count of reads instead of a time window.
+  - **Seen again under TSan** (2026-11-29, `rebuild/phase-b` at 2d64c495,
+    TSan build against the TSan Qt, `ctest -j2`): the same check, "the
+    reader is not starved by the writer: FAILED"; 3 of 3 passed when
+    rerun alone. Output:
+    `~/Development/Traverso/dev-lab/test-results/rebuild-phase-b-tsan-ctest-FAILED-2026-11-29.log`.
 - **T172 The test `audio_recorder` aborted once under ASan** (low; seen
   2026-11-15 on `recording-session`, step 3 of the timeline contract, full
   `ctest -j6` of the ASan build). Its whole output:
