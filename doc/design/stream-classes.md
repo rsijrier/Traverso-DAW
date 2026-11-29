@@ -37,7 +37,8 @@
 **Calls, by role** (each with `T_ASSERT_THREAD_ROLE` in Debug):
 
 - **gui:**
-  - **`TPlaybackStream(TStreamDescription)`:** no memory, no reader.
+  - **`TPlaybackStream(TStreamDescription, source length)`:** no memory, no reader.
+  - **`~TPlaybackStream()`:** @pre no RAB, no open reader (asserts; §5).
   - **`gui_late_frames()`, `gui_missing_frames()`:** the counters, observed at a transport stop. The GUI keeps the last values it saw and reports the difference, so no counter is reset across threads.
 - **rt:**
   - **`rt_assign(frame)`, `rt_free()`:** the frame first, then the count, and the ring to io through the existing route (option b: step 10 builds the enter and leave check headless).
@@ -98,6 +99,7 @@
 
 - **gui:**
   - **`TRecordStream(TStreamDescription, TAudioEncodeSettings)`;**
+  - **`~TRecordStream()`:** @pre no RAB, no open file: before `io_open()` or after `io_stop()`'s reply (asserts; §5);
   - **`gui_dropped_frames()`.**
 - **io:**
   - **`io_open(context)`** (*proposal*), the add function, on a worker: open the writer, make the RAB from the pool; then io's reply to the add (`after_io()`). A failed open or a pool without memory refuses that track only (Remon, Q2 A; see §3.1, the refusal).
@@ -249,12 +251,18 @@ session end_failed_take(): one real-time transaction with that one take,
 - **The wait hook:** a function the stream calls in freewheel when the answer is "not yet" (`TStreamWait`, *proposal*: a function pointer plus context, given at making; nothing in real time).
 - **The wait itself is T34's,** before the switch: a wake from io, never a poll. The stream chooses real time against freewheel; the RAB does not.
 
-## 5. The description, `TStreamDescription` (*proposal*)
+## 5. The description, `TStreamDescription` (*proposal*; Remon, Q2, 2026-11-29)
 
-- **What it holds:** immutable, from the GUI: the source (`AudioSourceId`), the file, the channels, the file's rate, and the source's length in its own frames at the file's rate (Q7).
-- **What it does not hold:** no placement, and no timeline time.
-- **The RAB's end** in output frames comes from the opened reader, which io passes to `start_at()`.
-- **For the record stream** the length is unknown at the start (0), and the end comes at the stop.
+- **One shared description without a length:** immutable, from the GUI: the source (`AudioSourceId`), the file, the channels, the file's rate. A plain struct.
+- **Beside it, per stream (composition, no base class):**
+  - the playback stream keeps the source's length, in its own frames at the file's rate (Q7);
+  - the record stream keeps its encode settings (`TAudioEncodeSettings`); its length is not known at the start, and it has no length field, so no field has two meanings.
+- **What neither holds:** no placement, and no timeline time.
+- **The RAB's end** in output frames comes from the opened reader, which io passes to `start_at()`; for the record stream the end comes at the stop.
+
+**The transfer's result (Remon, Q1):** step 10's fill, flush and stop functions return a small result type of their own (*proposal* `TStreamTransferResult`), in core but depending on nothing in core: a plain struct, so that 10b can move it to io's side without changing it. io owns the contract it calls.
+
+**The destructor (Remon, Q4):** a stream is destroyed only while it holds no RAB and no open file: before `io_open()`, or after `io_stop()`'s reply (playback: after the free's transfer). Both are asserts in the destructor, so the precondition does not depend on who owns the stream. Which thread destroys it, the owner's, is an open point in the header, for the step-11 research.
 
 ## 6. State two threads touch
 
@@ -312,8 +320,12 @@ session end_failed_take(): one real-time transaction with that one take,
 
 ## 8. Questions this plan does not answer (not decided)
 
-1. **Where `TIOTransferResult` lives before 10b.** The fill and flush functions return it, but 10b designs io's transfer. One option: a small header in ioscheduler made in step 10, used by 10b. Another: step 10 returns its own small result, and 10b adapts it.
-2. **One description type or two.** The work order says "the same description", but the record stream also needs encode settings, and its length is unknown at the start. The plan proposes one type, with the settings beside it in the record stream.
-3. **The ring to io at `rt_assign()` and `rt_free()`.** Which existing route carries it from the audio thread to io (10b's design question).
-4. **Who owns a stream between making and removal** (the step-11 research).
-5. **The wait hook's shape** (T34's design decides how the wait works; step 10 only calls the hook).
+**Settled by Remon (2026-11-29):**
+1. **The transfer's result:** a plain struct of step 10, in core, depending on nothing in core (§5); 10b moves it to io's side.
+2. **The description:** one shared description without a length, the length beside it in the playback stream, the encode settings in the record stream (§5).
+3. **The ring to io at `rt_assign()` and `rt_free()`:** moves to 10b (its route of enter and leave); step 10 tests with its own loop (§7b).
+4. **Who owns a stream between making and removal:** moves to the step-11 research; step 10 fixes the destructor's precondition (§5).
+5. **The wait hook's shape:** moves to T34; step 10 only calls the hook.
+
+**Open, for Remon before the plan's OK:**
+6. **The silence before io's first confirmation:** is it late, or counted apart as "waiting for the start"? See the question of 2026-11-29.

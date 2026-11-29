@@ -143,6 +143,36 @@ documents keep their R numbers of the day. The unranked tasks below got
 T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
 `diskio-app-wide.md`, which are that document's own.)
 
+- **T178 (high, before step 10's code): the death tests fail under RTSan** (Remon,
+  2026-11-19; ranked 2026-11-29: step 10 adds the first new real-time code
+  since then, `rt_write()` and the playback read, and a real RTSan finding
+  there must not get lost among three red tests. The fix is known:
+  `halt_on_error=false` only in the death tests' child). The test "a write after the input's
+  end aborts (debug build)" (`tests/recording/test_audio_recorder.cpp`,
+  since 5522a4c3) starts a child that writes after the input's end and
+  expects it to die on the assert in `ringbuffer_write()` with a crash
+  exit. Under RTSan (`ENABLE_RTSAN=ON`) the assert fires on the audio
+  thread; `qt_assert_x()` -> `QMessageLogger::fatal()` allocates, and RTSan
+  stops the child for that `malloc` with its own error exit: a normal exit
+  with a code, not a crash, so the check fails. The assert itself fires
+  (frame #6 of RTSan's report).
+  - Seen: the night of 2026-11-19 on `poc/atomic-add` (7c8fe037), in the
+    full ctest and again when rerun alone; the test and the code under it
+    are as on `audio-recorder` at 6c38fb24. Output:
+    `~/Development/Traverso/builds/poc-atomic-add-rtsan.night-2026-11-19.ctest.FAILED-keep.log`.
+  - Seen again on `phase-b/rab-cross-thread` (2026-11-29, step 9g): the
+    same mechanism in `random_access_buffer` and `cross_thread_value`, for
+    every death test of a real-time-safe call (the RAB's debug checks, the
+    role and permit asserts). Every RTSan report there is an assert's
+    allocation (`__assert_fail` -> `__dcigettext` -> `malloc`); at 891071a0,
+    before the conversion, the same tests fail the same way (13 checks;
+    the 10 more after it are 9g's new death tests). GCC Release, Clang
+    Debug and TSan pass them. Output:
+    `~/Development/Traverso/dev-lab/test-results/9g-rtsan-ctest-FAILED-2026-11-29.log`,
+    `9g-before-rtsan-891071a0-FAILED.log` beside it.
+  - Proposal, to decide: the child runs without RTSan's halt
+    (`RTSAN_OPTIONS=halt_on_error=false` for the child, so the assert's
+    abort ends it), or the check accepts RTSan's exit as "it stopped".
 - **T171 (high): a second producer on the messenger's one-producer
   queue** (Remon, 2026-11-15: a bug; found in the research on the queue's
   numbers). `m_postedFromRTThreadQueue` is a
@@ -2613,33 +2643,6 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   - **If allowed**: the `Q_OS_LINUX` branches fall away there without a word
     (`TAudioDeviceThread.cpp`, `TProject.cpp`, `Main.cpp`, among others), and
     ALSA does not belong there; none of it can be built on this machine.
-- **T178 The death test of `audio_recorder` fails under RTSan** (Remon,
-  2026-11-19; rank: Remon to place). The test "a write after the input's
-  end aborts (debug build)" (`tests/recording/test_audio_recorder.cpp`,
-  since 5522a4c3) starts a child that writes after the input's end and
-  expects it to die on the assert in `ringbuffer_write()` with a crash
-  exit. Under RTSan (`ENABLE_RTSAN=ON`) the assert fires on the audio
-  thread; `qt_assert_x()` -> `QMessageLogger::fatal()` allocates, and RTSan
-  stops the child for that `malloc` with its own error exit: a normal exit
-  with a code, not a crash, so the check fails. The assert itself fires
-  (frame #6 of RTSan's report).
-  - Seen: the night of 2026-11-19 on `poc/atomic-add` (7c8fe037), in the
-    full ctest and again when rerun alone; the test and the code under it
-    are as on `audio-recorder` at 6c38fb24. Output:
-    `~/Development/Traverso/builds/poc-atomic-add-rtsan.night-2026-11-19.ctest.FAILED-keep.log`.
-  - Seen again on `phase-b/rab-cross-thread` (2026-11-29, step 9g): the
-    same mechanism in `random_access_buffer` and `cross_thread_value`, for
-    every death test of a real-time-safe call (the RAB's debug checks, the
-    role and permit asserts). Every RTSan report there is an assert's
-    allocation (`__assert_fail` -> `__dcigettext` -> `malloc`); at 891071a0,
-    before the conversion, the same tests fail the same way (13 checks;
-    the 10 more after it are 9g's new death tests). GCC Release, Clang
-    Debug and TSan pass them. Output:
-    `~/Development/Traverso/dev-lab/test-results/9g-rtsan-ctest-FAILED-2026-11-29.log`,
-    `9g-before-rtsan-891071a0-FAILED.log` beside it.
-  - Proposal, to decide: the child runs without RTSan's halt
-    (`RTSAN_OPTIONS=halt_on_error=false` for the child, so the assert's
-    abort ends it), or the check accepts RTSan's exit as "it stopped".
 - **T179 The shutdown race of `message_order` under TSan** (Remon,
   2026-11-19; rank: Remon to place). The test's `Receiver` is destroyed at
   the end of `main()` (`tests/audioruntime/test_message_order.cpp`) while
@@ -3232,20 +3235,28 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   then a store (`RingBufferNPT.h:83`, from `TCoreAudioDriver.cpp:738`)
   while the consumer runs `read()` (`:644`): lost updates and torn audio,
   under seq_cst too. Not built or run here (macOS).
-- **T232 `idle_limit_for()` is a platform helper, not planning** (Remon,
-  2026-11-29; rank: Remon to place). `TIOScheduler::idle_limit_for()`
+- **T232 (low, tied to 10b): `idle_limit_for()` is a platform helper, not planning** (Remon,
+  2026-11-29). `TIOScheduler::idle_limit_for()`
   (`src/ioscheduler/TIOScheduler.cpp:823`) finds whether a directory lies
   on a rotational disk (the block device's queue, Linux only), for the idle
   limit `TSheet.cpp:1172` asks for. It is a fact about the platform, not a
   part of io's planning: it can move to support, so that 10b's io keeps
   only its planning.
-- **T233 The test `shortcut_parity` failed once under TSan** (Remon to
-  place). 2026-11-29, `rebuild/phase-b` at 2d64c495, the TSan build
+- **T233 (low): the test `shortcut_parity` failed once under TSan** (Remon,
+  2026-11-29). 2026-11-29, `rebuild/phase-b` at 2d64c495, the TSan build
   against the TSan Qt, `ctest -j2`: Failed after 0.69 s with no output at
   all; run alone (`tests/shortcut-parity/check.sh` on the same binary, and
   `ctest -R` three times) it passes. The test starts the traverso binary
-  itself; under TSan a slow start or an exit code from the sanitizer would
-  look like this, not checked. Output:
+  itself.
+  - **Read 2026-11-29:** no timeout and no sleep. `check.sh` runs with
+    `set -e` and sends the binary's output to `/dev/null`
+    (`tests/shortcut-parity/check.sh:20`), so a non-zero exit of the
+    binary (TSan's exit code after a report at start or at exit) ends the
+    script at once with no output at all: that fits the failure. Not
+    proven: the report itself is lost.
+  - **Proposal:** the script keeps the binary's output and prints it with
+    the exit code when the binary fails, so the next failure shows its
+    cause (a test fix). Output:
   `~/Development/Traverso/dev-lab/test-results/rebuild-phase-b-tsan-ctest-FAILED-2026-11-29.log`.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore

@@ -94,7 +94,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA.
 // thread. Without start() there is no scheduler thread: a test calls
 // dispatch() itself, which then waits until the steps it started are done.
 
-std::atomic<quint64> TIOScheduler::s_handOverFence{0};
 
 // A request as it travels to the inbox (TIOMessages.h): allocated by
 // its producer (post()), deleted by the scheduler once taken
@@ -777,7 +776,6 @@ void TIOScheduler::start_stream_step(StreamWork* work, bool idle, int plannedFil
         // The pool's threads run only io's work; Qt has no hook at a pool
         // thread's start, so each job sets the role (a thread_local store)
         t_set_thread_role(TThreadRole::IO);
-        s_handOverFence.load(std::memory_order_acquire);
         const trav_time_t start = TTimeRef::get_nanoseconds_since_epoch();
         // The fill to show: after a seek what the seek filled, otherwise
         // what the stream had when the planner looked at it (its low point,
@@ -793,8 +791,6 @@ void TIOScheduler::start_stream_step(StreamWork* work, bool idle, int plannedFil
         done.nanoseconds = TTimeRef::get_nanoseconds_since_epoch() - start;
         report(done);
     });
-    // After the step is made, before it goes to the pool
-    s_handOverFence.fetch_add(1, std::memory_order_release);
     m_pool.start(step);
 }
 
@@ -807,7 +803,6 @@ void TIOScheduler::start_task_step(TaskWork* task)
     TIOIdleTask* idleTask = task->task.get();
     QRunnable* step = QRunnable::create([this, task, idleTask] {
         t_set_thread_role(TThreadRole::IO);
-        s_handOverFence.load(std::memory_order_acquire);
         const trav_time_t start = TTimeRef::get_nanoseconds_since_epoch();
         Report done;
         done.task = task;
@@ -816,7 +811,6 @@ void TIOScheduler::start_task_step(TaskWork* task)
         done.nanoseconds = TTimeRef::get_nanoseconds_since_epoch() - start;
         report(done);
     });
-    s_handOverFence.fetch_add(1, std::memory_order_release);
     m_pool.start(step);
 }
 

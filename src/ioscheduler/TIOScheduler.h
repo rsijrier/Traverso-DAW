@@ -555,11 +555,6 @@ private:
     // The steps that are done
     std::mutex m_reportsMutex;
     std::vector<Report> m_reports;
-    /// A step handed to the pool: QThreadPool's own lock orders it; this
-    /// fence (release before the hand-over, acquire in the step) says so in a
-    /// way a thread sanitizer sees too. It counts nothing anyone reads.
-    /// Static: the step reads it before anything of its closure.
-    static std::atomic<quint64> s_handOverFence;
 
     /// The measurement: how long a request took from its post on the GUI
     /// thread to its take on the scheduler thread, for the direct requests
