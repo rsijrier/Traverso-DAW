@@ -27,9 +27,11 @@
 | `m_reader` | `std::unique_ptr<TAudioReader>` | `io_`: opened at enter, closed at leave |
 | `m_rab` | `std::unique_ptr<TRandomAccessBuffer>` | `io_` makes it at enter (`make()`, 20 ahead, 12 behind) and destroys it at leave; `rt_` reads it after the acknowledge. A plain member, ordered by the acknowledge |
 | `m_assignedFrame` | `TCrossThreadValue<frame_position_t, RT>` | `rt_` publishes it before the count; `io_` observes it after the count |
-| `m_assignment` | `TCrossThreadValue<std::uint64_t, RT>` (*proposal*: the assignment count) | `rt_` publishes the new count at `rt_assign()` and `rt_free()`; `io_` observes it |
+| `m_assignment` | `TCrossThreadValue<std::uint64_t, RT>` (*proposal*: the assignment count) | `rt_` publishes the new count at `rt_enter()`, `rt_jump()` and `rt_free()`; `io_` observes it |
+| `m_requestKind` | `enum class TStreamRequest { Enter, Jump }` (*proposal*), plain | `rt_` only: the kind of the current request, for counting the silence before its first confirmation |
+| `m_nextReadFrame` | `frame_position_t`, plain, Debug only (*proposal*) | `rt_` only: where the next read must continue; no cross-thread value |
 | `m_acknowledged` | `TCrossThreadValue<std::uint64_t, IO>` | `io_` publishes it after `start_at()` and the fill; `rt_` observes it before every read. The handover of the RAB's read segment (contract 5) |
-| `m_lateFrames`, `m_missingFrames` | `TCrossThreadValue<std::uint64_t, RT>` | `rt_` adds after each read; the GUI observes them at a transport stop (Q2) |
+| `m_lateFrames`, `m_missingFrames`, `m_waitingFrames` | `TCrossThreadValue<std::uint64_t, RT>` | `rt_` adds after each read; the GUI observes them at a transport stop (Q2). Waiting: the silence before the first confirmation of a jump (expected, not a failure) |
 | `m_inFailureRun` | `bool` | `rt_` only: for one log line at the start of a run of failures |
 
 **A free assignment** is a count with no frame (`NoFrame`, *proposal*: a `frame_position_t` constant).
@@ -39,20 +41,142 @@
 - **gui:**
   - **`TPlaybackStream(TStreamDescription, source length)`:** no memory, no reader.
   - **`~TPlaybackStream()`:** @pre no RAB, no open reader (asserts; §5).
-  - **`gui_late_frames()`, `gui_missing_frames()`:** the counters, observed at a transport stop. The GUI keeps the last values it saw and reports the difference, so no counter is reset across threads.
+  - **`gui_late_frames()`, `gui_missing_frames()`, `gui_waiting_frames()`:** the counters, observed at a transport stop. The GUI keeps the last values it saw and reports the difference, so no counter is reset across threads.
 - **rt:**
-  - **`rt_assign(frame)`, `rt_free()`:** the frame first, then the count, and the ring to io through the existing route (option b: step 10 builds the enter and leave check headless).
+  - **`rt_enter(frame)`, `rt_jump(frame)`, `rt_free()`** (*proposal*): the frame first, then the count, and the ring to io through the existing route (option b: step 10 builds the enter and leave check headless). The kind is named at the call, by the function (no bool parameter), and follows from what triggers the request, not from where its frame lies (Remon, 2026-11-29):
+    - **`rt_enter()`:** only the enter check during steady playback (the enter time is the clip's start minus the enter margin, about 4 s);
+    - **`rt_jump()`:** every jump of the transport, whatever its source (a play, a seek, a JACK relocation), also for a clip that starts just after the new position. The stream does not know where a jump comes from, only that there is one (§2.1, P1).
   - **`rt_read(frame, frameCount, destination)`:**
-    - not acknowledged: zeros, counted as late;
+    - Debug: asserts that `frame` continues the previous read (`m_nextReadFrame`), unless a request (`rt_jump()`, or the first read after `rt_enter()`) came in between. An unannounced jump fires here, at the read where the question is asked wrongly, also a small jump inside the window that NeedsStart never sees (Remon, 2026-11-29);
+    - not acknowledged: zeros, counted as waiting after `rt_jump()` (expected), as late after `rt_enter()` (io missed its enter margin: a failure that stays visible);
     - otherwise the RAB's `read()`: its late and missing frames added, and its NeedsStart zeros counted as missing (the RAB leaves them to the stream);
-    - NeedsStart: `rt_assign(frame)` again;
+    - NeedsStart: a broken contract, not normal use (see §2.1, P4): an assert in Debug; in Release the zeros count as missing and a new request of the enter kind follows (`rt_enter()`, commented as the recovery after NeedsStart);
     - a run of failures (late or missing) starts: one `TLOG_RT_W`.
   - **`rt_has_frames(frame, frameCount)`:** the freewheel question; the RAB's `has_frames()` after the acknowledge, false before it.
 - **io:**
-  - **`io_fill(context)`,** the transfer's function (Q6/Q8: a function pointer plus context):
-    - a new count: open the reader if needed; make the RAB from the pool if needed (`make()`, a failure answered through the reply route); `start_at(frame, the reader's output frames)`; fill; acknowledge;
-    - a free count: destroy the RAB, close the reader;
-    - otherwise fill on: `next_segment_to_fill()`, read, then `end_fill()`, or `cancel_fill()` on a read error (which then reads as missing).
+  - **`io_serve(context)`** (*proposal*), the one entry io calls (Q6/Q8: a function pointer plus context). It serves the newest request, so several quick seeks cost one start; inside it three named steps, chosen by the newest request (Remon, 2026-11-29):
+    - **start** (a new count with a frame): open the reader if it is not open, make the RAB from the pool if there is none (`make()`, a failure answered through the reply route); `start_at(frame, the reader's output frames)`; fill; acknowledge. On a jump in a stream that is already open: no new open and no new RAB; the reader is reused (it seeks) and `start_at()` is called on the RAB it has;
+    - **refill** (the same count): `next_segment_to_fill()`, read, then `end_fill()`, or `cancel_fill()` on a read error (which then reads as missing);
+    - **release** (a free count): destroy the RAB, close the reader.
+
+### 2.1 The playback flows (Remon, 2026-11-29)
+
+The domains are those of §3 (session, io, stream, audio, track), plus **schedule**: the GUI's schedule with each clip's enter and leave moments, which the audio thread reads.
+
+**Two margins, two names** (Remon, 2026-11-29): the **enter margin** (*proposal* `enterMarginFrames`, about 4 s) is how long before a clip's start io gets its request; the **latency drop** (*proposal* `latencyDropFrames`, §3.1) is the recording latency's frames a record stream drops at its start. They are different things and never share a name.
+
+**P1. Play or seek: a jump**
+
+Every jump of the transport, whatever its source (a play, a seek, a JACK relocation), is one event: the stream does not need to know where it comes from, only that there is one. The transport is the one place that reports a jump: today `TSheet::initiate_seek_start()` (`TSheet.cpp:861`) already collects every jump, a JACK relocation included (`TIOGroup.h:57-58`). At the switch that becomes the place that reports the jump, and the track turns it into `rt_jump()` for the clips of the rule below. The transport-location refactor makes that place cleaner later; steps 10 and 11 do not wait for it (Remon, 2026-11-29).
+
+```
+schedule   The transport starts at, or jumps to, position p (the existing
+           transaction).
+audio   1. Applies it at the start of a cycle.
+track      rt_jump(frame) for every clip whose enter moment lies before p
+           (start < p + the enter margin) and that has not ended: the clip
+           under p, and every clip that starts within the enter margin
+           after it. The enter check (P2) handles only clips whose enter
+           moment lies after p: no gap, and no double request.
+stream     rt_jump() (role rt): the frame first, then the count; kind
+           Jump. The ring to io (10b's question; step 10's test loop).
+io      2. Schedules the stream's io_serve() on a worker (urgent: a seek
+           while playing).
+stream     io_serve() (role io), start: opens the reader and makes the RAB,
+           or, in a stream already open, reuses the reader and calls
+           start_at() on its RAB; fills; acknowledges the count.
+track   3. Each cycle: rt_read().
+stream     rt_read() (role rt):
+           - not yet acknowledged: zeros, counted as WAITING (expected,
+             not a failure);
+           - acknowledged: read() from the RAB; late and missing from
+             read().
+```
+
+**P2. Steady playback: an enter, with the enter margin**
+```
+audio   1. Each cycle compares the position with each track's
+           next-change time.
+track      A clip's enter moment (start − the enter margin):
+           rt_enter(frame).
+stream     rt_enter() (role rt): the frame first, then the count; kind
+           Enter.
+io      2. Schedules io_serve() (normal); start, as in P1.
+track   3. At the clip's start: rt_read().
+stream     rt_read() (role rt):
+           - acknowledged: read() from the RAB (the normal case);
+           - not yet acknowledged: zeros, counted as LATE: io missed its
+             enter margin, a failure that stays visible.
+```
+
+**P3. While playing**
+```
+track      Each cycle: rt_read().
+stream     rt_read() (role rt): read() from the RAB, raises the read
+           segment.
+io         Schedules io_serve() when there is room ahead (normal: a
+           refill).
+stream     io_serve() (role io), refill: fills on. A read error gives
+           cancel_fill(), which reads as missing.
+```
+A read error shows up only as missing frames here; the notice to the user stays T10 (read errors are hidden in core).
+
+**P4. NeedsStart: a broken contract**
+```
+stream     rt_read() (role rt): read() gives NeedsStart. It does so only
+           for a frame below the lowest readable segment (behind the kept
+           segments, or before the start: TRandomAccessBuffer.cpp:58-61,
+           :110). An underrun and a jump forward raise the read segment
+           and read as late, not NeedsStart; every jump comes through
+           rt_jump(). So NeedsStart means the track failed to report a
+           jump.
+           - Debug: an assert. It is the second net: rt_read()'s own
+             assert (the read continues the previous one, unless a
+             request came in between) fires first, also for a small
+             unannounced jump inside the window.
+           - Release, the safety net: the zeros count as missing, then a
+             new request of the enter kind (rt_enter(), commented as the
+             recovery after NeedsStart): its silence counts as late.
+io         Then as P1, step 2.
+```
+
+**P5. Leave: the release**
+```
+audio      The position passes the clip's leave moment (its end plus the
+           kept segments behind).
+track      rt_free().
+stream     rt_free() (role rt): a count with no frame. It is never
+           acknowledged, so from now on the audio thread provably reads no
+           more.
+io         Schedules io_serve().
+stream     io_serve() (role io), release: destroys the RAB, closes the
+           reader. Then the stream may go (the destructor's asserts: no
+           RAB, no open reader).
+```
+
+**P6. The schedule changes during playback (built in step 11)**
+
+An edit under the playhead: moving, splitting or deleting a clip while playing. Neither a transport jump (P1) nor the enter check (P2) asks for a clip that is moved to under the playhead, and nothing frees a clip that is deleted while it plays (Remon, 2026-11-29).
+```
+schedule   An edit while playing: a new schedule, through the existing
+           real-time transaction.
+audio   1. Applies it at the start of a cycle.
+track      Compares the old schedule with the new one:
+           - a clip that is added and whose enter moment already lies
+             before the position: rt_jump(frame). There is no margin, so
+             its silence counts as waiting;
+           - a clip that is added and whose enter moment lies after the
+             position: nothing now; the recomputed next-change time lets
+             the enter check (P2) find it;
+           - a clip that is removed: rt_free().
+           A clip whose placement changed counts as removed and added; for
+           one stream the newest request wins (io_serve()).
+stream     Nothing new: rt_jump() (P1) and rt_free() (P5).
+io      2. As in P1 (start) or P5 (release).
+```
+The work is the track's, at the apply of the schedule: it belongs to step 11 (the work order's build list), not to step 10.
+
+**What the GUI sees at a transport stop:** `gui_waiting_frames()`, `gui_late_frames()`, `gui_missing_frames()`, each as the difference since the last stop. Waiting may be above zero after a play or seek; late above zero means io missed an enter margin.
 
 ## 3. The record stream, `TRecordStream` (*proposal*)
 
@@ -150,9 +274,9 @@ track      From that cycle on it calls rt_write(): that cycle is every
 stream     rt_write() (role rt): the write position starts there, at 0.
 ```
 
-**The latency:** the first L frames are dropped once, at the start, by the stream's `io_flush()` (role io): it reads from frame 0 and discards L (a read that starts at L would raise the read segment past the filler).
+**The latency drop:** the recording latency's frames (*proposal* `latencyDropFrames`; not the playback's enter margin, §2.1) are dropped once, at the start, by the stream's `io_flush()` (role io): it reads from frame 0 and discards them (a read that starts after them would raise the read segment past the filler).
 
-**The peaks, later (Remon, 2026-11-29; not built in step 10):** the record stream will later feed the peaks of the file it writes: `io_flush()` hands them the same frames as the file, after the drop of the first L frames. The design leaves room for it: the drop of L lives in `io_flush()`, before the frames go anywhere, so the file and the peaks get the same frames from one place and nothing downstream knows L. The peaks belong to the file's peak domain, not to the stream (the work order's research question before the switch). The take's length is what the stream really wrote; nothing later corrects for latency. The GUI's live length (`TAudioRecorder::captured_length()`) is the one other place that knows L.
+**The peaks, later (Remon, 2026-11-29; not built in step 10):** the record stream will later feed the peaks of the file it writes: `io_flush()` hands them the same frames as the file, after the latency drop. The design leaves room for it: the latency drop lives in `io_flush()`, before the frames go anywhere, so the file and the peaks get the same frames from one place and nothing downstream knows the latency. The peaks belong to the file's peak domain, not to the stream (the work order's research question before the switch). The take's length is what the stream really wrote; nothing later corrects for latency. The GUI's live length (`TAudioRecorder::captured_length()`) is the one other place that knows the latency drop.
 
 **A refusal is per track** (Remon, Q2 A, for a failed open and for a pool without memory): at io's reply the session removes the failed writer, after the reply, and gives the user today's notice for that track (`tell_failure()`); the other recorders are attached in one transaction. The removal (the stream's, role io) closes its file, gives its RAB back if it has one, and deletes its empty file. The same route as a stop between 1 and 3.
 
@@ -181,7 +305,7 @@ io      A write failure: the write-failure event to the session.
 - a drop inside a take: `skip_to()` on one side, the skipped segments read as missing on the other;
 - the resume inside a segment: the zeros before the resume point (`begin_fill()`'s first frame) are missing, and were dropped in the cycles before;
 - a stop during a drop: both count up to the end frame, frames past it are counted by neither;
-- a drop inside the first L frames: both count it, although io discards those frames;
+- a drop inside the latency drop's frames: both count it, although io discards those frames;
 - a write failure: io goes on reading the RAB (a4), so the missing count goes on too.
 The dropped count is read with `observe()` after the stop's forward (the audio thread wrote it last before the stop's cycle).
 
@@ -295,6 +419,7 @@ session end_failed_take(): one real-time transaction with that one take,
 - **Record, the start:** the attach only after the add's reply, every take's first frame the same cycle; a stop before the reply leaves no take and no file.
 - **Record, after the stop:** in Debug an `rt_write()` after the stop's forward hits the permit's assert.
 - **Record, a write failure:** the take ends alone; io went on emptying the RAB, so the dropped count equals the missing count.
+- **Playback, an unannounced jump (Debug):** a read that does not continue the previous one, with no `rt_jump()` between, fires `rt_read()`'s assert, also inside the window (a child process).
 - **The RAB, headless:** `end_at(0)` on a fresh RAB (an end before any fill: the progress at 0, `has_frames()` false, `end_frame()` 0).
 - **Freewheel:** the questions false, then true after io filled (the wait hook called, no wait implemented).
 - **The role asserts** fire in Debug for a call on the wrong thread.
@@ -314,8 +439,8 @@ session end_failed_take(): one real-time transaction with that one take,
   - states: added; opening (`io_open()` runs); open (the RAB exists, the attach may come); refused; recording, nothing due; flushing (`io_flush()` runs); stop requested while a flush runs; stopping (`io_stop()` runs); done (replied);
   - events: added; `io_open()` done (open or refused); segments to write (the audio thread filled one: a wake reason); `io_flush()` done (with a write failure or not); the stop's forward; `io_stop()` done; a removal (a refused stream, a stop before the add's reply).
 - **playback:**
-  - states: no RAB (free); starting (a new assignment count: open the reader, make the RAB, `start_at()`, fill, acknowledge); filled ahead, nothing due; refilling (`io_fill()` runs); outdated (a new count came while a fill runs: the next fill takes it); freeing (a free count: the RAB and the reader go); a removal while a transfer runs (its own state, never taken for ready: T207);
-  - events: a new assignment count (the audio thread rings it); room ahead (the reader raised its read segment: a wake reason); `io_fill()` done (a read failure gives `cancel_fill()`, read as missing); a free count; a removal.
+  - states: no RAB (free); starting (a new assignment count: open the reader, make the RAB, `start_at()`, fill, acknowledge); filled ahead, nothing due; refilling (`io_serve()` runs its refill); outdated (a new count came while a fill runs: the next fill takes it); freeing (a free count: the RAB and the reader go); a removal while a transfer runs (its own state, never taken for ready: T207);
+  - events: a new assignment count (the audio thread rings it); room ahead (the reader raised its read segment: a wake reason); `io_serve()` done (a read failure gives `cancel_fill()`, read as missing); a free count; a removal.
 - **the order between them:** at most one transfer per stream at a time; a stop or a free waits for the running transfer; a removal never overtakes the add's reply.
 
 ## 8. Questions this plan does not answer (not decided)
@@ -327,5 +452,6 @@ session end_failed_take(): one real-time transaction with that one take,
 4. **Who owns a stream between making and removal:** moves to the step-11 research; step 10 fixes the destructor's precondition (§5).
 5. **The wait hook's shape:** moves to T34; step 10 only calls the hook.
 
-**Open, for Remon before the plan's OK:**
-6. **The silence before io's first confirmation:** is it late, or counted apart as "waiting for the start"? See the question of 2026-11-29.
+6. **The silence before io's first confirmation (Remon, B):** counted as waiting after a jump, as late after an enter; the kind follows from the trigger, named at the call (`rt_enter()`, `rt_jump()`).
+
+7. **NeedsStart (Remon, A after the check):** in normal use it does not happen (§2.1, P4): an assert in Debug, and in Release the recovery as a request of the enter kind.

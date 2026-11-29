@@ -3242,8 +3242,9 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   limit `TSheet.cpp:1172` asks for. It is a fact about the platform, not a
   part of io's planning: it can move to support, so that 10b's io keeps
   only its planning.
-- **T233 (low): the test `shortcut_parity` failed once under TSan** (Remon,
-  2026-11-29). 2026-11-29, `rebuild/phase-b` at 2d64c495, the TSan build
+- **T233 (middle): the test `shortcut_parity` failed once under TSan** (Remon,
+  2026-11-29; raised to middle: the silent failure is most likely a TSan
+  report that the test swallowed). 2026-11-29, `rebuild/phase-b` at 2d64c495, the TSan build
   against the TSan Qt, `ctest -j2`: Failed after 0.69 s with no output at
   all; run alone (`tests/shortcut-parity/check.sh` on the same binary, and
   `ctest -R` three times) it passes. The test starts the traverso binary
@@ -3254,9 +3255,15 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     binary (TSan's exit code after a report at start or at exit) ends the
     script at once with no output at all: that fits the failure. Not
     proven: the report itself is lost.
-  - **Proposal:** the script keeps the binary's output and prints it with
-    the exit code when the binary fails, so the next failure shows its
-    cause (a test fix). Output:
+  - **The test fix (Remon, 2026-11-29):** the script keeps the binary's
+    output and prints it with the exit code when the binary fails. Then
+    `shortcut_parity` runs about twenty times under TSan, and what TSan
+    says is reported.
+  - **Run 2026-11-29 with the fixed script** (the TSan build of
+    `rebuild/phase-b` against the TSan Qt, ctest's `TSAN_OPTIONS`): 20
+    runs one at a time and 20 runs two at a time, all exit 0 and no TSan
+    report. Not reproduced; the next failure now shows its output.
+    Results: `~/Development/Traverso/dev-lab/test-results/t233-shortcut-parity-tsan-x20-2026-11-29/`. Output:
   `~/Development/Traverso/dev-lab/test-results/rebuild-phase-b-tsan-ctest-FAILED-2026-11-29.log`.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore

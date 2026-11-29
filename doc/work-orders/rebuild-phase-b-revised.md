@@ -28,7 +28,7 @@ Step 6 (takes) waits for T204. What follows replaces the part of the old work or
 - **A stream is a composition** of the domains, with no base class and no logic of its own:
   - **a playback stream:** an immutable description (the source, its channels and length; §8), a reader (audiofileio) and a RAB. io fills the RAB and the audio thread reads it. The file position to read belongs to the assignment (`assign()` at enter), not to the description;
   - **a record stream:** the same description, a writer (audiofileio) and a RAB. The audio thread fills it and io reads it to the file.
-- **The GUI's schedule knows when:** each entry has its enter time (start − L) and its leave time (end plus the keep-behind).
+- **The GUI's schedule knows when:** each entry has its enter time (start − the enter margin, about 4 s; not the recording's latency drop) and its leave time (end plus the keep-behind).
 - **The audio thread notices and rings (option b, decided):** it compares the position with those times and calls the stream's `assign()`, with the file position at enter and a free assignment at leave.
 - **io lends in source time:** at enter it gives a RAB from the pool and a reader, fills and acknowledges. At leave it takes them back. That is safe by cause: a free assignment is a count the audio thread never reads at.
 - **A seek** goes through io's seek set. **A change of rate or buffer size** is a stop and start of the audio thread, caught at the driver.
@@ -252,7 +252,8 @@ It also delivers:
   1. the clip's source as a value: the clip holds its `AudioSourceId` and no reader; the GUI reads the source's facts in one place (`TResourcesManager`'s `SourceData`); `get_readsource()` goes; the source's record leaves the reader (PoC clip-streams steps 3, 5a and 5b);
   2. the io route: the stream made per clip in the mutation and sent through `TClipMutationRoute` (`add_stream`, a forward of the real-time transaction); a removal out of the schedule, then out of io after applied;
   3. the stream assigned in the call graph: the schedule entry carries it, with its enter and leave times; the enter and leave check of step 10 rings `assign()`;
-  4. the GUI's computation of the memory need: the maximum overlap, including L, over the schedule, sent to io as `reserve()` (9d);
+     - **the schedule changes during playback** (`doc/design/stream-classes.md` §2.1, P6; Remon, 2026-11-29): at the apply of a new schedule the track compares it with the old one: an added clip whose enter moment already lies before the position gets `rt_jump()` (its silence counts as waiting), a removed clip gets `rt_free()`. The stream needs nothing new;
+  4. the GUI's computation of the memory need: the maximum overlap, including the enter margin, over the schedule, sent to io as `reserve()` (9d);
   5. the pool as the first member of `Traverso` (9d defers it to here);
   6. legacy removed: `TBufferedAudioStream`, its reader and writer, the queue slots, the bindings of the PoCs if any came in, and io's old stream half (`TIOStream` and what 10b replaces).
 - **The buffer-fill meter (Remon, 2026-11-29): a successor from the RAB, or it goes; decided here, not lost by accident.** The GUI's meter (`InfoWidgets.cpp:175-176`, through `TSheet::get_read_lowest_buffer_fill()` and `get_write_lowest_buffer_fill()`, `TSheet.cpp:1202-1210`) reads io's `m_lowestBufferFill` and `m_lowestWriterFill`, which go with io's old stream half. A successor could come from the RAB (`segments_filled_ahead()` per stream, the lowest of them); or the meter goes, with the counters (late, missing, dropped) as the report instead.
