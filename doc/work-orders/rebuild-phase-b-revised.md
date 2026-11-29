@@ -10,7 +10,13 @@ Done on `rebuild/phase-b`:
 
 Done on `phase-b/memory-pool` and `phase-b/rab` (not merged yet):
 - step 8, the memory pool (`TLockedMemoryPool`, cedf5f65);
-- step 9, the RAB on the pool (`TRandomAccessBuffer`, `TSegmentSlots`, 5f9d1e3b).
+- step 9, the RAB on the pool (`TRandomAccessBuffer`, `TSegmentSlots`, 5f9d1e3b);
+- step 9b, the RAB for the writer too (b01f54c4);
+- step 9c, the library rtmemory (ccc1bf3b).
+
+**Branches (Remon, 2026-11-28):**
+- `phase-b/memory-pool` and `phase-b/rab` join `rebuild/phase-b` after 9d;
+- then one branch per step for 10, 10b and 11, each off `rebuild/phase-b`.
 
 Step 6 (takes) waits for T204. What follows replaces the part of the old work order that assumed a reader per clip with a ring of its own.
 
@@ -70,10 +76,42 @@ A buffer of one stream's audio around a read position, built from the contracts 
 
 ### Step 9d. The pool review
 
-- **Growing ahead on io's request:** `reserve(bytes, count)`, called by io's worker when the GUI sends the need as an io job. One region per lock (T152).
-- **Questions for Remon, decided before 9d starts:**
-  1. The route by which a failed lock (`RLIMIT_MEMLOCK`) is told to the user (T152, open).
-  2. Giving memory back: when free regions go back to the system, and up to which need (T152, open).
+Remon's answers of 2026-11-28 (decision log) settle its design:
+- **`reserve(needs)`: one function for growing and shrinking, with the whole picture** (every class's need at once; a class not in it needs nothing; equal sizes add up; the RAB converts its shape to the need, `pool_need()`).
+  - io's worker calls it when the GUI sends the need as an io job. It sets the pool's target both ways, in steps of a region (2 MiB).
+  - The target is the sum of the regions per size class plus one region of margin.
+  - A region is mapped, advised and locked outside the mutex, also by `take()`, and unlocked and unmapped outside it: no system call under the mutex, in any call.
+  - It unmaps the free regions above the target, and only free ones.
+  - Closing a project sends an empty picture, so after a very large project a small one gives the locked memory back.
+- **A failed lock told to the user:**
+  - the application gives the pool its report function at its making, a constructor argument (a `std::function`, no Qt in rtmemory);
+  - the pool calls it at the moment a lock fails: at the start, after reading `RLIMIT_MEMLOCK`, and after a `reserve()` or `take()` that could not lock;
+  - the function runs on the caller's thread, and the application's function hops to the GUI thread.
+- **Tests:**
+  - grow and shrink by `reserve()`;
+  - the margin;
+  - no region in use unmapped;
+  - a project closed (an empty picture);
+  - the report once per `reserve()` with a failure, and from `take()` once until a lock or map succeeds again;
+  - two threads.
+- **Not in 9d:** making the pool the first member of `Traverso`, and the GUI's computation of the need. Both come with their users (step 11).
+
+### Step 9f. Thread roles and cross-thread values
+
+(9e was the scrubbing plan, set aside: decision row of 2026-11-28.)
+
+- **What (Remon, 2026-11-28):**
+  - a thread-local role in support (rt, io, gui), set by each thread at its start, checked in Debug only;
+  - `TCrossThreadValue<T, TThreadRole writer>` in support: a value with one writer that other threads observe, with `publish()` (store release), `observe()` (load acquire), `own()` (relaxed load by the writer) and `add()` (relaxed fetch_add, integral `T` only);
+  - `publish()`, `own()` and `add()` assert the writer's role in Debug; no exchange in this type;
+  - no `memory_order` outside it in new code.
+- **Order:**
+  1. both APIs shown to Remon with a filled-in example, before building (done: `doc/design/cross-thread-values.md`, approved 2026-11-28);
+  2. built with headless tests (the role asserts fire on the wrong thread in Debug);
+  3. a small refactor of domain code only: every raw atomic store, load or fetch_add with a memory order in core and waveform moves to `TCrossThreadValue`, behaviour unchanged. First the list of every use with file:line and its meaning; a use that fits none goes to Remon;
+  4. its own commit, and Fable reviews the diff on intent (each conversion keeps its ordering).
+- **Not in this step:** the building blocks (audioruntime, support, ioscheduler, rtmemory, the RAB). They are converted later, block by block (the findings list, §5).
+- **Step 10's classes** use `TCrossThreadValue`.
 
 ### Research for step 10. The streams as a forced composition
 
@@ -84,20 +122,60 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
 - **What:** new playback and record stream classes as a forced composition on the RAB, per the research. They are headless, tested, and have no users yet.
 - **The rules from Remon's decisions:**
   - no common base class and no logic of any domain inside them;
-  - members reached by role (`io_`, `rt_`, `gui_`), with a debug assert on the thread;
-  - io's step per stream as a value;
+  - members reached by role (`io_`, `rt_`, `gui_`), with a debug assert on the thread: a thread-local role in support, set by each thread at its start, checked in Debug only (its API to Remon before building);
+  - io reaches a stream's work through a function pointer plus context (as `TProcessCallBack` binds the call graph's steps): the classes give fill (playback: file to RAB) and flush (record: RAB to file), and io links nothing new;
+  - the description holds the source's own frames at the file's rate; io passes the RAB's end in output frames at `start_at()`;
+  - io opens the record stream's writer and makes its RAB; a failed open comes back through the existing reply route;
   - the audio thread keeps no assignment state;
-  - real time against freewheel chosen in the stream, which waits at one place (T34);
-  - the stream counts and reports `missingFrames`, with a test;
+  - real time against freewheel chosen in the stream; step 10 gives the interface only (`rt_has_frames()`, the record stream's can-fill question, a hook for the wait), the wait itself is T34;
+  - counters on the stream (late, missing, dropped), read at an event (the GUI at a transport stop, `TRecordingSession` at the end of a take), plus one real-time log line at the start of a run of failures; with a test;
   - the record stream keeps sync at a drop.
 - **Option b's enter and leave check, headless:** the audio thread's comparison of the position with the next-change time per track, and the schedule's recomputation of that time at the apply of a new schedule (§7.1), built and tested without users.
 
+### Step 10b. io's new stream half
+
+- **What:** io's stream half rebuilt as its own entity, headless, no users, tested with step 10's classes (Remon, 2026-11-28).
+- **Kept as it is (the route half):** `TIOTransaction`, `after_applied`, the io queues and delivery, replies, workers, idle tasks, thread checks, and their tests.
+- **Replaced (in step 11; until then both live):** `TIOStream` and its virtuals, `StreamWork`, `State` and `StepInfo`, the groups' transport (timeline time), the seek count in the stream, the planner's input, "writer = no song", the rate path.
+- **The new half:**
+  - per stream its transfer as a value, `TIOTransfer`, with `run()` and its result `TIOTransferResult`, bound to the stream's fill or flush;
+  - a stream without a RAB until it is rung;
+  - source time only.
+- **Its specification:** the contracts in today's headers (`TIOStream.h`, `TIOScheduler.h`) and the route tests.
+- **Its design questions** (raised by the research for step 10):
+  - one list or two, and what a reply names;
+  - the route of enter and leave from the audio thread to io (a round over 4000 streams costs about 64 µs, Remon's estimate of 2026-11-28, so io wakes only at enter and leave: measured at 4000);
+  - a running transfer that learns it is outdated;
+  - the writer's end (the RAB's end or the end set);
+  - who computes a stream's start in source time at a seek;
+  - how io gets the pool;
+  - a resampler change for open readers;
+  - a read failure in `TIOTransferResult`.
+- **Naming:** "step" leaves io (it is the call graph's word). What io does per stream is a transfer.
+
 ### Research for step 11. The switch
 
-How the legacy stream classes are removed in one step, along step 11's build list: their users, what each item of the list changes, and in which order. Research only, as for step 10.
+How the legacy stream classes and io's old stream half are removed in one step, along step 11's build list: their users, what each item of the list changes, and in which order. Research only, as for step 10. It takes along who owns a stream between its making and its removal, and lists again, with file:line, what the switch breaks in ioscheduler and core.
+
+It also delivers:
+- **The contracts the switch must keep, each with a test:** as the observable behaviour, not the mechanism, so the decisions on the end (10b: the writer's end) and on the seek (a jump outside the RAB's window is a new start; the seek count leaves the stream) stay open where they are taken:
+  - `TRecordingSession`: the stop flow; the writer's finishing (everything put in before the stop is written, then the file closes); the empty take; the normalization range;
+  - the reader: the seek (a seek plays from its target); freewheel.
+- **The design of a change of rate or buffer size** as a stop and start of the audio thread (the placeholder before the switch).
+- **The legacy-mechanism checklist:** per mechanism what replaces it, or that it goes:
+  - slot queues and their recycling;
+  - a position per slot;
+  - draining at a seek;
+  - the sync status and the resync count;
+  - the ring's zero fill;
+  - the fill in percent;
+  - the blocking queue;
+  - the log line per cycle (`TAudioClip.cpp:608` on master's last commit of 2026-11-15, 899f7816): the new streams count and log once per run of failures;
+  - the unused timeline location in the writer's slot (`TBufferedAudioStreamWriter.cpp:191` there);
+  - the legacy writer's `m_isRecording` with two writers (the GUI and io's step), which fits no `TCrossThreadValue` (step 9f).
 
 **Findings to take along (Remon, 2026-11-28): a seek whose target the RAB already holds does not reset.**
-- **What the RAB allows today:** a jump forward within the segments ahead, or back within the segments behind, reads directly: `has_frames()` is true, so no `start_at()` is needed. Further back needs scrubbing in the RAB (9e) or a new start.
+- **What the RAB allows today:** a jump forward within the segments ahead, or back within the segments behind, reads directly: `has_frames()` is true, so no `start_at()` is needed. Further back needs a new start (Remon, 2026-11-28: the RAB stays forward-only, decision log).
 - **The seek path as designed always resets:** io takes the RABs and gives new ones, and the seek waits for the whole window (evaluation §4.5, §7.3 here).
 - **The shortcut to add:** if every stream's RAB holds the target, the audio thread only moves its read position. No io seek set, no wait. Otherwise the full seek.
 - **To check in the research:**
@@ -110,18 +188,21 @@ How the legacy stream classes are removed in one step, along step 11's build lis
 
 ### Before the switch
 
+- **A change of rate or buffer size as a stop and start of the audio thread** (evaluation §4.6): a placeholder; its design comes from the step-11 research.
 - **Evaluation item 5,** if the research says it is needed: the legacy reader is still a `TIOStream` although it never enters io.
 - **The freewheel wait (T34).**
 - **A baseline measurement** of the play phase and of a seek, before the switch.
 
 ### Step 11. The switch
 
-- **What:** every legacy stream class removed in one step, and the new streams in their place.
+- **What:** every legacy stream class and io's old stream half removed in one step, and the new streams and io's new stream half (10b) in their place.
 - **The build list:**
   1. the clip's source as a value: the clip holds its `AudioSourceId` and no reader; the GUI reads the source's facts in one place (`TResourcesManager`'s `SourceData`); `get_readsource()` goes; the source's record leaves the reader (PoC clip-streams steps 3, 5a and 5b);
   2. the io route: the stream made per clip in the mutation and sent through `TClipMutationRoute` (`add_stream`, a forward of the real-time transaction); a removal out of the schedule, then out of io after applied;
   3. the stream assigned in the call graph: the schedule entry carries it, with its enter and leave times; the enter and leave check of step 10 rings `assign()`;
-  4. legacy removed: `TBufferedAudioStream`, its reader and writer, the queue slots, the bindings of the PoCs if any came in.
+  4. the GUI's computation of the memory need: the maximum overlap, including L, over the schedule, sent to io as `reserve()` (9d);
+  5. the pool as the first member of `Traverso` (9d defers it to here);
+  6. legacy removed: `TBufferedAudioStream`, its reader and writer, the queue slots, the bindings of the PoCs if any came in, and io's old stream half (`TIOStream` and what 10b replaces).
 - **The writer's calls** (`skip_to()`, `set_end()`, `end_last_fill()`, `NoEnd`, `begin_fill()`'s first frame) get their user here (`doc/ahead-of-use.md`, limit: this step's commit).
 
 ### The measurement after the switch
@@ -138,6 +219,19 @@ Against the baseline before it.
 - **T134:** the transport location (the first rolling cycle after a seek starts at the published, old position) and the queued locate on `audio-recorder-queue`.
 - **The memory-path candidates C1–C6** of the evaluation.
 - **Moving today's `mlock()` users** (`TChannelBuffer`, `RingBufferNPT`) to the pool.
+- **Scrub and reverse play:**
+  - scrubbing works as seeking (Remon, 2026-11-28: the RAB stays forward-only; a jump within the window reads directly, a jump further is a new start);
+  - reverse play is T221 (the RAB in mirrored frames, a backward mode of the audiofileio reader).
+- **Today's findings list (Remon, 2026-11-28),** kept here until each has its task:
+  - a deadline plus hysteresis;
+  - the range window and signed speed;
+  - a wake reason per user instead of the tick;
+  - the function-effect warnings as errors (T219);
+  - the RAB's layout (T220);
+  - the building blocks to `TCrossThreadValue`, block by block (audioruntime, support, ioscheduler, rtmemory, the RAB), after step 9f;
+  - a role handover for `TCrossThreadValue`, when the RAB is converted (its read segment has two writers one after the other: the owner in `start_at()`, the audio thread after the acknowledge);
+  - the exchanges `m_runStartPending` (`TSheet.cpp:591`) and `TPeakCache.cpp:244` (Remon, a finding of step 9f);
+  - the copy and the merge (`TAudioFileCopyConvert`, `TAudioFileMerger`) as `QThread`s of their own with no role and disk access outside io; their peak streams' values fit no `TCrossThreadValue` until they go through io.
 
 ## 6. Measurements
 

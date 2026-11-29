@@ -38,10 +38,22 @@ void t_memory_unmap(void* start, std::size_t)
     VirtualFree(start, 0, MEM_RELEASE);
 }
 
+std::size_t t_memory_lock_limit()
+{
+    SIZE_T minimum = 0;
+    SIZE_T maximum = 0;
+    // A failed query: no limit known, as on POSIX
+    if (!GetProcessWorkingSetSize(GetCurrentProcess(), &minimum, &maximum)) {
+        return TMemoryNoLockLimit;
+    }
+    return std::size_t(minimum);
+}
+
 #else
 
 #include <cerrno>
 #include <sys/mman.h>
+#include <sys/resource.h>
 
 // Maps twice the size and gives back the parts before and after an aligned
 // range: mmap() itself aligns to a page only.
@@ -99,6 +111,19 @@ void t_memory_unlock(void* start, std::size_t bytes)
 void t_memory_unmap(void* start, std::size_t bytes)
 {
     munmap(start, bytes);
+}
+
+std::size_t t_memory_lock_limit()
+{
+    rlimit limit{};
+    if (getrlimit(RLIMIT_MEMLOCK, &limit) != 0 || limit.rlim_cur == RLIM_INFINITY) {
+        return TMemoryNoLockLimit;
+    }
+    // A 64-bit limit past what a size_t holds (32-bit builds): no limit in practice
+    if (std::uintmax_t(limit.rlim_cur) >= std::uintmax_t(TMemoryNoLockLimit)) {
+        return TMemoryNoLockLimit;
+    }
+    return std::size_t(limit.rlim_cur);
 }
 
 #endif

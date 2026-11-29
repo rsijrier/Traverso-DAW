@@ -193,6 +193,23 @@ static void test_making()
         check(stereo->segments_ahead() == Ahead && stereo->segments_behind() == Behind, "making: the shape asked for");
     }
     check(pool.buffers_in_use() == 0, "making: destroying gives the memory back");
+
+    // pool_need(): the need itself, and on a fresh pool a count the margin
+    // cannot hide: 12 stereo playback streams are 24 buffers of 256 KiB,
+    // 3 regions plus the margin
+    const TLockedMemoryPool::Need need = Rab::pool_need(2 * 12, Ahead, Behind);
+    check(need.bufferBytes == 256 * 1024 && need.count == 24, "making: pool_need() gives 24 buffers of 256 KiB");
+    TLockedMemoryPool fresh;
+    (void)fresh.reserve({&need, 1});
+    check(fresh.target_regions() == 4 && fresh.regions() == 4, "making: the reserved need is 4 regions");
+    {
+        std::vector<std::unique_ptr<Rab>> rabs;
+        for (int i = 0; i < 12; ++i) {
+            rabs.push_back(Rab::make(fresh, 2, Ahead, Behind));
+        }
+        check(fresh.regions() == 4 && fresh.buffers_in_use() == 24, "making: 12 stereo streams fit what pool_need() reserved, no new region");
+    }
+    (void)fresh.reserve({});
 }
 
 static void test_fill_and_read()

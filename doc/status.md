@@ -601,7 +601,7 @@ Other open tasks:
       `MAP_HUGETLB` would fail without the administrator. Where the system
       has no huge pages, the chunks are the same size with normal pages.
     - *Overruled 2026-11-28 (decision log, growing ahead): the start sizes
-      below give way to a need the GUI sends as an io job (step 12).*
+      below give way to a need the GUI sends as an io job (step 9d, used in step 11).*
     - One huge page at the start for the small users. That is 64 channels
       at 8192 frames, more at smaller buffers; they grow it at their setup
       if they need more.
@@ -658,8 +658,8 @@ Other open tasks:
   - Growing ahead (Remon, 2026-11-28): the GUI computes the need from its
     schedule (the most clips inside the window at once, times their
     channels) and sends it as an io job; io's worker calls the pool's
-    `reserve(bytes, count)`. The growth at `take()` stays as a safety net.
-    Comes with step 12, where the schedule has its enter times. Reason: the
+    `reserve(needs)`. The growth at `take()` stays as a safety net.
+    Built in step 9d (`reserve(needs)`); the GUI's computation of the need comes with step 11 (the switch). Reason: the
     first growth costs 26–229 ms at 100 MB (huge pages found by compaction),
     and would otherwise land on the first large seek.
   - Per region (Remon, 2026-11-28, built in step 8): a region whose last
@@ -667,16 +667,16 @@ Other open tasks:
     locked, for any class; `take()` fills the fullest region of its class
     first. So regions go where they are needed, and a rate or buffer size
     change gives the new size classes the same regions.
-  - **Open: the pool never gives memory back to the system.** Its locked
+  - **Designed and built in step 9d (2026-11-28): giving memory back** (`reserve(needs)` both ways, one region of margin). Was open: the pool never gave memory back to the system. Its locked
     memory stays at the highest need until the application ends (a large
     project followed by a small one keeps the large one's). The free regions
     are the ones to give back; when, and up to which need (the GUI's
-    `reserve()` of step 12), is to be designed.
+    `reserve()` of step 9d) was to be designed.
   - Words: the code says region for the design's chunk (2 MiB) and buffer
     for its block (one channel), because block is the RAB's word for 2048
     frames. `take()` passes over the class's regions to find the fullest
     with room (option C); `give_back()` is O(1).
-  - **Open: telling the user about a failed lock.** The pool logs the first
+  - **Designed and built in step 9d (2026-11-28): telling the user** (the owner's function, given to the pool's constructor). Was open: telling the user about a failed lock. The pool logs the first
     unlocked region (`TLOG_W`) and counts them (`unlocked_regions()`), but
     has no route to the user, as `TChannelBuffer`'s handler has through
     `TInformUser`. Reading the count to find the event would be polling; the
@@ -686,7 +686,7 @@ Other open tasks:
     minimum working set (a few dozen pages), so every region would stay
     unlocked without `SetProcessWorkingSetSize()`; and `VirtualAlloc()`
     aligns to 64 KiB, not to the region.
-  - For step 12: a region is mapped and locked under the pool's mutex, so a
+  - Solved in step 9d (2026-11-28, Remon: map outside the mutex): a region was mapped and locked under the pool's mutex, so a
     `reserve()` of many regions in one lock holds every other `take()` and
     `give_back()` for the whole growth (26–229 ms at 100 MB). Grow one
     region per lock.
@@ -3131,7 +3131,7 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   own cache lines** (Remon, 2026-11-28; found in the review of step 9b).
   `TRandomAccessBuffer` keeps the filler's `m_fillFrom` and progress next to
   the reader's `m_readSegment`, so the two threads write the same cache
-  line (false sharing). Measure first (step 12's play measurement), then
+  line (false sharing). Measure first (the play measurement after the switch), then
   group the fields by writer.
 - **T221 Reverse play from the RAB: research** (Remon, 2026-11-28; later,
   not in this work order). The RAB is forward-only: its read segment only

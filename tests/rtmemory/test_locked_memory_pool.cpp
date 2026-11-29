@@ -6,7 +6,14 @@
 // 96 kHz. A clip holds its buffers from 0.85 s before its start until
 // 0.51 s after its end (20 blocks ahead, 12 behind).
 //
-// Every case but the two-thread one keeps the address ranges of the buffers
+// reserve() growing and shrinking (the margin, two classes, a class out of
+// the picture, a project closed, a large project then a small one),
+// reserve() beside a user thread, two reserve() calls that meet, the fullest
+// region first, take() beside a large reserve() (printed), give_back()
+// under an allocator that fails, and the report of a failed lock. A failed map is
+// tested apart (test_pool_failed_map.cpp, a test platform layer).
+//
+// Every case but the thread ones keeps the address ranges of the buffers
 // it holds (LiveBuffers) and checks each new buffer against them, so a
 // buffer handed out twice, or overlapping another, fails the case in every
 // build, also without the pool's asserts.
@@ -29,12 +36,16 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <new>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <map>
 #include <random>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -42,6 +53,40 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+// An allocator that can fail every allocation on this thread: give_back()
+// must never allocate. A sanitizer brings its own operator new, so the
+// replacement (and the test) is left out there; the test is single-threaded
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+#define T_OWN_ALLOCATOR 0
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+#define T_OWN_ALLOCATOR 0
+#endif
+#endif
+#ifndef T_OWN_ALLOCATOR
+#define T_OWN_ALLOCATOR 1
+#endif
+
+#if T_OWN_ALLOCATOR
+static thread_local bool t_failAllocations = false;
+
+void* operator new(std::size_t bytes)
+{
+    if (t_failAllocations) {
+        throw std::bad_alloc();
+    }
+    if (void* memory = std::malloc(bytes ? bytes : 1)) {
+        return memory;
+    }
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t bytes) { return operator new(bytes); }
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+void operator delete[](void* memory) noexcept { std::free(memory); }
+void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
+#endif
 
 static int failures = 0;
 
@@ -54,6 +99,7 @@ static void check(bool ok, const char* what)
 }
 
 using Buffer = TLockedMemoryPool::Buffer;
+using Need = TLockedMemoryPool::Need;
 
 static constexpr std::size_t Region = TLockedMemoryPool::RegionBytes;
 static constexpr std::size_t Rab48k = 256 * 1024;
@@ -460,6 +506,299 @@ static void test_gui_and_io_threads()
     check(pool.buffers_in_use() == 0 && pool.free_regions() == pool.regions(), "two threads: all back, every region free");
 }
 
+// The whole picture of needs, as the GUI sends it through io
+static TLockedMemoryPool::ReserveResult reserve(TLockedMemoryPool& pool, std::initializer_list<TLockedMemoryPool::Need> needs)
+{
+    return pool.reserve(std::span<const TLockedMemoryPool::Need>(needs.begin(), needs.size()));
+}
+
+// reserve(): the need sets the regions both ways, in steps of a region,
+// with one region of margin; only free regions go back to the system
+static void test_reserve_grows_and_shrinks()
+{
+    TLockedMemoryPool pool;
+    LiveBuffers live(pool);
+    // 40 buffers of 256 KiB are 5 regions, plus the margin
+    check(reserve(pool, {{Rab48k, 40}}).notMapped == 0, "reserve: all regions mapped");
+    check(pool.target_regions() == 6 && pool.regions() == 6 && pool.free_regions() == 6, "reserve: grows to the need plus one region");
+    std::vector<Buffer> buffers;
+    for (int i = 0; i < 40; ++i) {
+        buffers.push_back(live.take(Rab48k));
+    }
+    check(pool.regions() == 6, "reserve: taking what was reserved maps nothing");
+
+    // A smaller need while 24 buffers (3 regions) are still in use
+    for (int i = 0; i < 16; ++i) {
+        live.give_back(buffers.back());
+        buffers.pop_back();
+    }
+    reserve(pool, {{Rab48k, 8}});
+    check(pool.target_regions() == 2, "reserve: the target follows the smaller need");
+    check(pool.regions() == 3 && pool.free_regions() == 0, "reserve: regions in use stay, the free ones above the target go");
+    for (const Buffer& buffer : buffers) {
+        live.give_back(buffer);
+    }
+    buffers.clear();
+    reserve(pool, {{Rab48k, 8}});
+    check(pool.regions() == 2, "reserve: once given back, they go down to the target");
+
+    // Two classes in one picture: the target is the sum of their regions,
+    // plus the margin; equal sizes add up (a playback and a record RAB)
+    reserve(pool, {{Rab48k, 8}, {Rab96k, 4}});
+    check(pool.target_regions() == 1 + 1 + 1 && pool.regions() == 3, "reserve: two classes add up");
+    reserve(pool, {{Rab48k, 8}, {Rab48k, 8}});
+    check(pool.target_regions() == 2 + 1, "reserve: equal sizes add up");
+
+    // A rate change: the old class falls out of the picture
+    reserve(pool, {{Rab96k, 4}});
+    check(pool.target_regions() == 1 + 1, "reserve: a class not in the picture needs nothing");
+
+    // A project closed: an empty picture, the margin stays
+    reserve(pool, {});
+    check(pool.target_regions() == 1 && pool.regions() == 1, "reserve: a project closed leaves the margin");
+
+    // After a large project, a small one gives the locked memory back
+    reserve(pool, {{Rab48k, 400}});
+    check(pool.regions() == 51, "reserve: a large project, 51 regions");
+    reserve(pool, {{Rab48k, 16}});
+    check(pool.regions() == 3, "reserve: a small one after it gives 48 back");
+    check(live.overlaps() == 0, "reserve: no buffer overlaps another");
+}
+
+// reserve() on io's worker while another thread takes and gives back: a
+// fixed number of reserve() calls, so the test's length is bounded
+static void test_reserve_beside_users()
+{
+    TLockedMemoryPool pool;
+    std::atomic<int> overwritten{0};
+    std::thread user([&] { overwritten += use_pool(pool, std::uint64_t(3) << 40, 3u, Rab48k, 64); });
+    std::mt19937 random(9);
+    for (int i = 0; i < 200; ++i) {
+        reserve(pool, {{Rab48k, random() % 200}});
+    }
+    user.join();
+    reserve(pool, {});
+    check(overwritten.load() == 0, "reserve beside users: no buffer held by two");
+    check(pool.buffers_in_use() == 0 && pool.regions() == 1, "reserve beside users: all back, down to the margin");
+}
+
+// take() beside a large reserve() (mapping and unmapping 50 regions at a
+// time), measured and printed. Whether a map runs outside the mutex is tested
+// without a clock in test_pool_failed_map.cpp
+static void test_take_beside_a_large_reserve()
+{
+    using Clock = std::chrono::steady_clock;
+    TLockedMemoryPool pool;
+    // The time of one region, measured alone: the worst of 20
+    Clock::duration oneRegion{};
+    for (int i = 0; i < 20; ++i) {
+        const auto start = Clock::now();
+        reserve(pool, {{Rab48k, 8 * std::size_t(i + 1)}});
+        oneRegion = std::max(oneRegion, Clock::now() - start);
+    }
+    reserve(pool, {});
+
+    std::atomic<bool> done{false};
+    std::thread io([&] {
+        for (int round = 0; round < 10; ++round) {
+            reserve(pool, {{Rab48k, 400}});
+            reserve(pool, {});
+        }
+        done.store(true);
+    });
+    Clock::duration longestTake{};
+    long takes = 0;
+    while (!done.load()) {
+        const auto start = Clock::now();
+        Buffer buffer = pool.take(Rab96k);
+        longestTake = std::max(longestTake, Clock::now() - start);
+        pool.give_back(buffer);
+        ++takes;
+    }
+    io.join();
+    reserve(pool, {});
+    const auto us = [](Clock::duration d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
+    std::printf("promise: %ld takes, the longest %lld us; one region alone %lld us\n", takes, static_cast<long long>(us(longestTake)),
+                static_cast<long long>(us(oneRegion)));
+    // The take maps its own region when the pool has none free: one region,
+    // with the scheduler's slack on top
+    // A measurement only: the promise itself is tested without a clock
+    // (test_pool_failed_map.cpp, a take() and a reserve() inside their map)
+}
+
+// Giving back never allocates: m_freeRegions keeps room for every region,
+// so give_back() runs under an allocator that fails every allocation
+static void test_give_back_never_allocates()
+{
+#if !T_OWN_ALLOCATOR
+    std::printf("never allocates: skipped (a sanitizer's operator new)\n");
+    return;
+#else
+    TLockedMemoryPool pool;
+    std::vector<Buffer> buffers;
+    for (int i = 0; i < 24; ++i) {
+        buffers.push_back(pool.take(Rab48k));
+    }
+    for (int i = 0; i < 4; ++i) {
+        buffers.push_back(pool.take(Rab96k));
+    }
+    bool threw = false;
+    t_failAllocations = true;
+    try {
+        // The last buffer of each region sends the region to the free list
+        for (const Buffer& buffer : buffers) {
+            pool.give_back(buffer);
+        }
+    } catch (const std::bad_alloc&) {
+        threw = true;
+    }
+    t_failAllocations = false;
+    check(!threw && pool.buffers_in_use() == 0 && pool.free_regions() == pool.regions(),
+          "never allocates: every give_back() ran under an allocator that fails, every region free");
+#endif
+}
+
+// The fullest region with room first: two regions in use, the second fuller;
+// the next buffer comes from the second
+static void test_fullest_region_first()
+{
+    TLockedMemoryPool pool;
+    std::vector<Buffer> buffers;
+    for (int i = 0; i < 16; ++i) {
+        buffers.push_back(pool.take(Rab48k));
+    }
+    std::byte* firstRegion = buffers[0].data;
+    std::byte* secondRegion = buffers[8].data;
+    const auto in = [](const Buffer& buffer, std::byte* region) { return buffer.data >= region && buffer.data < region + Region; };
+    // Six back from the first region (2 left), two from the second (6 left)
+    for (std::size_t i : {0, 1, 2, 3, 4, 5, 8, 9}) {
+        pool.give_back(buffers[i]);
+    }
+    Buffer next = pool.take(Rab48k);
+    check(in(next, secondRegion), "fullest: the next buffer comes from the fuller region, the second");
+    pool.give_back(next);
+    // The mirror: five more back from the second (1 left), so the first is fuller
+    for (std::size_t i : {10, 11, 12, 13, 14}) {
+        pool.give_back(buffers[i]);
+    }
+    Buffer mirror = pool.take(Rab48k);
+    check(in(mirror, firstRegion), "fullest: mirrored, the next buffer comes from the first region, now the fuller");
+    pool.give_back(mirror);
+    for (std::size_t i : {6, 7, 15}) {
+        pool.give_back(buffers[i]);
+    }
+}
+
+// Two reserve() calls that meet, with a user thread beside them: the pool
+// ends at the margin, nothing overlaps
+static void test_two_reserves_meet()
+{
+    TLockedMemoryPool pool;
+    std::atomic<int> overwritten{0};
+    std::thread user([&] { overwritten += use_pool(pool, std::uint64_t(4) << 40, 4u, Rab48k, 32); });
+    std::thread one([&] {
+        std::mt19937 random(13);
+        for (int i = 0; i < 100; ++i) {
+            reserve(pool, {{Rab48k, random() % 160}});
+        }
+    });
+    std::thread two([&] {
+        std::mt19937 random(17);
+        for (int i = 0; i < 100; ++i) {
+            reserve(pool, {{Rab96k, random() % 40}, {Rab48k, random() % 80}});
+        }
+    });
+    one.join();
+    two.join();
+    user.join();
+    reserve(pool, {});
+    check(overwritten.load() == 0, "two reserves: no buffer held by two");
+    check(pool.buffers_in_use() == 0 && pool.regions() == 1, "two reserves: all back, down to the margin");
+}
+
+// A failed allocation changes nothing: under an allocator that fails, take()
+// with a full class and no free region, take() with a free region but no
+// empty slot, take() whose new slot fails after its map, and reserve() with
+// a new class throw, and the pool is as it was; the next call works
+static void test_failed_allocation_changes_nothing()
+{
+#if !T_OWN_ALLOCATOR
+    std::printf("failed allocation: skipped (a sanitizer's operator new)\n");
+    return;
+#else
+    auto throws = [](auto&& call) {
+        t_failAllocations = true;
+        bool threw = false;
+        try {
+            call();
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        t_failAllocations = false;
+        return threw;
+    };
+    TLockedMemoryPool pool;
+    std::vector<Buffer> buffers;
+    for (int i = 0; i < 8; ++i) {
+        buffers.push_back(pool.take(Rab48k));
+    }
+    // The class is full and the pool has no free region: take() makes room
+    // in its lists before a map
+    const std::size_t regions = pool.regions();
+    check(throws([&] { (void)pool.take(Rab48k); }) && pool.regions() == regions && pool.buffers_in_use() == 8,
+          "failed allocation: take() before a map leaves the pool as it was");
+    Buffer after = pool.take(Rab48k);
+    check(after.data && pool.buffers_in_use() == 9, "failed allocation: the next take() works");
+    buffers.push_back(after);
+
+    // A free region, but a new class with no slot yet
+    const Need some{Rab48k, 24};
+    (void)pool.reserve({&some, 1});
+    const std::size_t free = pool.free_regions();
+    check(throws([&] { (void)pool.take(Rab96k); }) && pool.free_regions() == free && pool.buffers_in_use() == 9,
+          "failed allocation: take() into a new class leaves the free regions as they were");
+
+    // reserve() with a new class: the needs stay as they were
+    const std::size_t target = pool.target_regions();
+    const Need other[] = {{Rab48k, 8}, {std::size_t(64) * 1024, 4}};
+    check(throws([&] { (void)pool.reserve(other); }) && pool.target_regions() == target,
+          "failed allocation: reserve() with a new class leaves the needs as they were");
+    (void)pool.reserve(other);
+    check(pool.target_regions() == 1 + 1 + 1, "failed allocation: the next reserve() works");
+
+    for (const Buffer& buffer : buffers) {
+        pool.give_back(buffer);
+    }
+    (void)pool.reserve({});
+
+    // After the map: the lists have room already (an earlier reserve() grew
+    // them), so take() maps, then the class's new slot fails; the new region
+    // goes back
+    {
+        TLockedMemoryPool mapped;
+        const Need many{Rab48k, 40};
+        (void)mapped.reserve({&many, 1});
+        const Need two{Rab48k, 16};
+        (void)mapped.reserve({&two, 1});
+        std::vector<Buffer> full;
+        while (mapped.free_regions() > 0 || full.size() % 8 != 0) {
+            full.push_back(mapped.take(Rab48k));
+        }
+        const std::size_t before = mapped.regions();
+        check(throws([&] { (void)mapped.take(Rab48k); }) && mapped.regions() == before && mapped.free_regions() == 0
+                  && mapped.buffers_in_use() == full.size(),
+              "failed allocation: take() whose new slot fails after the map gives the region back");
+        Buffer next = mapped.take(Rab48k);
+        check(next.data && mapped.regions() == before + 1, "failed allocation: the next take() maps and works");
+        full.push_back(next);
+        for (const Buffer& buffer : full) {
+            mapped.give_back(buffer);
+        }
+        (void)mapped.reserve({});
+    }
+#endif
+}
+
 // The memory this process has locked already (VmLck), in bytes: the lowered
 // limit counts it too
 static std::size_t locked_now()
@@ -508,6 +847,17 @@ static void test_lock_limit()
         check(false, "lock limit: lowering the limit");
         return;
     }
+    // The start's report needs only the finite limit, not an mlock() that keeps to it
+    {
+        int startReports = 0;
+        TLockedMemoryPool pool([&](const TLockedMemoryPool::LockFailure& failure) {
+            startReports += failure.at == TLockedMemoryPool::LockFailureAt::Start
+                            && failure.reason == TLockedMemoryPool::LockFailureReason::LimitIsFinite
+                            && failure.lockLimitBytes == lowered.rlim_cur;
+        });
+        pool.check_lock_limit();
+        check(startReports == 1, "report: the finite limit told at the start");
+    }
     if (!lock_limit_holds(lowered.rlim_cur)) {
         std::printf("lock limit: skipped (mlock() ignores the limit here: a sanitizer, root or CAP_IPC_LOCK)\n");
         setrlimit(RLIMIT_MEMLOCK, &limit);
@@ -533,6 +883,38 @@ static void test_lock_limit()
         }
         check(live.overlaps() == 0, "lock limit: no buffer handed out twice or overlapping another");
     }
+    // The report to the user: at the start, after a reserve() that could not
+    // lock, and from take() once until a lock succeeds
+    {
+        std::vector<TLockedMemoryPool::LockFailure> reports;
+        // The report asks the pool: it runs outside the pool's mutex
+        TLockedMemoryPool pool([&](const TLockedMemoryPool::LockFailure& failure) {
+            reports.push_back(failure);
+            reports.back().unlockedRegions = pool.unlocked_regions();
+        });
+        pool.check_lock_limit();
+        check(reports.size() == 1 && reports[0].at == TLockedMemoryPool::LockFailureAt::Start, "report: the start");
+        // 48 buffers are 6 regions plus the margin: 4 fit in 8 MiB
+        const std::size_t notLocked = reserve(pool, {{Rab48k, 48}}).notLocked;
+        check(notLocked == 3 && reports.size() == 2 && reports[1].at == TLockedMemoryPool::LockFailureAt::Reserve
+                  && reports[1].unlockedRegions == 3,
+              "report: one report for a reserve() that could not lock three regions, the pool asked from the report");
+        std::vector<Buffer> buffers;
+        for (int i = 0; i < 56; ++i) {
+            buffers.push_back(pool.take(Rab48k));
+        }
+        check(reports.size() == 2, "report: taking what was reserved reports nothing");
+        for (int i = 0; i < 24; ++i) {
+            buffers.push_back(pool.take(Rab48k));
+        }
+        check(reports.size() == 3 && reports[2].at == TLockedMemoryPool::LockFailureAt::Take,
+              "report: take() grew the pool unlocked: told once, not for every new region");
+        for (const Buffer& buffer : buffers) {
+            pool.give_back(buffer);
+        }
+        reserve(pool, {});
+        check(reports.size() == 3 && pool.unlocked_regions() == 0, "report: shrinking reports nothing, the unlocked regions went first");
+    }
     setrlimit(RLIMIT_MEMLOCK, &limit);
 }
 
@@ -545,6 +927,13 @@ int main()
     test_seek_dense_to_sparse();
     test_rate_change();
     test_gui_and_io_threads();
+    test_reserve_grows_and_shrinks();
+    test_reserve_beside_users();
+    test_take_beside_a_large_reserve();
+    test_fullest_region_first();
+    test_two_reserves_meet();
+    test_give_back_never_allocates();
+    test_failed_allocation_changes_nothing();
     test_lock_limit();
 
     std::printf("%s\n", failures == 0 ? "all ok" : "FAILURES");

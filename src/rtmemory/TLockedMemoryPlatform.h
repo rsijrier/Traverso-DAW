@@ -40,5 +40,12 @@ TMemoryLockResult t_memory_lock(void* start, std::size_t bytes);
 /// Unlocks a range that t_memory_lock() locked.
 void t_memory_unlock(void* start, std::size_t bytes);
 
+/// No limit on locked memory (the audio group's usual setting).
+inline constexpr std::size_t TMemoryNoLockLimit = ~std::size_t(0);
+
+/// The bytes this process may lock (the soft RLIMIT_MEMLOCK on Linux and
+/// macOS, the minimum working set on Windows), or TMemoryNoLockLimit.
+std::size_t t_memory_lock_limit();
+
 /// Gives a range of t_memory_map_aligned() back to the system.
 void t_memory_unmap(void* start, std::size_t bytes);

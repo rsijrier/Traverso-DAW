@@ -21,3 +21,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(traverso_random_access_buffer_test PRIVATE traverso_compiler_settings traversortmemory traversosupport Qt6::Core)
     add_test(NAME random_access_buffer COMMAND traverso_random_access_buffer_test)
 endif()
+
+# Headless test of the pool on a test version of its platform layer, chosen
+# at link time (failing_memory_platform.cpp instead of
+# TLockedMemoryPlatform.cpp): a map or a lock fails when the test says so,
+# and a hook runs inside a map, so the pool needs no flag. No system call
+# under the mutex, a failed map, a failed lock. Linux only
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(traverso_pool_failed_map_test test_pool_failed_map.cpp failing_memory_platform.cpp
+        ${PROJECT_SOURCE_DIR}/src/rtmemory/TLockedMemoryPool.cpp)
+    target_include_directories(traverso_pool_failed_map_test PRIVATE ${PROJECT_SOURCE_DIR}/src/rtmemory)
+    target_link_libraries(traverso_pool_failed_map_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+    add_test(NAME pool_failed_map COMMAND traverso_pool_failed_map_test)
+    # A mutex held over a map hangs the test: the timeout fails it
+    set_tests_properties(pool_failed_map PROPERTIES TIMEOUT 120)
+endif()

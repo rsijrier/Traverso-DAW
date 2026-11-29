@@ -9,6 +9,7 @@
 #include "TTypes.h"
 
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -102,6 +103,19 @@ public:
      */
     [[nodiscard]] static std::unique_ptr<TRandomAccessBuffer> make(TLockedMemoryPool& pool, std::uint32_t channels,
                                                                    std::uint32_t segmentsAhead, std::uint32_t segmentsBehind) T_BLOCKING;
+
+    /**
+     * The pool's need for @p channels channels of RABs of this shape: what io
+     * sends to the pool's reserve() for the RABs the GUI counts. The GUI
+     * counts streams and their channels; segments, slots and bytes stay here.
+     * @pre the shape as make()'s: segmentsAhead > 0, segmentsAhead +
+     *      segmentsBehind a power of two of at most 256.
+     */
+    static TLockedMemoryPool::Need pool_need(std::uint32_t channels, std::uint32_t segmentsAhead, std::uint32_t segmentsBehind)
+    {
+        assert(segmentsAhead > 0);
+        return {TSegmentSlots::channel_bytes(segmentsAhead + segmentsBehind), channels};
+    }
 
     /// Gives the memory back to the pool. Not on the audio thread: the pool
     /// locks a mutex. @pre neither role acts.
