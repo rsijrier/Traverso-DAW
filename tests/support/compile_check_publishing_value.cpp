@@ -34,11 +34,11 @@ int main()
     io.store_before(sameRole, 1);
 #elif defined(PUBLISHING_VALUE_OBSERVE_OTHER_GROUP)
     (void)value.observe_after(otherSide);
-#elif defined(PUBLISHING_VALUE_STAGE_OTHER_GROUP)
+#elif defined(PUBLISHING_VALUE_STORE_OTHER_GROUP)
     value.store_before(otherSide, 1);
 #elif defined(PUBLISHING_VALUE_OBSERVE_OTHER_ROLE)
     (void)io.observe_after(otherRole);
-#elif defined(PUBLISHING_VALUE_STAGE_OTHER_ROLE)
+#elif defined(PUBLISHING_VALUE_STORE_OTHER_ROLE)
     io.store_before(otherRole, 1);
 #endif
     return 0;
