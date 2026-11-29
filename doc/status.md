@@ -3265,6 +3265,12 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     report. Not reproduced; the next failure now shows its output.
     Results: `~/Development/Traverso/dev-lab/test-results/t233-shortcut-parity-tsan-x20-2026-11-29/`. Output:
   `~/Development/Traverso/dev-lab/test-results/rebuild-phase-b-tsan-ctest-FAILED-2026-11-29.log`.
+- **T234 Live audio while dragging a clip** (Remon, 2026-11-29; a
+  possible later feature; rank: Remon to place). Today's decision: moving a
+  clip during playback changes the schedule at the drop only; the drag is a
+  preview in the GUI, and the clip plays at its old place until the drop
+  (`doc/design/stream-classes.md` §2.1, P6). Audio that follows the mouse
+  while dragging would be a feature of its own, not part of step 11.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`

@@ -36,6 +36,8 @@
 
 **A free assignment** is a count with no frame (`NoFrame`, *proposal*: a `frame_position_t` constant).
 
+**The stream's end is the file's end, not the clip's end** (Remon, 2026-11-29): the RAB's end comes from the opened reader (§5), so io fills the RAB past a clip's end, up to the file's end. A clip's edges are the reader's business, not the stream's: the track reads only its clip's part of each cycle (the RAB research §3.6). That is what lets the stream play on over a split point (§2.1, P6): the frames after the clip's end are already in the RAB.
+
 **Calls, by role** (each with `T_ASSERT_THREAD_ROLE` in Debug):
 
 - **gui:**
@@ -46,6 +48,7 @@
   - **`rt_enter(frame)`, `rt_jump(frame)`, `rt_free()`** (*proposal*): the frame first, then the count, and the ring to io through the existing route (option b: step 10 builds the enter and leave check headless). The kind is named at the call, by the function (no bool parameter), and follows from what triggers the request, not from where its frame lies (Remon, 2026-11-29):
     - **`rt_enter()`:** only the enter check during steady playback (the enter time is the clip's start minus the enter margin, about 4 s);
     - **`rt_jump()`:** every jump of the transport, whatever its source (a play, a seek, a JACK relocation), also for a clip that starts just after the new position. The stream does not know where a jump comes from, only that there is one (§2.1, P1).
+    - **A jump inside the RAB's window is served at once, without zeros** (Remon, 2026-11-29; the seek shortcut of a75bec5d, per stream): when the stream is acknowledged and its RAB holds the new frame (`has_frames()`: back within the kept segments, ahead within what is filled), `rt_jump()` sends no new count, but sets `m_nextReadFrame` to the new frame (or the read assert fires); the next read reads from the RAB at the new frame, and io's refill follows the read segment as always. Only a jump outside the window sends a new count (start), and only that one gives waiting zeros. Per stream: a stream that holds its target plays on, whatever the other streams do.
   - **`rt_read(frame, frameCount, destination)`:**
     - Debug: asserts that `frame` continues the previous read (`m_nextReadFrame`), unless a request (`rt_jump()`, or the first read after `rt_enter()`) came in between. An unannounced jump fires here, at the read where the question is asked wrongly, also a small jump inside the window that NeedsStart never sees (Remon, 2026-11-29);
     - not acknowledged: zeros, counted as waiting after `rt_jump()` (expected), as late after `rt_enter()` (io missed its enter margin: a failure that stays visible);
@@ -78,8 +81,12 @@ track      rt_jump(frame) for every clip whose enter moment lies before p
            under p, and every clip that starts within the enter margin
            after it. The enter check (P2) handles only clips whose enter
            moment lies after p: no gap, and no double request.
-stream     rt_jump() (role rt): the frame first, then the count; kind
-           Jump. The ring to io (10b's question; step 10's test loop).
+stream     rt_jump() (role rt):
+           - its RAB holds the new frame: nothing to send; it sets
+             m_nextReadFrame to the new frame, and the next read reads
+             there at once, no zeros;
+           - otherwise: the frame first, then the count; kind Jump. The
+             ring to io (10b's question; step 10's test loop).
 io      2. Schedules the stream's io_serve() on a worker (urgent: a seek
            while playing).
 stream     io_serve() (role io), start: opens the reader and makes the RAB,
@@ -156,25 +163,86 @@ stream     io_serve() (role io), release: destroys the RAB, closes the
 
 **P6. The schedule changes during playback (built in step 11)**
 
-An edit under the playhead: moving, splitting or deleting a clip while playing. Neither a transport jump (P1) nor the enter check (P2) asks for a clip that is moved to under the playhead, and nothing frees a clip that is deleted while it plays (Remon, 2026-11-29).
+An edit under the playhead: a split, a trim, a delete, or the drop of a moved clip while playing. Neither a transport jump (P1) nor the enter check (P2) asks for a clip that is moved to under the playhead, and nothing frees a clip that is deleted while it plays (Remon, 2026-11-29).
+
+**The requirement:** an edit that changes nothing at the current position does not interrupt playback. Two rules meet it, both in the plan:
+- in P6, a clip that still covers the position and still maps it to the same source frame gets no request; only its leave moment and the next-change time are recomputed (a split or a trim that leaves the position as it was);
+- a `rt_jump()` inside the RAB's window is served at once, without zeros (§2): it covers a small move.
+
+**A move changes the schedule at the drop, not while dragging** (Remon, 2026-11-29): the drag is a preview in the GUI only, and the clip keeps playing at its old place until the drop. The drop is one transaction and one undo step, and P6 applies to it. If the playhead lies inside the moved clip, the source frame at the position changes:
+- a shift that stays inside the RAB's window (at 48 kHz about half a second back, 12 segments, and nearly a second ahead, 20 segments) plays on without a gap;
+- a larger shift gives a short gap, counted as waiting: correct, because what you hear really jumps.
+
 ```
 schedule   An edit while playing: a new schedule, through the existing
-           real-time transaction.
+           real-time transaction (a move: at the drop).
 audio   1. Applies it at the start of a cycle.
 track      Compares the old schedule with the new one:
+           - a clip that still covers the position and maps it to the
+             same source frame: no request; its leave moment and the
+             next-change time are recomputed;
+           - a clip that covers the position with another source frame
+             (a moved clip): rt_jump(frame): inside the window at once,
+             outside it waiting;
            - a clip that is added and whose enter moment already lies
              before the position: rt_jump(frame). There is no margin, so
-             its silence counts as waiting;
+             a start counts as waiting;
            - a clip that is added and whose enter moment lies after the
              position: nothing now; the recomputed next-change time lets
              the enter check (P2) find it;
            - a clip that is removed: rt_free().
-           A clip whose placement changed counts as removed and added; for
-           one stream the newest request wins (io_serve()).
-stream     Nothing new: rt_jump() (P1) and rt_free() (P5).
-io      2. As in P1 (start) or P5 (release).
+stream     Nothing new: rt_jump() (P1, §2) and rt_free() (P5).
+io      2. As in P1 (start) or P5 (release), or nothing for a jump
+           inside the window.
 ```
 The work is the track's, at the apply of the schedule: it belongs to step 11 (the work order's build list), not to step 10.
+
+**The handover of a stream (built in step 11; Remon, 2026-11-29).** A split, its undo and every other edit that makes copies give new entries, so a rule keyed by clip id would open a new stream under the playhead. Instead:
+- **Who owns what:** the schedule (GUI) owns the streams; an entry holds one stream or none; the stream knows nothing of entries. A clip does not own its stream (the step-11 research's ownership question, Q4).
+- **The stream moves as one:** description, reader and RAB together. The two heavy parts, the RAB (pool memory) and a reader on a compressed file (18–41 ms to open), are never made again at a split, an undo or a trim; only the entry's reference moves, on the GUI thread, at the rebuild of the schedule.
+- **The takeover:** at every rebuild of the schedule (also the undo of a split), a new entry that covers the position with the same file and the same source frame takes over the stream of the entry that plays now. Keyed by file and source frame, never by clip id.
+- **Transfers before frees:** a removed entry whose stream was taken over gets no `rt_free()`; otherwise a split's original clip would free the very stream its copy just took over.
+- **A continuation over a boundary** (a split just before the playhead: the right part reads on exactly where the left part ends, with the same file and the next source frame): open for step 11, Remon's decision then:
+
+| form | consequence |
+|---|---|
+| a run: the GUI groups the contiguous pieces of one file into one entry that holds the stream | one holder in the structure; the stream never moves during playback; the track has no special case (Remon's preference) |
+| a successor: entries stay one clip each, and a successor flag lets the stream move at the boundary during playback | the entry stays simpler; a special case in the track; "one holder" holds only in time |
+
+The flows (the composition `[description | reader | RAB]`; the schedule owns the streams):
+```
+A1. A split with the playhead in the right part
+schedule   E (clip C) holding S goes; L (left copy) and R (right copy)
+           come. R covers the position with the same file and source
+           frame: R takes over S. L lies behind the playhead: no stream.
+           E is gone but S was taken over: no rt_free().
+track      The entry under the position holds the same S, same source
+           frame: no request.
+stream     S reads on: the same reader, the same RAB.
+io         Nothing: no open, no RAB.
+
+A2. A split just before the playhead (position 10.0 s, split at 10.2 s)
+schedule   L covers the position: L takes over S. R reads on where L
+           ends (same file, next source frame): a run or a successor
+           (open, above); R gets no stream of its own.
+track      At 10.2 s nothing: no rt_free() and no request.
+stream     S reads on over the split point: the RAB holds the frames
+           past L's end (the stream's end is the file's end, §2).
+io         Nothing.
+
+A3. The undo of a split
+schedule   L and R go; C' (the original, a new entry) comes and covers
+           the position with the same file and source frame: C' takes
+           over S. No rt_free().
+track      The same S, same source frame: no request. io: nothing.
+
+A4. A trim under the playhead
+schedule   The same entry with another leave moment (or in or out
+           point): the same S.
+track      No request; the leave moment and the next-change time are
+           recomputed. io: nothing.
+```
+Without the continuation, A2 would give R a new stream: a second open of the same file and a second RAB from the pool, to be ready in the 200 ms before the split point, or a gap there counted as waiting.
 
 **What the GUI sees at a transport stop:** `gui_waiting_frames()`, `gui_late_frames()`, `gui_missing_frames()`, each as the difference since the last stop. Waiting may be above zero after a play or seek; late above zero means io missed an enter margin.
 

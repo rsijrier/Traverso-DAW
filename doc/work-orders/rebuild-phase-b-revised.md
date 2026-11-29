@@ -192,7 +192,7 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
 
 ### Research for step 11. The switch
 
-How the legacy stream classes and io's old stream half are removed in one step, along step 11's build list: their users, what each item of the list changes, and in which order. Research only, as for step 10. It takes along who owns a stream between its making and its removal, and lists again, with file:line, what the switch breaks in ioscheduler and core.
+How the legacy stream classes and io's old stream half are removed in one step, along step 11's build list: their users, what each item of the list changes, and in which order. Research only, as for step 10. It takes along who owns a stream between its making and its removal (with Remon's rule of 2026-11-29: the schedule owns the streams, a clip does not own its stream, and a stream passes from entry to entry on the GUI thread, `stream-classes.md` §2.1, P6), and lists again, with file:line, what the switch breaks in ioscheduler and core.
 
 It also delivers:
 - **The contracts the switch must keep, each with a test:** as the observable behaviour, not the mechanism, so the decisions on the end (10b: the writer's end) and on the seek (a jump outside the RAB's window is a new start; the seek count leaves the stream) stay open where they are taken:
@@ -214,7 +214,7 @@ It also delivers:
 **Findings to take along (Remon, 2026-11-28): a seek whose target the RAB already holds does not reset.**
 - **What the RAB allows today:** a jump forward within the segments ahead, or back within the segments behind, reads directly: `has_frames()` is true, so no `start_at()` is needed. Further back needs a new start (Remon, 2026-11-28: the RAB stays forward-only, decision log).
 - **The seek path as designed always resets:** io takes the RABs and gives new ones, and the seek waits for the whole window (evaluation §4.5, §7.3 here).
-- **The shortcut to add:** if every stream's RAB holds the target, the audio thread only moves its read position. No io seek set, no wait. Otherwise the full seek.
+- **The shortcut to add** (now per stream, in the step-10 plan §2: a `rt_jump()` inside a stream's window is served at once; Remon, 2026-11-29): if every stream's RAB holds the target, the audio thread only moves its read position. No io seek set, no wait. Otherwise the full seek.
 - **To check in the research:**
   - the audio thread asks each stream's `has_frames()` at the target, once per seek. That cost is O(streams);
   - a forward `has_frames()` raises that stream's read segment. If a later stream lacks the target, the full seek follows, and `start_at()` resets the raised ones.
@@ -252,7 +252,9 @@ It also delivers:
   1. the clip's source as a value: the clip holds its `AudioSourceId` and no reader; the GUI reads the source's facts in one place (`TResourcesManager`'s `SourceData`); `get_readsource()` goes; the source's record leaves the reader (PoC clip-streams steps 3, 5a and 5b);
   2. the io route: the stream made per clip in the mutation and sent through `TClipMutationRoute` (`add_stream`, a forward of the real-time transaction); a removal out of the schedule, then out of io after applied;
   3. the stream assigned in the call graph: the schedule entry carries it, with its enter and leave times; the enter and leave check of step 10 rings `assign()`;
-     - **the schedule changes during playback** (`doc/design/stream-classes.md` §2.1, P6; Remon, 2026-11-29): at the apply of a new schedule the track compares it with the old one: an added clip whose enter moment already lies before the position gets `rt_jump()` (its silence counts as waiting), a removed clip gets `rt_free()`. The stream needs nothing new;
+     - **the schedule changes during playback** (`doc/design/stream-classes.md` §2.1, P6; Remon, 2026-11-29): at the apply of a new schedule the track compares it with the old one: a clip that still covers the position with the same source frame gets no request; a moved clip under the position gets `rt_jump()`; an added clip whose enter moment already lies before the position gets `rt_jump()`; a removed clip gets `rt_free()`. A move changes the schedule at the drop, not while dragging. The stream needs nothing new;
+     - **the handover of a stream** (`stream-classes.md` §2.1, P6, A1–A4; Remon, 2026-11-29): the schedule owns the streams, an entry holds one or none, the stream knows nothing of entries; at every rebuild of the schedule (also the undo of a split) a new entry that covers the position with the same file and source frame takes over the stream, keyed by file and source frame, never by clip id; transfers before frees. Open, Remon's decision in step 11: a continuation over a boundary as a run (the GUI groups contiguous pieces of one file into one entry; his preference) or as a successor;
+     - **its tests:** a split under the playhead, its undo and a trim, each during playback, give no waiting frames and no `rt_free()` on the stream that plays on; a split just before the playhead gives no second open; three contiguous pieces of one file play on one stream without waiting frames; a drop that shifts the clip inside the RAB's window gives no waiting frames;
   4. the GUI's computation of the memory need: the maximum overlap, including the enter margin, over the schedule, sent to io as `reserve()` (9d);
   5. the pool as the first member of `Traverso` (9d defers it to here);
   6. legacy removed: `TBufferedAudioStream`, its reader and writer, the queue slots, the bindings of the PoCs if any came in, and io's old stream half (`TIOStream` and what 10b replaces).
