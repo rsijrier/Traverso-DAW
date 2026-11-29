@@ -18,7 +18,7 @@ endif()
 # catching up after a stall. Linux only: the debug checks use fork()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(traverso_random_access_buffer_test test_random_access_buffer.cpp)
-    target_link_libraries(traverso_random_access_buffer_test PRIVATE traverso_compiler_settings traversortmemory traversosupport Qt6::Core)
+    target_link_libraries(traverso_random_access_buffer_test PRIVATE traverso_compiler_settings traverso_test_common traversortmemory traversosupport Qt6::Core)
     add_test(NAME random_access_buffer COMMAND traverso_random_access_buffer_test)
 endif()
 

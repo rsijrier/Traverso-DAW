@@ -41,6 +41,7 @@
 #include "TRandomAccessBuffer.h"
 #include "TSegmentSlots.h"
 #include "TThreadRole.h"
+#include "test_death.h"
 
 #include <algorithm>
 #include <atomic>
@@ -602,6 +603,8 @@ static void test_debug_checks()
         std::fflush(stdout);
         pid_t child = fork();
         if (child == 0) {
+            // The abort ends it, not RealtimeSanitizer (test_death.h)
+            death_test_child_begins();
             body();
             _exit(0);
         }

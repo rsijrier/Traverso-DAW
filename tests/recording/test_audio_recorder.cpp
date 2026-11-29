@@ -326,6 +326,16 @@ int main(int argc, char** argv)
                 const struct rlimit none{0, 0};
                 setrlimit(RLIMIT_CORE, &none);
             });
+            // The abort ends it, not RealtimeSanitizer: the assert allocates
+            // its message on the audio thread, and RTSan would stop the
+            // child for that with its own exit code (T178). Only this
+            // child; nothing in a build without RTSan
+            QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+            const QString rtsanOptions = environment.value(QStringLiteral("RTSAN_OPTIONS"));
+            environment.insert(QStringLiteral("RTSAN_OPTIONS"),
+                               rtsanOptions.isEmpty() ? QStringLiteral("halt_on_error=false")
+                                                      : rtsanOptions + QStringLiteral(":halt_on_error=false"));
+            child.setProcessEnvironment(environment);
             child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--write-after-end")});
             const bool ended = child.waitForFinished(20000);
             check(ended && child.exitStatus() == QProcess::CrashExit, "a write after the input's end aborts (debug build)");

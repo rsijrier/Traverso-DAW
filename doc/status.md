@@ -170,9 +170,21 @@ T29 onwards. (Not to confuse with the requirement numbers R1–R28 of
     Debug and TSan pass them. Output:
     `~/Development/Traverso/dev-lab/test-results/9g-rtsan-ctest-FAILED-2026-11-29.log`,
     `9g-before-rtsan-891071a0-FAILED.log` beside it.
-  - Proposal, to decide: the child runs without RTSan's halt
-    (`RTSAN_OPTIONS=halt_on_error=false` for the child, so the assert's
-    abort ends it), or the check accepts RTSan's exit as "it stopped".
+  - **The fix (2026-11-29, Remon: "halt_on_error=false only in the death
+    tests' child"):** the abort ends the child, not RTSan, and only in the
+    child.
+    - A death test that starts a new process (`test_audio_recorder.cpp`,
+      a `QProcess` of the test binary) sets `RTSAN_OPTIONS=halt_on_error=false`
+      in that process's environment: RTSan prints its report and goes on,
+      so the assert's abort ends the child.
+    - A forked child (`test_random_access_buffer.cpp`,
+      `test_cross_thread_value.cpp`) cannot take that option: RTSan reads
+      its options when the process starts. It calls
+      `death_test_child_begins()` (`tests/common/test_death.h`), which turns
+      RTSan off for the child's thread (`__rtsan_disable()`); nothing in a
+      build without RTSan.
+    - The parent and every other test keep RTSan; the children of
+      `exits_cleanly()` keep it too, so a real finding there still fails.
 - **T171 (high): a second producer on the messenger's one-producer
   queue** (Remon, 2026-11-15: a bug; found in the research on the queue's
   numbers). `m_postedFromRTThreadQueue` is a

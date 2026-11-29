@@ -52,7 +52,7 @@ add_test(NAME thread_wake COMMAND traverso_thread_wake_test)
 # assert cases use fork()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(traverso_cross_thread_value_test test_cross_thread_value.cpp)
-    target_link_libraries(traverso_cross_thread_value_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+    target_link_libraries(traverso_cross_thread_value_test PRIVATE traverso_compiler_settings traverso_test_common traversosupport Qt6::Core)
     add_test(NAME cross_thread_value COMMAND traverso_cross_thread_value_test)
 endif()
 

@@ -22,6 +22,7 @@
 #include "TCrossThreadHeldValue.h"
 #include "TCrossThreadValue.h"
 #include "TThreadRole.h"
+#include "test_death.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -157,7 +158,9 @@ static void test_store_before_and_observe_after()
     std::fflush(stdout);
     pid_t child = fork();
     if (child == 0) {
-        // An abort is the expected outcome: no core dump, no assert text
+        // An abort is the expected outcome: no core dump, no assert text,
+        // and not RealtimeSanitizer's stop (test_death.h)
+        death_test_child_begins();
         prctl(PR_SET_DUMPABLE, 0);
         std::freopen("/dev/null", "w", stderr);
         body();
