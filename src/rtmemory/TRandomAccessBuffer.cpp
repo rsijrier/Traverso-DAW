@@ -100,7 +100,8 @@ TRandomAccessBuffer::ReadResult TRandomAccessBuffer::read(frame_position_t frame
     // The filler's progress before any segment's number: a segment ended
     // after this load reads as late, never as missing
     const segment_position_t progress = m_fillProgress.load(std::memory_order_acquire);
-    // Stored before the progress (set_end()): frames past it are zeros, not counted
+    // Stored before the progress (end_at() with no fill going on): frames
+    // past it are zeros, not counted
     const frame_position_t endFrame = m_endFrame.load(std::memory_order_relaxed);
     // The read segment before any copy: the filler empties only segments left behind it
     const segment_position_t readSegment = raise_read_segment(frame);
@@ -126,8 +127,9 @@ TRandomAccessBuffer::ReadResult TRandomAccessBuffer::read(frame_position_t frame
         };
         if (m_slots.holds(segment)) {
             m_slots.copy_out(segment, offset, length, destination, at);
-            // The end again after the segment's number: end_last_fill() stored
-            // it before, so the tail of the last segment is not counted
+            // The end again after the segment's number: end_at() with a fill
+            // going on stored it before, so the tail of the last segment is
+            // not counted
             const nframes_t countTo = counted_to(endFrame != NoEnd ? endFrame : m_endFrame.load(std::memory_order_relaxed));
             // Zeros the filler wrote around a cut are missing frames too
             const TSegmentSlots::ValidFrames valid = m_slots.valid_frames(segment);
@@ -257,23 +259,27 @@ void TRandomAccessBuffer::skip_to(segment_position_t segment) T_REALTIME_SAFE
     raise_progress(segment);
 }
 
-void TRandomAccessBuffer::end_last_fill(segment_position_t segment, nframes_t filledFrames) T_REALTIME_SAFE
+void TRandomAccessBuffer::end_at(frame_position_t endFrame) T_REALTIME_SAFE
 {
     assert(m_endFrame.load(std::memory_order_relaxed) == NoEnd && "the end is set once");
-    // The end before the segment's number (its release in end_fill()): a
-    // reader that finds the segment whole knows the end
-    m_endFrame.store(at_segment_start(segment) + frame_position_t(filledFrames), std::memory_order_relaxed);
-    end_fill(segment, filledFrames);
-}
-
-void TRandomAccessBuffer::set_end(frame_position_t endFrame) T_REALTIME_SAFE
-{
-    assert(m_endFrame.load(std::memory_order_relaxed) == NoEnd && "the end is set once");
-    assert(!m_slots.filling());
-    // The end's segment is at or above the progress: nothing in it was ended,
-    // given up or skipped past, so no reader can have taken it with no end
-    // known (a stop inside an ended segment is end_last_fill())
-    assert(endFrame >= 0 && segment_of(endFrame) >= m_fillProgress.load(std::memory_order_relaxed));
+    assert(endFrame >= 0);
+    const segment_position_t filling = m_slots.filling_segment();
+    if (filling != NoSegment) {
+        // A fill going on ends at the end, also on the segment's end edge.
+        // Signed, so a wild end cannot wrap into a valid frame count
+        const frame_position_t filled = endFrame - at_segment_start(filling);
+        assert(filled >= frame_position_t(m_fillFrom) && filled <= frame_position_t(SegmentFrames)
+               && "the end lies in the fill going on");
+        // The end before the segment's number (its release in end_fill()): a
+        // reader that finds the segment whole knows the end
+        m_endFrame.store(endFrame, std::memory_order_relaxed);
+        end_fill(filling, nframes_t(filled));
+        return;
+    }
+    // No fill going on. The end's segment is at or above the progress:
+    // nothing in it was ended, given up or skipped past, so no reader can
+    // have taken it with no end known
+    assert(segment_of(endFrame) >= m_fillProgress.load(std::memory_order_relaxed));
     m_endFrame.store(endFrame, std::memory_order_release);
     // After the end: a reader that sees the progress raised sees the end. On
     // a segment's edge the progress does not move; the edge's segment then

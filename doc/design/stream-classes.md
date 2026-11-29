@@ -77,7 +77,7 @@
     - per cycle `next_segment_to_fill()`, `begin_fill(segment, offset)`, `fill_samples()`, then `end_fill()` at a segment's end;
     - with no slot: `skip_to()`, the drop counted, and one log line at the start of a run.
   - **`rt_can_fill()`:** the freewheel question; `next_segment_to_fill()` has the segment of the next frame.
-  - **`rt_stop(endFrame)`:** `end_last_fill()` inside a segment, otherwise `set_end()`.
+  - **`rt_stop(endFrame)`:** the RAB's `end_at(endFrame)`, one call: the RAB picks by its own state (a fill going on, or none). @pre endFrame equals the stream's write position: the RAB cannot check that the frames up to it were written.
 - **io:**
   - **`io_flush(context)`,** the transfer's function: `has_frames()` on the next segment, `read()`, write to the file up to `end_frame()`; at or past the end, close the file and publish finished. Its result carries the reader's `missingFrames`, which must equal the dropped count.
 

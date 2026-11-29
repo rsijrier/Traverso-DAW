@@ -25,7 +25,7 @@
 |---|---|---|---|
 | `m_readSegment` | the owner (`start_at()`); then the reader (`raise_read_segment()`) | the filler | the owner: a relaxed store; the reader: a relaxed load of its own, then a release store; the filler: an acquire load |
 | `m_fillProgress` | the owner; then the filler (`raise_progress()`) | the reader | the owner: relaxed; the filler: its own relaxed load, a release store; the reader: an acquire load |
-| `m_endFrame` | the owner; then the filler once (`end_last_fill()`, `set_end()`) | the reader; the filler (`end_segment()`) | the owner: relaxed; the filler: relaxed in `end_last_fill()` (published by the segment's number after it), release in `set_end()`; the reader: relaxed after an acquire of the progress or of a segment's number, and acquire in `end_frame()` |
+| `m_endFrame` | the owner; then the filler once (`end_at()`) | the reader; the filler (`end_segment()`) | the owner: relaxed; the filler in `end_at()`: relaxed with a fill going on (published by the segment's number after it), release with none; the reader: relaxed after an acquire of the progress or of a segment's number, and acquire in `end_frame()` |
 | `m_startSegment` | the owner only | the reader (`lowest_readable_segment()`) | relaxed both; ordered by the handover |
 | the slots' segment numbers (`m_slotSegment[]`) | the owner (`empty_all()`, making); then the filler (`begin_fill()`, `end_fill()`) | the reader | the owner: relaxed; the filler: its own relaxed load, release stores; the reader: acquire (`holds()`), relaxed in `segment_in_slot_of()` (the filler's own) |
 | the slots' valid frames (`m_slotValid[]`) | the owner (making); then the filler (`end_fill()`, before the segment's number) | the reader | the filler: relaxed, published by the segment's number after it; the reader: relaxed after the acquire of that number |
@@ -94,10 +94,10 @@ A value whose writer is whoever holds its write right now.
 - **The owner's stores in `start_at()`** become `publish()`: stronger than today's relaxed stores, and the same x86 instruction. No value then rides on the handover itself.
 - **`stage(v, partner)`** for a value written before its partner's `publish()`:
   - the valid frames before the segment's number (`TSegmentSlots.cpp:116-117`);
-  - the end before the last segment's number (`TRandomAccessBuffer.cpp:265`).
+  - the end before the last segment's number (`end_at()` with a fill going on, `TRandomAccessBuffer.cpp:275`).
 - **`observe_via(partner)`** for a value read after its partner's `observe()`:
   - the valid frames after the segment's number (`TSegmentSlots.h:98`);
-  - the end after the progress or the segment's number (`TRandomAccessBuffer.cpp:104`, `:131`, and `end_segment()` in `has_frames()`).
+  - the end after the progress or the segment's number (`TRandomAccessBuffer.cpp:105`, `:133`, and `end_segment()` in `has_frames()`).
   - `end_segment()` splits into the filler's own (`own()`) and the reader's (`observe_via()`).
 - **The reader's load of `m_startSegment`** becomes `observe()`.
 - **The compile-time check:** `observe_via(partner)` compiles only for a partner with the same writer role (`TCrossThreadValue`) or the same right (`TCrossThreadHeldValue`, a tag type per right). `stage(v, partner)` names its partner at the call too, with the same check (Remon, 2026-11-29).

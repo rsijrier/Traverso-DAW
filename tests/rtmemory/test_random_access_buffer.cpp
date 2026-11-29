@@ -30,8 +30,10 @@
 // - The writer: the audio thread fills, io reads to the file; io stalls for
 //   longer than the segments ahead and catches up; the file is checked
 //   frame by frame.
-// - The stop: inside a segment (end_last_fill(), also with io reading right
-//   at the stop), on a segment's edge, and after a drop (set_end()).
+// - The stop (end_at(), one call that picks by the buffer's state): with a
+//   fill going on inside its segment (also with io reading right at the
+//   stop), on the segment's start and end edges, and in a fill resumed after
+//   a drop; with no fill going on on a segment's edge and after a drop.
 
 #include "TRandomAccessBuffer.h"
 #include "TSegmentSlots.h"
@@ -360,7 +362,7 @@ static void test_zeros_around_a_cut()
     check(cut.result.missingFrames == 100 + (S - 1000), "cut: the zeros around the cut counted as missing");
 }
 
-// The end set by the filler at the stop, inside the last segment (end_last_fill())
+// The end set by the filler at the stop, inside the last segment (a fill going on)
 static void test_end_set_later()
 {
     TLockedMemoryPool pool;
@@ -377,7 +379,7 @@ static void test_end_set_later()
             samples[i] = content(at_segment(5, i), channel, s_start);
         }
     }
-    rab->end_last_fill(5, 300);
+    rab->end_at(at_segment(5, 300));
     check(rab->end_frame() == at_segment(5, 300), "end: set at the stop");
     check(rab->has_frames(at_segment(5), S), "end: the last, partial segment is there, read whole");
     Read last(*rab, at_segment(5), S);
@@ -388,6 +390,71 @@ static void test_end_set_later()
     check(right, "end: its frames up to the end, zeros past it");
     check(last.result.missingFrames == 0, "end: the frames past the end are not counted as missing");
     check(!rab->next_segment_to_fill(), "end: nothing to fill past the end");
+}
+
+// The stop with a fill going on, on the edges of its segment and in a fill
+// resumed after a drop: the fill's branch every time
+static void test_stop_branches()
+{
+    auto write = [](Rab& rab, segment_position_t segment, nframes_t from, nframes_t to) {
+        for (std::uint32_t channel = 0; channel < 2; ++channel) {
+            audio_sample_t* samples = rab.fill_samples(segment, channel);
+            for (nframes_t i = from; i < to; ++i) {
+                samples[i] = content(at_segment(segment, i), channel, s_start);
+            }
+        }
+    };
+    // The end on the segment's end edge: the segment is whole, nothing missing
+    {
+        TLockedMemoryPool pool;
+        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+        start(*rab, 0);
+        fill(*rab, 0);
+        rab->begin_fill(1);
+        write(*rab, 1, 0, S);
+        rab->end_at(at_segment(2));
+        check(rab->end_frame() == at_segment(2), "stop, end edge: the end set");
+        Read last(*rab, at_segment(1), S);
+        bool right = last.result.outcome == Outcome::Complete && last.result.missingFrames == 0;
+        for (nframes_t i = 0; i < S; ++i) {
+            right = right && last.left[i] == content(at_segment(1, i), 0, s_start);
+        }
+        check(right, "stop, end edge: the last segment whole, its own samples, nothing missing");
+        check(!rab->next_segment_to_fill(), "stop, end edge: nothing to fill past the end");
+    }
+    // The end on the segment's start edge: nothing of it filled, past the end
+    {
+        TLockedMemoryPool pool;
+        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+        start(*rab, 0);
+        fill(*rab, 0);
+        rab->begin_fill(1);
+        rab->end_at(at_segment(1));
+        check(rab->end_frame() == at_segment(1), "stop, start edge: the end set");
+        Read past(*rab, at_segment(1), S);
+        check(past.result.outcome == Outcome::Complete && past.result.missingFrames == 0 && past.result.lateFrames == 0
+                  && past.left[0] == 0.0f,
+              "stop, start edge: the segment past the end is zeros, not counted");
+    }
+    // A fill resumed inside a segment after a drop, then the stop in it
+    {
+        TLockedMemoryPool pool;
+        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0);
+        start(*rab, 0);
+        fill(*rab, 0);
+        rab->begin_fill(1, 500);
+        write(*rab, 1, 500, 900);
+        rab->end_at(at_segment(1, 900));
+        check(rab->end_frame() == at_segment(1, 900), "stop, resumed fill: the end set");
+        Read last(*rab, at_segment(1), S);
+        bool right = last.result.outcome == Outcome::Complete;
+        for (nframes_t i = 0; i < S; ++i) {
+            const audio_sample_t expected = (i >= 500 && i < 900) ? content(at_segment(1, i), 0, s_start) : 0.0f;
+            right = right && last.left[i] == expected;
+        }
+        check(right, "stop, resumed fill: zeros before the resume point, its own samples, zeros past the end");
+        check(last.result.missingFrames == 500, "stop, resumed fill: the dropped frames counted as missing, those past the end not");
+    }
 }
 
 // A stop on a segment's edge: a take of exactly k·2048 frames, io asks
@@ -404,7 +471,7 @@ static void test_stop_on_an_edge()
     }
     Read before(*rab, at_segment(3), S);
     check(!rab->has_frames(at_segment(4), S), "edge: segment 4 asked before the stop: not yet");
-    rab->set_end(at_segment(4));
+    rab->end_at(at_segment(4));
     check(rab->has_frames(at_segment(4), S), "edge: after the stop, segment 4 is past the end: there");
     Read past(*rab, at_segment(4), S);
     check(past.result.outcome == Outcome::Complete && past.result.missingFrames == 0 && past.result.lateFrames == 0
@@ -419,7 +486,7 @@ static void test_stop_on_an_edge()
           "edge: a read at or past the end is complete, never NeedsStart");
 }
 
-// The stop after a drop: no fill going on, set_end() inside a segment the
+// The stop after a drop: no fill going on, the end inside a segment the
 // filler skipped
 static void test_stop_after_a_drop()
 {
@@ -431,7 +498,7 @@ static void test_stop_after_a_drop()
     }
     // Segment 3 and the start of 4 dropped, then the stop at 100 frames into 4
     rab->skip_to(4);
-    rab->set_end(at_segment(4, 100));
+    rab->end_at(at_segment(4, 100));
     check(rab->end_frame() == at_segment(4, 100), "drop stop: the end set");
     check(rab->has_frames(at_segment(3), 2 * S), "drop stop: segments 3 and 4 are there");
     Read rest(*rab, at_segment(3), 2 * S);
@@ -584,18 +651,42 @@ static void test_debug_checks()
               rab->start_at(0);
               rab->begin_fill(0);
               rab->end_fill(0, 300);
-              rab->set_end(300);
+              rab->end_at(300);
           }),
-          "debug: the stop as end_fill() then set_end() inside the segment asserts (end_last_fill() is the stop)");
+          "debug: a stop inside a segment already ended asserts (the stop ends the fill itself)");
     check(aborts([] {
               TLockedMemoryPool pool;
               std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
               rab->start_at(0);
               rab->begin_fill(0);
               rab->cancel_fill(0);
-              rab->set_end(300);
+              rab->end_at(300);
           }),
-          "debug: set_end() inside a segment given up asserts");
+          "debug: a stop inside a segment given up asserts");
+    check(aborts([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
+              rab->start_at(0);
+              rab->begin_fill(0, 500);
+              rab->end_at(300);
+          }),
+          "debug: a stop before the first frame of the fill going on asserts");
+    check(aborts([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
+              rab->start_at(0);
+              rab->begin_fill(0);
+              rab->end_at(at_segment(1, 1));
+          }),
+          "debug: a stop past the segment of the fill going on asserts");
+    check(aborts([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0);
+              rab->start_at(0);
+              rab->end_at(at_segment(2));
+              rab->end_at(at_segment(3));
+          }),
+          "debug: a second stop asserts (the end is set once)");
 #endif
 }
 
@@ -636,10 +727,11 @@ static void test_stop_race()
                 }
             }
             go.store(true, std::memory_order_relaxed);
-            rab->end_last_fill(2, filled);
+            rab->end_at(take);
             // The stop's worst moment: io reads the last segment before the
-            // filler does anything more (with end_fill() and then set_end(),
-            // io found the segment whole with no end known)
+            // filler does anything more (had the stop published the segment's
+            // number before the end, io found the segment whole with no end
+            // known)
             while (!lastRead.load(std::memory_order_acquire)) {
                 std::this_thread::yield();
             }
@@ -749,11 +841,8 @@ static void test_writer_catches_up()
                 std::this_thread::yield();
             }
         }
-        if (filling) {
-            rab->end_last_fill(*filling, nframes_t(take - at_segment(*filling)));
-        } else {
-            rab->set_end(take);
-        }
+        // One call, with or without a fill going on
+        rab->end_at(take);
     });
 
     std::thread reader([&] {
@@ -985,6 +1074,7 @@ int main()
     test_missing();
     test_zeros_around_a_cut();
     test_end_set_later();
+    test_stop_branches();
     test_stop_on_an_edge();
     test_stop_after_a_drop();
     test_start_at();

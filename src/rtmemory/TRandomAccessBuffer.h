@@ -56,8 +56,9 @@
  *   store of the stream's own; its next assign() through the existing route
  *   hands it back).
  * - The progress and the end: the owner in start_at(); the filler after.
- *   The end comes with the stop: end_last_fill() stores it before the last
- *   segment's number, set_end() before it raises the progress. A reader
+ *   The end comes with the stop (end_at()): with a fill going on it is
+ *   stored before the last segment's number, with none before the progress
+ *   is raised. A reader
  *   that finds that segment whole, or the progress raised, sees the end; on
  *   a stop on a segment's edge it sees it at its next read.
  *
@@ -73,7 +74,7 @@ public:
     static constexpr nframes_t SegmentFrames = TSegmentSlots::SegmentFrames;
     static constexpr segment_position_t NoSegment = TSegmentSlots::NoSegment;
     /// The end before it is known: a recording's length comes at its stop
-    /// (end_last_fill(), or set_end() with no fill going on).
+    /// (end_at()).
     static constexpr frame_position_t NoEnd = std::numeric_limits<frame_position_t>::max();
 
     enum class Outcome
@@ -172,8 +173,8 @@ public:
     bool has_frames(frame_position_t frame, nframes_t frameCount) T_REALTIME_SAFE;
 
     /// The end frame: NoEnd until it is known. The reader learns it after its
-    /// reads: after the one that found the last segment whole (end_last_fill()),
-    /// or the one at or past the end (set_end()).
+    /// reads: after the one that found the last segment whole (a stop with a
+    /// fill going on), or the one at or past the end (a stop with none).
     frame_position_t end_frame() const T_REALTIME_SAFE { return m_endFrame.load(std::memory_order_acquire); }
 
     // The filler
@@ -213,19 +214,23 @@ public:
     void skip_to(segment_position_t segment) T_REALTIME_SAFE;
 
     /**
-     * The stop inside a segment: ends filling @p segment, filled up to
-     * @p filledFrames, as the last one. The end (the segment's start +
-     * filledFrames) is stored before the segment's number, so a reader that
-     * finds the segment whole knows the end (end_frame() after the read).
-     * @pre the end is NoEnd; @p segment is being filled.
+     * The stop: the stream ends at @p endFrame. One call for every stop; the
+     * buffer picks by its own state:
+     * - a fill going on: ends that fill at @p endFrame, as the last one. The
+     *   end is stored before the segment's number, so a reader that finds
+     *   the segment whole knows the end. Also with @p endFrame on the
+     *   segment's end edge.
+     * - no fill going on (a stop on a segment's edge, or after a drop): sets
+     *   the end, then the progress moves to it.
+     * @pre the end is NoEnd; @p endFrame >= 0; the filler wrote the frames
+     *      of the fill going on up to @p endFrame (the buffer cannot check
+     *      it: a slot is not cleared).
+     * @pre with a fill going on: @p endFrame lies from the fill's first
+     *      frame up to the segment's end edge. With no fill going on: the
+     *      end's segment is at or above the progress (nothing in it ended,
+     *      given up or skipped past).
      */
-    void end_last_fill(segment_position_t segment, nframes_t filledFrames) T_REALTIME_SAFE;
-
-    /// The stop with no fill going on (on a segment's edge, or after a drop):
-    /// sets the end once; the progress moves to it.
-    /// @pre the end is NoEnd; no fill going on; the end's segment is at or
-    ///      above the progress (nothing in it ended, given up or skipped past).
-    void set_end(frame_position_t endFrame) T_REALTIME_SAFE;
+    void end_at(frame_position_t endFrame) T_REALTIME_SAFE;
 
     /// The segments on a row from the read segment that a read can take
     /// (whole or missing), at most segmentsAhead; segments past the end count too.
@@ -296,10 +301,11 @@ private:
     /// ended, gave up or skipped; it only grows.
     /// Who writes: the owner in start_at(); then the filler, after the
     ///   handover (raise_progress(): after end_fill(), cancel_fill(),
-    ///   skip_to() and set_end()).
+    ///   skip_to() and end_at()).
     /// Guarantees: every segment below it is final: whole (its number
     ///   written before), given up or skipped; nothing below it comes any
-    ///   more. An end set by set_end() is written before it.
+    ///   more. An end set by end_at() with no fill going on is written before
+    ///   it.
     /// Who reads: the reader (read(), has_frames(), segments_filled_ahead()),
     ///   before any segment's number.
     /// Guarantees: a segment below it that is not whole is missing (zeros,
@@ -309,17 +315,16 @@ private:
 
     /// The end: one past the stream's last frame, or NoEnd until it is known.
     /// Who writes: the owner in start_at() (the known end, or NoEnd); then
-    ///   the filler once, at the stop: end_last_fill() (inside a segment) or
-    ///   set_end() (on a segment's edge, or after a drop).
-    /// Guarantees: it is set once (asserted). set_end() publishes it, then
-    ///   raises the progress.
+    ///   the filler once, at the stop: end_at().
+    /// Guarantees: it is set once (asserted). With no fill going on, end_at()
+    ///   publishes it, then raises the progress.
     /// Who reads: the reader (read(), has_frames(), end_frame()); the filler
     ///   its own (end_segment(), in next_segment_to_fill()).
     /// Guarantees: frames at or past the end are zeros, not counted.
-    /// Rides on the progress: written before its publish() (set_end()), read
-    ///   after its observe() (read(), has_frames()).
+    /// Rides on the progress: written before its publish() (end_at() with no
+    ///   fill going on), read after its observe() (read(), has_frames()).
     /// Rides on the last segment's number: written before its publish()
-    ///   (end_last_fill(), then end_fill()), read after its observe()
-    ///   (read(), when it finds the segment whole).
+    ///   (end_at() with a fill going on, then end_fill()), read after its
+    ///   observe() (read(), when it finds the segment whole).
     std::atomic<frame_position_t> m_endFrame{NoEnd};
 };

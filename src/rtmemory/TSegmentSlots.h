@@ -133,6 +133,8 @@ public:
     void cancel_fill(segment_position_t segment) T_REALTIME_SAFE;
     /// Whether a fill is going on.
     bool filling() const T_REALTIME_SAFE { return m_filling.load(std::memory_order_relaxed) != NoSegment; }
+    /// The segment being filled, or NoSegment. The filler (the RAB's stop).
+    segment_position_t filling_segment() const T_REALTIME_SAFE { return m_filling.load(std::memory_order_relaxed); }
     /// Every slot empty. @pre no fill going on; neither role acts.
     void empty_all();
 
@@ -175,9 +177,12 @@ private:
     ///   and cancel_fill() (NoSegment).
     /// Guarantees: one fill at a time, and every call of a fill names its
     ///   segment (asserted); it protects no other data.
-    /// Who reads: the filler its own (the asserts); the owner (empty_all()'s
-    ///   assert, in start_at()).
-    /// Guarantees: the owner's assert catches a fill not ended or cancelled
-    ///   before start_at().
+    /// Who reads: the filler its own: the asserts, and the RAB's stop
+    ///   (filling_segment(), in end_at(): a fill going on takes the fill's
+    ///   branch, also with the end on the segment's end edge); the owner
+    ///   (empty_all()'s assert, in start_at()).
+    /// Guarantees: the stop ends the fill that is going on, never another;
+    ///   the owner's assert catches a fill not ended or cancelled before
+    ///   start_at().
     std::atomic<segment_position_t> m_filling{NoSegment};
 };
