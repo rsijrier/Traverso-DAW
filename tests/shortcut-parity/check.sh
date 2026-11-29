@@ -17,7 +17,15 @@ config="$(mktemp -d)"
 table="$config/resolution-table.txt"
 trap 'rm -rf "$config"' EXIT
 
-XDG_CONFIG_HOME="$config" QT_QPA_PLATFORM=offscreen "$binary" --dump-shortcut-table "$table" > /dev/null 2>&1
+# The binary's own output is kept: when it fails (a crash, or a sanitizer's
+# exit code after a report), its output and exit code are shown
+output="$config/traverso-output.txt"
+XDG_CONFIG_HOME="$config" QT_QPA_PLATFORM=offscreen "$binary" --dump-shortcut-table "$table" > "$output" 2>&1 || {
+    status=$?
+    echo "traverso --dump-shortcut-table failed with exit code $status; its output:"
+    cat "$output"
+    exit 1
+}
 
 result=0
 
