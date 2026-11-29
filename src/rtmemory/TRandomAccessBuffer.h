@@ -264,8 +264,62 @@ private:
     const std::uint32_t m_segmentsAhead;
     const std::uint32_t m_segmentsBehind;
 
-    std::atomic<segment_position_t> m_readSegment{0};    ///< the owner in start_at(), the reader after
-    std::atomic<segment_position_t> m_startSegment{0};   ///< the owner, in start_at()
-    std::atomic<segment_position_t> m_fillProgress{0};   ///< the owner in start_at(), the filler after
-    std::atomic<frame_position_t> m_endFrame{NoEnd};     ///< the owner in start_at(), or the filler once (end_last_fill(), set_end())
+    // The values the two roles share. The owner writes each in start_at(),
+    // while neither role acts. The roles see what it wrote from their first
+    // access on: the handover makes sure (the stream's acknowledge, or the
+    // writer's start).
+
+    /// The read segment: where the reader reads; it only grows.
+    /// Who writes: the owner in start_at(); then the reader, after the
+    ///   handover (raise_read_segment(), in read() and has_frames()).
+    /// Guarantees: the reader raises it before a read's copies, which lie at
+    ///   or above it; every copy it made before is done. So the slot of a
+    ///   segment left behind it (more than segmentsBehind below) is no longer
+    ///   read and is free to fill.
+    /// Who reads: the filler (next_segment_to_fill(), begin_fill()); the
+    ///   reader its own (raise_read_segment()).
+    /// Guarantees: the filler fills only from the read segment it saw up to
+    ///   segmentsAhead past it, in slots of segments left behind it: never a
+    ///   segment the reader may still copy.
+    std::atomic<segment_position_t> m_readSegment{0};
+
+    /// The start segment: the segment of start_at()'s frame.
+    /// Who writes: the owner only, in start_at().
+    /// Guarantees: the reader sees it from its first read on: the handover
+    ///   makes sure.
+    /// Who reads: the reader (lowest_readable_segment()).
+    /// Guarantees: no segment below it is readable since start_at(): a read
+    ///   there needs a new start (NeedsStart).
+    std::atomic<segment_position_t> m_startSegment{0};
+
+    /// The filler's progress: one past the last segment whose fill it
+    /// ended, gave up or skipped; it only grows.
+    /// Who writes: the owner in start_at(); then the filler, after the
+    ///   handover (raise_progress(): after end_fill(), cancel_fill(),
+    ///   skip_to() and set_end()).
+    /// Guarantees: every segment below it is final: whole (its number
+    ///   written before), given up or skipped; nothing below it comes any
+    ///   more. An end set by set_end() is written before it.
+    /// Who reads: the reader (read(), has_frames(), segments_filled_ahead()),
+    ///   before any segment's number.
+    /// Guarantees: a segment below it that is not whole is missing (zeros,
+    ///   counted as missing), never late; one at or above it that is not
+    ///   whole is late (zeros, counted as late).
+    std::atomic<segment_position_t> m_fillProgress{0};
+
+    /// The end: one past the stream's last frame, or NoEnd until it is known.
+    /// Who writes: the owner in start_at() (the known end, or NoEnd); then
+    ///   the filler once, at the stop: end_last_fill() (inside a segment) or
+    ///   set_end() (on a segment's edge, or after a drop).
+    /// Guarantees: it is set once (asserted). set_end() publishes it, then
+    ///   raises the progress.
+    /// Who reads: the reader (read(), has_frames(), end_frame()); the filler
+    ///   its own (end_segment(), in next_segment_to_fill()).
+    /// Guarantees: frames at or past the end are zeros, not counted.
+    /// Rides on the progress: written before its publish() (set_end()), read
+    ///   after its observe() (read(), has_frames()).
+    /// Rides on the last segment's number: written before its publish()
+    ///   (end_last_fill(), then end_fill()), read after its observe()
+    ///   (read(), when it finds the segment whole).
+    std::atomic<frame_position_t> m_endFrame{NoEnd};
 };

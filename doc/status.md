@@ -2181,6 +2181,13 @@ From the GPU waveform test program, clip edges in variant A (branch
     `set_recordable_and_start_transport()` turns record mode off while the
     takes record (`TProject::is_recording()` false, closing waits forever).
     Solved by deciding on the requested state, as the toggle.
+  - **The writer depends on the driver (Remon, 2026-11-29; a design
+    finding of the atomics inventory, `doc/design/atomics-inventory.md`).**
+    `TSheet`'s `m_isSeeking`, `m_transportLocateRequested` and
+    `m_transportStopRequested`, `TSession::m_transportRolling` and
+    `TIOGroup::m_playing` are written by the GUI without JACK and by the
+    audio thread with JACK (`transport_control()`). One cause should have
+    one route, so each field has one writer whatever the driver.
 - **T143 Click-free start, stop and seek of the transport** (low; Remon,
   2026-11-12; a milestone of the transport branch, T134). Starting,
   stopping and seeking cut the sound hard: a click at the cut, heard on
@@ -2713,6 +2720,13 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
     queued only if its receivers live on another thread.
   - Fix with the audio device refactor; every crossing between threads
     goes through the messenger (`TRealTimeMessenger`), no local fix.
+  - **Still open after step 11 (Remon, 2026-11-29):** step 11 removes io's
+    old stream half, but not this route. The JACK notification thread also
+    writes `TIOScheduler::m_outputRate` and `m_bufferSize` through
+    `driverParamsChanged()` and its `Qt::DirectConnection`
+    (`TProject.cpp:143`, emitted at `TJackDriver.cpp:387`): a second writer
+    (`doc/design/atomics-inventory.md`). This task stays open for the parts
+    that remain once the stream half is gone.
 - **T185 The test `shortcut_parity` fails now and then under TSan, without
   output** (Remon, 2026-11-20: a test that fails now and then becomes a
   task; rank: Remon to place).
@@ -3174,6 +3188,40 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   `QThread` with no role for an import or a merge (`TAudioFileCopyConvert`,
   `TAudioFileMerger`, which also do disk access outside io). They are
   `TCrossThreadUnresolved` until the copy and the merge go through io.
+- **T226 `TJackDriver::m_running` is a `volatile` across threads: a data
+  race** (Remon, 2026-11-29; now, small; found by the atomics inventory of
+  step 9g). `TJackDriver.h:99` is a `volatile size_t`. JACK's shutdown
+  callback writes it from a JACK thread (`TJackDriver.cpp:394`), the
+  driver's start and stop write it (`:256`, `:315`), and the GUI
+  (`TAudioDevice.cpp:1015`) and JACK's callbacks (`TJackDriver.cpp:361`,
+  `:375`) read it through `is_running()`. `volatile` orders nothing between
+  threads. It has two writers (the shutdown callback, and start and stop),
+  so no `TCrossThreadValue` fits as it is: the shutdown is an event, and its
+  route is the fix to choose.
+- **T227 `TObjectIds::from_owner()`: its acquire is inside a `Q_ASSERT`**
+  (Remon, 2026-11-29; now, small; the atomics inventory of step 9g). At
+  `TObjectId.cpp:71` the acquire load of the name table sits inside the
+  assert, so a Release build loses it, and the relaxed load of the flag at
+  `:72` is then ordered by nothing. An assert with a side effect: the load
+  moves out of the assert. Not checked: whether every tag is registered
+  before other threads start, which would make the order moot.
+- **T228 A rate change can seek at the old rate** (2026-11-29; seen by
+  Fable in the seq_cst check of step 9g). `TIOScheduler.cpp:637` reads the
+  output rate before `:671` takes the seek flag, the same shape as T208: a
+  rate change whose seek is taken in that round seeks at the old rate, and
+  `sampleRateChanged` comes only with the next seek.
+- **T229 A rate change during a seek gets no seek of its own** (2026-11-29;
+  the same check). `TSheet.cpp:863-865`.
+- **T230 A second producer on a reader's free queue** (2026-11-29; the same
+  check). `TBufferedAudioStreamReader.cpp:612-614`: the audio thread stores
+  OUT_OF_SYNC before it returns the slot to the free queue; a seek step that
+  starts in between is a second producer on that queue (`:345-347`). The
+  legacy reader goes in step 11; until then this is a known race.
+- **T231 CoreAudio's input ring has two writers of its read index**
+  (2026-11-29; the same check). The producer moves `read_ptr` with a load
+  then a store (`RingBufferNPT.h:83`, from `TCoreAudioDriver.cpp:738`)
+  while the consumer runs `read()` (`:644`): lost updates and torn audio,
+  under seq_cst too. Not built or run here (macOS).
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`

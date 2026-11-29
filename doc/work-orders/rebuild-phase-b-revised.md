@@ -164,6 +164,7 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
 - **What:** io's stream half rebuilt as its own entity, headless, no users, tested with step 10's classes (Remon, 2026-11-28).
 - **Kept as it is (the route half):** `TIOTransaction`, `after_applied`, the io queues and delivery, replies, workers, idle tasks, thread checks, and their tests.
 - **Before 10b (Remon, 2026-11-29):** the atomics of io's route half, which stays (transactions, queues, workers, idle tasks), are converted to `TCrossThreadValue` or a named form, from 9g's inventory, so 10b is written beside code with no hand-written atomics. The atomics of the old stream half get no new forms (decision 1A of 2026-11-29): step 11 removes them, and the inventory marks them "removed in step 11".
+- **A design question of 10b (Remon, 2026-11-29):** `TIOGroup::m_recording` and `m_idleLimit` gate the idle tasks, which stay; the inventory could not settle their writer and whether they stay (`doc/design/atomics-inventory.md`).
 - **Replaced (in step 11; until then both live):** `TIOStream` and its virtuals, `StreamWork`, `State` and `StepInfo`, the groups' transport (timeline time), the seek count in the stream, the planner's input, "writer = no song", the rate path.
 - **The new half:**
   - per stream its transfer as a value, `TIOTransfer`, with `run()` and its result `TIOTransferResult`, bound to the stream's fill or flush;
@@ -251,6 +252,8 @@ Against the baseline before it.
   - scrubbing works as seeking (Remon, 2026-11-28: the RAB stays forward-only; a jump within the window reads directly, a jump further is a new start);
   - reverse play is T221 (the RAB in mirrored frames, a backward mode of the audiofileio reader).
 - **Today's findings list (Remon, 2026-11-28),** kept here until each has its task:
+  - the RAB's end (`m_endFrame`) has three write routes (the owner in `start_at()`, the filler in `end_last_fill()` and in `set_end()`) and rides on two values (the progress, the last segment's number): whether that can be simpler, later (Remon, 2026-11-29);
+  - named forms for the recurring patterns among the inventory's "fits none" (Remon, 2026-11-29): a meter the reader takes and zeroes, a one-shot event, a first-comes guard; proposed later, each with the uses it would cover (`doc/design/atomics-inventory.md`). The sequence lock is not among them;
   - a deadline plus hysteresis;
   - the range window and signed speed;
   - a wake reason per user instead of the tick;

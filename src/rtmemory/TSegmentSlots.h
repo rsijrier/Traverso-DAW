@@ -139,12 +139,45 @@ public:
 private:
     TLockedMemoryPool& m_pool;
     const std::vector<TLockedMemoryPool::Buffer> m_buffers;
+    /// The samples, per channel: plain memory.
+    /// Rides on the slot's segment number: written before its publish()
+    ///   (end_fill()), read after its observe() (holds(), then copy_out()).
     const std::vector<audio_sample_t*> m_channelSamples;
     const std::uint32_t m_slotCount;
+
+    /// Per slot the number of the segment it holds whole, or NoSegment.
+    /// Who writes: the owner (making, empty_all(): NoSegment); then the
+    ///   filler, after the handover: begin_fill() (NoSegment) and end_fill()
+    ///   (the segment's number, after its samples and valid frames).
+    /// Guarantees: a number is written only once the segment's samples and
+    ///   valid frames are. begin_fill() sets NoSegment; the segment the slot
+    ///   held is left behind, which the reader no longer reads (the RAB's
+    ///   read segment), so overwriting its samples is safe.
+    /// Who reads: the reader (holds()); the filler its own
+    ///   (segment_in_slot_of()).
+    /// Guarantees: when holds() finds the number, the segment's samples and
+    ///   valid frames are there.
     const std::unique_ptr<std::atomic<segment_position_t>[]> m_slotSegment;
-    /// Per slot the valid frames, from in the low 16 bits, to in the high
+
+    /// Per slot the valid frames of its segment: from in the low 16 bits, to
+    /// in the high.
+    /// Who writes: the owner (making); then the filler, in end_fill().
+    /// Guarantees: the frames [from, to) of the whole segment hold real
+    ///   audio; the rest are zeros a fill wrote (a drop, a short read).
+    /// Who reads: the reader (valid_frames()), to count the zeros as missing.
+    /// Guarantees: the valid frames belong to the segment holds() found.
+    /// Rides on the slot's segment number: written before its publish()
+    ///   (end_fill()), read after its observe() (holds()).
     const std::unique_ptr<std::atomic<std::uint32_t>[]> m_slotValid;
-    /// The segment being filled, or NoSegment: one fill at a time, and its
-    /// calls name the same segment (asserted)
+
+    /// The segment being filled, or NoSegment.
+    /// Who writes: the filler only: begin_fill() (the segment), end_fill()
+    ///   and cancel_fill() (NoSegment).
+    /// Guarantees: one fill at a time, and every call of a fill names its
+    ///   segment (asserted); it protects no other data.
+    /// Who reads: the filler its own (the asserts); the owner (empty_all()'s
+    ///   assert, in start_at()).
+    /// Guarantees: the owner's assert catches a fill not ended or cancelled
+    ///   before start_at().
     std::atomic<segment_position_t> m_filling{NoSegment};
 };
