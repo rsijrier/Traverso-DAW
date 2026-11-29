@@ -1,4 +1,4 @@
-# Step 10: the playback and record stream classes (plan, for Remon's OK)
+# Step 10: the playback and record stream classes (plan, approved by Remon on 2026-11-29)
 
 **What this plan is for:** the plan of step 10 in `doc/work-orders/rebuild-phase-b-revised.md`. Nothing is built.
 
@@ -8,6 +8,19 @@
 - `doc/design/cross-thread-values.md` (step 9f: `TThreadRole`, `TCrossThreadValue`).
 
 **Names marked *proposal*** are the agent's, chosen by intent. They wait for Remon's OK, because the rule is names in the plan, before building.
+
+## 0. The build order (Remon, 2026-11-29)
+
+The plan is ready; what is still open belongs to 10b and 11. Before the full step, a thin slice, so that the design meets code early.
+
+1. **T178 first:** the death tests green under RTSan, before the new real-time code lands.
+2. **The thin slice:** one playback stream, headless, in the test loop (§7b), with only P1 (`rt_jump()`, `io_serve()`'s start, the confirmation) and P3 (`rt_read()`, the refill), plus the counters (waiting, late, missing) and the read assert. Its tests, at least:
+   - a jump, then reads until the confirmation (waiting), then reads from the RAB;
+   - a jump inside the window: no count and no zeros;
+   - a jump back inside the kept segments: whether late frames appear while the window ahead is smaller (to report);
+   - an `rt_free()` followed at once by an `rt_jump()`: the newest request wins, and nothing reads a freed RAB;
+   - `rt_read()` under RTSan: clean.
+3. **A report after the slice:** what held and what did not, before P2, P4, P5 and the record stream are built. If the slice shows that something in the design does not work, that is a design finding: stop and tell Remon.
 
 ## 1. What the two classes are
 
