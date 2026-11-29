@@ -113,6 +113,31 @@ Remon's answers of 2026-11-28 (decision log) settle its design:
 - **Not in this step:** the building blocks (audioruntime, support, ioscheduler, rtmemory, the RAB). They are converted later, block by block (the findings list, §5).
 - **Step 10's classes** use `TCrossThreadValue`.
 
+### Step 9g. The RAB without hand-written atomics
+
+- **Why (Remon, 2026-11-29):** step 10 is written right beside the RAB. Code that shows its thread contract (who writes, who reads, what a read or a write guarantees) is what new code copies, so the RAB is converted before step 10, which builds on code with no hand-written atomics.
+- **What (Remon, 2026-11-29, directions a and b):**
+  - **(a) the writer's role per instance:** given when the value is made, not in the type (the RAB's filler is io for playback and the audio thread for record);
+  - **(b) `hand_over_to(role)`:** a value whose writer changes once, at a named moment; after it, only the new role may write.
+- **Order:**
+  1. **The plan, for Remon's OK:** name, API, guarantees and the Debug assert of (a) and (b). It covers every field whose writer changes:
+     - the read segment (the owner in `start_at()`, then the reader after the acknowledge);
+     - the fill progress (the owner, then the filler);
+     - the end (the owner, or the filler once in `end_last_fill()` or `set_end()`);
+     - the slots in `empty_all()` (the owner, while neither role acts).
+     It also confirms that `TSegmentSlots`' `m_filling` needs no exchange: with one filler per instance, `own()`, the assert and `publish()` do the same. The one-fill-at-a-time check stays an assert: the role does not catch a second `begin_fill()` on the same thread. The owner's `filling()` becomes an `observe()`.
+  2. **Convert `TRandomAccessBuffer` and `TSegmentSlots`** mechanically, each ordering kept; `m_filling` stays in Release (making it Debug-only is a decision of its own).
+  3. **The proof, as in 9f:** the Release assembly compared per converted function.
+  4. **Fable reviews the diff against 9b's ownership rules** (the RAB's header, `src/rtmemory/TRandomAccessBuffer.h:31-60`): every proof must still hold after the conversion.
+- **Beside 9g, research only: the inventory of the other atomics** (Remon, 2026-11-29). Per atomic:
+  - file:line;
+  - its writer;
+  - its operations;
+  - the form that fits, or "fits none";
+  - kept, or removed (with the step that removes it).
+  The queues, the messenger and `cameron/` are listed too, as staying outside.
+- **Then step 10.**
+
 ### Research for step 10. The streams as a forced composition
 
 The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, no code. Every question the design does not answer is written down, not decided.
@@ -136,6 +161,7 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
 
 - **What:** io's stream half rebuilt as its own entity, headless, no users, tested with step 10's classes (Remon, 2026-11-28).
 - **Kept as it is (the route half):** `TIOTransaction`, `after_applied`, the io queues and delivery, replies, workers, idle tasks, thread checks, and their tests.
+- **Before 10b (Remon, 2026-11-29):** the atomics of io's route half, which stays (transactions, queues, workers, idle tasks), are converted to `TCrossThreadValue` or a named form, from 9g's inventory, so 10b is written beside code with no hand-written atomics. The atomics of the old stream half get no new forms (decision 1A of 2026-11-29): step 11 removes them, and the inventory marks them "removed in step 11".
 - **Replaced (in step 11; until then both live):** `TIOStream` and its virtuals, `StreamWork`, `State` and `StepInfo`, the groups' transport (timeline time), the seek count in the stream, the planner's input, "writer = no song", the rate path.
 - **The new half:**
   - per stream its transfer as a value, `TIOTransfer`, with `run()` and its result `TIOTransferResult`, bound to the stream's fill or flush;
