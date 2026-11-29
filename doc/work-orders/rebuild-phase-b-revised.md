@@ -8,15 +8,17 @@ Done on `rebuild/phase-b`:
 - steps 1–5 and 7, up to 7a: the pure decisions, two sides per track, the io route, the use cases, moves;
 - the route in its own class (`TClipMutationRoute`).
 
-Done on `phase-b/memory-pool` and `phase-b/rab` (not merged yet):
+Also done on `rebuild/phase-b`, from `phase-b/memory-pool`, `phase-b/rab` and `phase-b/thread-roles` (merged 2026-11-29, 421854cc):
 - step 8, the memory pool (`TLockedMemoryPool`, cedf5f65);
 - step 9, the RAB on the pool (`TRandomAccessBuffer`, `TSegmentSlots`, 5f9d1e3b);
 - step 9b, the RAB for the writer too (b01f54c4);
-- step 9c, the library rtmemory (ccc1bf3b).
+- step 9c, the library rtmemory (ccc1bf3b);
+- step 9d, the pool review (eb4b3c5e);
+- step 9f, thread roles and `TCrossThreadValue` (f9c83b64).
 
 **Branches (Remon, 2026-11-28):**
-- `phase-b/memory-pool` and `phase-b/rab` join `rebuild/phase-b` after 9d;
-- then one branch per step for 10, 10b and 11, each off `rebuild/phase-b`.
+- `phase-b/memory-pool`, `phase-b/rab` and `phase-b/thread-roles` joined `rebuild/phase-b` after 9d and 9f;
+- from here one branch per step (9g, 10, 10b, 11), each off `rebuild/phase-b`.
 
 Step 6 (takes) waits for T204. What follows replaces the part of the old work order that assumed a reader per clip with a ring of its own.
 
@@ -74,7 +76,7 @@ A buffer of one stream's audio around a read position, built from the contracts 
 - **What:** the pool, the RAB and its storage move out of support to `src/rtmemory` (target `traversortmemory`, tests in `tests/rtmemory`). The class names stay.
 - **Kind:** mechanical, its own commit, compile only.
 
-### Step 9d. The pool review
+### Step 9d. The pool review — done (eb4b3c5e)
 
 Remon's answers of 2026-11-28 (decision log) settle its design:
 - **`reserve(needs)`: one function for growing and shrinking, with the whole picture** (every class's need at once; a class not in it needs nothing; equal sizes add up; the RAB converts its shape to the need, `pool_need()`).
@@ -96,7 +98,7 @@ Remon's answers of 2026-11-28 (decision log) settle its design:
   - two threads.
 - **Not in 9d:** making the pool the first member of `Traverso`, and the GUI's computation of the need. Both come with their users (step 11).
 
-### Step 9f. Thread roles and cross-thread values
+### Step 9f. Thread roles and cross-thread values — done (f9c83b64)
 
 (9e was the scrubbing plan, set aside: decision row of 2026-11-28.)
 
@@ -147,7 +149,7 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
 - **What:** new playback and record stream classes as a forced composition on the RAB, per the research. They are headless, tested, and have no users yet.
 - **The rules from Remon's decisions:**
   - no common base class and no logic of any domain inside them;
-  - members reached by role (`io_`, `rt_`, `gui_`), with a debug assert on the thread: a thread-local role in support, set by each thread at its start, checked in Debug only (its API to Remon before building);
+  - members reached by role (`io_`, `rt_`, `gui_`), with a debug assert on the thread: a thread-local role in support, set by each thread at its start, checked in Debug only (built in step 9f: `TThreadRole.h`, `T_ASSERT_THREAD_ROLE`);
   - io reaches a stream's work through a function pointer plus context (as `TProcessCallBack` binds the call graph's steps): the classes give fill (playback: file to RAB) and flush (record: RAB to file), and io links nothing new;
   - the description holds the source's own frames at the file's rate; io passes the RAB's end in output frames at `start_at()`;
   - io opens the record stream's writer and makes its RAB; a failed open comes back through the existing reply route;
@@ -198,7 +200,7 @@ It also delivers:
   - the blocking queue;
   - the log line per cycle (`TAudioClip.cpp:608` on master's last commit of 2026-11-15, 899f7816): the new streams count and log once per run of failures;
   - the unused timeline location in the writer's slot (`TBufferedAudioStreamWriter.cpp:191` there);
-  - the legacy writer's `m_isRecording` with two writers (the GUI and io's step), which fits no `TCrossThreadValue` (step 9f).
+  - the legacy writer's `m_isRecording` with two writers (the GUI and io's step), which fits no `TCrossThreadValue` (step 9f; T223).
 
 **Findings to take along (Remon, 2026-11-28): a seek whose target the RAB already holds does not reset.**
 - **What the RAB allows today:** a jump forward within the segments ahead, or back within the segments behind, reads directly: `has_frames()` is true, so no `start_at()` is needed. Further back needs a new start (Remon, 2026-11-28: the RAB stays forward-only, decision log).
@@ -255,9 +257,9 @@ Against the baseline before it.
   - the function-effect warnings as errors (T219);
   - the RAB's layout (T220);
   - the building blocks to `TCrossThreadValue`, block by block (audioruntime, support, ioscheduler, rtmemory, the RAB), after step 9f;
-  - a role handover for `TCrossThreadValue`, when the RAB is converted (its read segment has two writers one after the other: the owner in `start_at()`, the audio thread after the acknowledge);
-  - the exchanges `m_runStartPending` (`TSheet.cpp:591`) and `TPeakCache.cpp:244` (Remon, a finding of step 9f);
-  - the copy and the merge (`TAudioFileCopyConvert`, `TAudioFileMerger`) as `QThread`s of their own with no role and disk access outside io; their peak streams' values fit no `TCrossThreadValue` until they go through io.
+  - a role handover for `TCrossThreadValue`, when the RAB is converted (step 9g; its read segment has two writers one after the other: the owner in `start_at()`, the reader after the acknowledge);
+  - the exchanges `m_runStartPending` (`TSheet.cpp:591`) and `TPeakCache.cpp:246` (Remon, a finding of step 9f; T224);
+  - the copy and the merge (`TAudioFileCopyConvert`, `TAudioFileMerger`) as `QThread`s of their own with no role and disk access outside io; their peak streams' values fit no `TCrossThreadValue` until they go through io (T225).
 
 **The end state for cross-thread access (Remon, 2026-11-28), on the findings list:**
 - every cross-thread variable goes through `TCrossThreadValue`, or a named form for an exchange or a handover, so cross-thread access is readable and asserted in Debug;
