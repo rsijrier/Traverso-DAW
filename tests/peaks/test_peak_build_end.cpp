@@ -105,7 +105,7 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     // As the application's main(): the scheduler is made and deleted on the
     // GUI thread
-    t_set_thread_role(TThreadRole::Gui);
+    t_set_thread_role(TThreadRole::GUI);
     // The one messenger of the process (TestIOScheduler)
     TRealTimeMessenger messenger;
     QTemporaryDir dir;

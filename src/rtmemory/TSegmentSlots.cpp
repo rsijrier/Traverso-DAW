@@ -6,8 +6,6 @@
 #include <cassert>
 #include <cstring>
 
-static_assert(std::atomic<segment_position_t>::is_always_lock_free, "the reader loads the slots without a lock");
-
 static std::vector<audio_sample_t*> samples_of(const std::vector<TLockedMemoryPool::Buffer>& buffers)
 {
     std::vector<audio_sample_t*> samples;
@@ -39,23 +37,21 @@ std::optional<std::vector<TLockedMemoryPool::Buffer>> TSegmentSlots::take_buffer
     return buffers;
 }
 
-TSegmentSlots::TSegmentSlots(TLockedMemoryPool& pool, std::vector<TLockedMemoryPool::Buffer> buffers, std::uint32_t slotCount)
+TSegmentSlots::TSegmentSlots(TLockedMemoryPool& pool, std::vector<TLockedMemoryPool::Buffer> buffers, std::uint32_t slotCount,
+                             const FillerPermit& fillerPermit)
     : m_pool(pool)
     , m_buffers(std::move(buffers))
     , m_channelSamples(samples_of(m_buffers))
     , m_slotCount(slotCount)
-    , m_slotSegment(new std::atomic<segment_position_t>[slotCount])
-    , m_slotValid(new std::atomic<std::uint32_t>[slotCount])
+    , m_slotSegment(slotCount, fillerPermit, NoSegment)
+    , m_slotValid(slotCount, fillerPermit, std::uint32_t(SegmentFrames) << 16)
+    , m_filling(fillerPermit, NoSegment)
 {
     static_assert(SegmentFrames <= 0xffffu, "the valid frames are packed in 16 bits each");
     assert(!m_buffers.empty() && slotCount > 0);
     for (const TLockedMemoryPool::Buffer& buffer : m_buffers) {
         assert(buffer.data && buffer.bytes == channel_bytes(slotCount));
         (void)buffer;
-    }
-    for (std::uint32_t slot = 0; slot < m_slotCount; ++slot) {
-        m_slotSegment[slot].store(NoSegment, std::memory_order_relaxed);
-        m_slotValid[slot].store(std::uint32_t(SegmentFrames) << 16, std::memory_order_relaxed);
     }
 }
 
@@ -82,25 +78,26 @@ void TSegmentSlots::copy_out(segment_position_t segment, nframes_t offset, nfram
 void TSegmentSlots::begin_fill(segment_position_t segment) T_REALTIME_SAFE
 {
     assert(segment != NoSegment);
-    const segment_position_t before = m_filling.exchange(segment, std::memory_order_relaxed);
-    assert(before == NoSegment && "one fill at a time");
-    (void)before;
-    std::atomic<segment_position_t>& slot = m_slotSegment[slot_of(segment)];
-    if (slot.load(std::memory_order_relaxed) != NoSegment) {
-        slot.store(NoSegment, std::memory_order_release);
+    // One filler: its own load and a store do what an exchange would. The
+    // role does not catch a second begin_fill() on the same thread: the assert does
+    assert(m_filling.my_value() == NoSegment && "one fill at a time");
+    m_filling.publish(segment);
+    SegmentNumber& slot = m_slotSegment[slot_of(segment)];
+    if (slot.my_value() != NoSegment) {
+        slot.publish(NoSegment);
     }
 }
 
 audio_sample_t* TSegmentSlots::fill_samples(segment_position_t segment, std::uint32_t channel) T_REALTIME_SAFE
 {
     assert(channel < m_channelSamples.size());
-    assert(m_filling.load(std::memory_order_relaxed) == segment && "samples of a segment not being filled");
+    assert(m_filling.my_value() == segment && "samples of a segment not being filled");
     return m_channelSamples[channel] + slot_of(segment) * SegmentFrames;
 }
 
 void TSegmentSlots::zero_frames(segment_position_t segment, nframes_t from, nframes_t to) T_REALTIME_SAFE
 {
-    assert(m_filling.load(std::memory_order_relaxed) == segment && "zeros in a segment not being filled");
+    assert(m_filling.my_value() == segment && "zeros in a segment not being filled");
     assert(from <= to && to <= SegmentFrames);
     const std::size_t first = slot_of(segment) * SegmentFrames + from;
     for (audio_sample_t* samples : m_channelSamples) {
@@ -110,25 +107,26 @@ void TSegmentSlots::zero_frames(segment_position_t segment, nframes_t from, nfra
 
 void TSegmentSlots::end_fill(segment_position_t segment, ValidFrames valid) T_REALTIME_SAFE
 {
-    assert(m_filling.load(std::memory_order_relaxed) == segment && "the end of a fill not begun");
+    assert(m_filling.my_value() == segment && "the end of a fill not begun");
     assert(valid.from <= valid.to && valid.to <= SegmentFrames);
     // The valid frames before the number: a reader that finds the number sees them
-    m_slotValid[slot_of(segment)].store(std::uint32_t(valid.from) | (std::uint32_t(valid.to) << 16), std::memory_order_relaxed);
-    m_slotSegment[slot_of(segment)].store(segment, std::memory_order_release);
-    m_filling.store(NoSegment, std::memory_order_relaxed);
+    m_slotValid[slot_of(segment)].store_before(m_slotSegment[slot_of(segment)], std::uint32_t(valid.from) | (std::uint32_t(valid.to) << 16));
+    m_slotSegment[slot_of(segment)].publish(segment);
+    m_filling.publish(NoSegment);
 }
 
 void TSegmentSlots::cancel_fill(segment_position_t segment) T_REALTIME_SAFE
 {
-    assert(m_filling.load(std::memory_order_relaxed) == segment && "a cancel of a fill not begun");
+    assert(m_filling.my_value() == segment && "a cancel of a fill not begun");
     (void)segment;
-    m_filling.store(NoSegment, std::memory_order_relaxed);
+    m_filling.publish(NoSegment);
 }
 
 void TSegmentSlots::empty_all()
 {
-    assert(m_filling.load(std::memory_order_relaxed) == NoSegment && "a fill not ended or cancelled");
+    // The owner, holding the filler's permit again (the RAB's start_at())
+    assert(m_filling.observe() == NoSegment && "a fill not ended or cancelled");
     for (std::uint32_t slot = 0; slot < m_slotCount; ++slot) {
-        m_slotSegment[slot].store(NoSegment, std::memory_order_relaxed);
+        m_slotSegment[slot].publish(NoSegment);
     }
 }

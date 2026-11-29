@@ -97,7 +97,7 @@ static void catch_close_signals()
 int main( int argc, char **argv )
 {
 	// The GUI thread's role, before anything else runs on it
-	t_set_thread_role(TThreadRole::Gui);
+	t_set_thread_role(TThreadRole::GUI);
 #if defined (Q_OS_LINUX) || defined (Q_OS_MAC)
 	catch_close_signals();
 #endif

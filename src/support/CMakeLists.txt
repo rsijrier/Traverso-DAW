@@ -21,6 +21,7 @@ add_library(traversosupport STATIC
     TThreadWake.h
     TThreadRole.h TThreadRole.cpp
     TCrossThreadValue.h
+    TCrossThreadHeldValue.h
     TCrossThreadUnresolved.h
     TTimeRef.h TTimeRef.cpp
     TTypes.h

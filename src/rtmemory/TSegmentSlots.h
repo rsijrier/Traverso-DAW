@@ -3,15 +3,19 @@
 
 #pragma once
 
+#include "TCrossThreadHeldValue.h"
 #include "TLockedMemoryPool.h"
 #include "TRealTime.h"
 #include "TTypes.h"
 
-#include <atomic>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <vector>
+
+/// The group of the values the filler writes (TCrossThreadWritePermit): the
+/// slots' numbers and valid frames, the fill going on, and the RAB's
+/// progress and end.
+struct TRABFillerWrites;
 
 /**
  * Which segment of a stream lives in which slot of memory, and whether it is
@@ -26,8 +30,8 @@
  * Each slot holds the number of its segment, or NoSegment. That number
  * decides what is valid: the memory is not cleared. A fill makes a segment
  * whole in three moves: the slot to NoSegment, the samples, the slot to the
- * segment's number (a release store). A reader that finds the number
- * (an acquire load) sees the samples.
+ * segment's number (published). A reader that finds the number (observed)
+ * sees the samples.
  *
  * It decides nothing about which segment may be filled or read: those are
  * the rules of its user (TRandomAccessBuffer). Two roles, each on its own
@@ -60,11 +64,17 @@ public:
     static std::optional<std::vector<TLockedMemoryPool::Buffer>> take_buffers(TLockedMemoryPool& pool, std::uint32_t channels,
                                                                               std::uint32_t slotCount) T_BLOCKING;
 
+    using FillerPermit = TCrossThreadWritePermit<TRABFillerWrites>;
+    using SegmentNumber = TCrossThreadHeldValue<segment_position_t, TRABFillerWrites>;
+
     /**
-     * Every slot empty. It owns @p buffers from here on.
-     * @pre buffers from take_buffers(pool, …, slotCount).
+     * Every slot empty. It owns @p buffers from here on. Its values belong
+     * to @p fillerPermit, which the user hands to the filler and takes back.
+     * @pre buffers from take_buffers(pool, …, slotCount); the owner holds
+     *      @p fillerPermit, which outlives the slots (Debug keeps its address).
      */
-    TSegmentSlots(TLockedMemoryPool& pool, std::vector<TLockedMemoryPool::Buffer> buffers, std::uint32_t slotCount);
+    TSegmentSlots(TLockedMemoryPool& pool, std::vector<TLockedMemoryPool::Buffer> buffers, std::uint32_t slotCount,
+                  const FillerPermit& fillerPermit);
 
     /// Gives the buffers back to the pool. Not on the audio thread: the pool
     /// locks a mutex. @pre nobody reads; no fill going on.
@@ -88,21 +98,29 @@ public:
     /// Whether @p segment's slot holds it, whole. The reader and the filler.
     bool holds(segment_position_t segment) const T_REALTIME_SAFE
     {
-        return m_slotSegment[slot_of(segment)].load(std::memory_order_acquire) == segment;
+        return m_slotSegment[slot_of(segment)].observe() == segment;
     }
 
     /// Which frames of @p segment hold real audio. @pre holds(segment),
     /// loaded after it (the reader).
     ValidFrames valid_frames(segment_position_t segment) const T_REALTIME_SAFE
     {
-        const std::uint32_t packed = m_slotValid[slot_of(segment)].load(std::memory_order_relaxed);
+        const std::size_t slot = slot_of(segment);
+        const std::uint32_t packed = m_slotValid[slot].observe_after(m_slotSegment[slot]);
         return {nframes_t(packed & 0xffffu), nframes_t(packed >> 16)};
     }
 
     /// What @p segment's slot holds now: a segment, or NoSegment. The filler.
     segment_position_t segment_in_slot_of(segment_position_t segment) const T_REALTIME_SAFE
     {
-        return m_slotSegment[slot_of(segment)].load(std::memory_order_relaxed);
+        return m_slotSegment[slot_of(segment)].my_value();
+    }
+
+    /// The number of @p segment's slot, the publishing value of a value stored before it (the
+    /// RAB's end at the stop).
+    const SegmentNumber& segment_number_of(segment_position_t segment) const T_REALTIME_SAFE
+    {
+        return m_slotSegment[slot_of(segment)];
     }
 
     /**
@@ -132,19 +150,58 @@ public:
     /// Gives up filling @p segment: its slot stays empty.
     void cancel_fill(segment_position_t segment) T_REALTIME_SAFE;
     /// Whether a fill is going on.
-    bool filling() const T_REALTIME_SAFE { return m_filling.load(std::memory_order_relaxed) != NoSegment; }
-    /// Every slot empty. @pre no fill going on; neither role acts.
+    bool filling() const T_REALTIME_SAFE { return m_filling.my_value() != NoSegment; }
+    /// The segment being filled, or NoSegment. The filler (the RAB's stop).
+    segment_position_t filling_segment() const T_REALTIME_SAFE { return m_filling.my_value(); }
+    /// Every slot empty. @pre no fill going on; neither role acts; the owner
+    /// holds the filler's permit.
     void empty_all();
 
 private:
     TLockedMemoryPool& m_pool;
     const std::vector<TLockedMemoryPool::Buffer> m_buffers;
+    /// The samples, per channel: plain memory.
+    /// Stored before the slot's segment number's publish()
+    ///   (end_fill()), observed after its observe() (holds(), then copy_out()).
     const std::vector<audio_sample_t*> m_channelSamples;
     const std::uint32_t m_slotCount;
-    const std::unique_ptr<std::atomic<segment_position_t>[]> m_slotSegment;
-    /// Per slot the valid frames, from in the low 16 bits, to in the high
-    const std::unique_ptr<std::atomic<std::uint32_t>[]> m_slotValid;
-    /// The segment being filled, or NoSegment: one fill at a time, and its
-    /// calls name the same segment (asserted)
-    std::atomic<segment_position_t> m_filling{NoSegment};
+
+    /// Per slot the number of the segment it holds whole, or NoSegment.
+    /// Who writes: the owner (making, empty_all(): NoSegment); then the
+    ///   filler, after the handover: begin_fill() (NoSegment) and end_fill()
+    ///   (the segment's number, after its samples and valid frames).
+    /// Guarantees: a number is written only once the segment's samples and
+    ///   valid frames are. begin_fill() sets NoSegment; the segment the slot
+    ///   held is left behind, which the reader no longer reads (the RAB's
+    ///   read segment), so overwriting its samples is safe.
+    /// Who reads: the reader (holds()); the filler its own
+    ///   (segment_in_slot_of()).
+    /// Guarantees: when holds() finds the number, the segment's samples and
+    ///   valid frames are there.
+    TCrossThreadHeldArray<segment_position_t, TRABFillerWrites> m_slotSegment;
+
+    /// Per slot the valid frames of its segment: from in the low 16 bits, to
+    /// in the high.
+    /// Who writes: the owner (making); then the filler, in end_fill().
+    /// Guarantees: the frames [from, to) of the whole segment hold real
+    ///   audio; the rest are zeros a fill wrote (a drop, a short read).
+    /// Who reads: the reader (valid_frames()), to count the zeros as missing.
+    /// Guarantees: the valid frames belong to the segment holds() found.
+    /// Stored before the slot's segment number's publish()
+    ///   (end_fill()), observed after its observe() (holds()).
+    TCrossThreadHeldArray<std::uint32_t, TRABFillerWrites> m_slotValid;
+
+    /// The segment being filled, or NoSegment.
+    /// Who writes: the filler only: begin_fill() (the segment), end_fill()
+    ///   and cancel_fill() (NoSegment).
+    /// Guarantees: one fill at a time, and every call of a fill names its
+    ///   segment (asserted); it protects no other data.
+    /// Who reads: the filler its own: the asserts, and the RAB's stop
+    ///   (filling_segment(), in end_at(): a fill going on takes the fill's
+    ///   branch, also with the end on the segment's end edge); the owner
+    ///   (empty_all()'s assert, in start_at()).
+    /// Guarantees: the stop ends the fill that is going on, never another;
+    ///   the owner's assert catches a fill not ended or cancelled before
+    ///   start_at().
+    TCrossThreadHeldValue<segment_position_t, TRABFillerWrites> m_filling;
 };

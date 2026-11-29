@@ -168,7 +168,7 @@ bool TIOScheduler::on_scheduler_thread() const
 void TIOScheduler::run()
 {
     TLog::name_thread("diskio");
-    t_set_thread_role(TThreadRole::Io);
+    t_set_thread_role(TThreadRole::IO);
 
     while (true) {
         // The wake: the audio thread's tick every cycle (also with the
@@ -776,7 +776,7 @@ void TIOScheduler::start_stream_step(StreamWork* work, bool idle, int plannedFil
     QRunnable* step = QRunnable::create([this, work, stream, info, idle, plannedFill] {
         // The pool's threads run only io's work; Qt has no hook at a pool
         // thread's start, so each job sets the role (a thread_local store)
-        t_set_thread_role(TThreadRole::Io);
+        t_set_thread_role(TThreadRole::IO);
         s_handOverFence.load(std::memory_order_acquire);
         const trav_time_t start = TTimeRef::get_nanoseconds_since_epoch();
         // The fill to show: after a seek what the seek filled, otherwise
@@ -806,7 +806,7 @@ void TIOScheduler::start_task_step(TaskWork* task)
     ++m_runningIdle;
     TIOIdleTask* idleTask = task->task.get();
     QRunnable* step = QRunnable::create([this, task, idleTask] {
-        t_set_thread_role(TThreadRole::Io);
+        t_set_thread_role(TThreadRole::IO);
         s_handOverFence.load(std::memory_order_acquire);
         const trav_time_t start = TTimeRef::get_nanoseconds_since_epoch();
         Report done;

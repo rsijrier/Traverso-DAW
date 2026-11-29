@@ -26,10 +26,10 @@
 | `m_description` | `const TStreamDescription` (*proposal*) | written at making (`gui_`), read by every role |
 | `m_reader` | `std::unique_ptr<TAudioReader>` | `io_`: opened at enter, closed at leave |
 | `m_rab` | `std::unique_ptr<TRandomAccessBuffer>` | `io_` makes it at enter (`make()`, 20 ahead, 12 behind) and destroys it at leave; `rt_` reads it after the acknowledge. A plain member, ordered by the acknowledge |
-| `m_assignedFrame` | `TCrossThreadValue<frame_position_t, Rt>` | `rt_` publishes it before the count; `io_` observes it after the count |
-| `m_assignment` | `TCrossThreadValue<std::uint64_t, Rt>` (*proposal*: the assignment count) | `rt_` publishes the new count at `rt_assign()` and `rt_free()`; `io_` observes it |
-| `m_acknowledged` | `TCrossThreadValue<std::uint64_t, Io>` | `io_` publishes it after `start_at()` and the fill; `rt_` observes it before every read. The handover of the RAB's read segment (contract 5) |
-| `m_lateFrames`, `m_missingFrames` | `TCrossThreadValue<std::uint64_t, Rt>` | `rt_` adds after each read; the GUI observes them at a transport stop (Q2) |
+| `m_assignedFrame` | `TCrossThreadValue<frame_position_t, RT>` | `rt_` publishes it before the count; `io_` observes it after the count |
+| `m_assignment` | `TCrossThreadValue<std::uint64_t, RT>` (*proposal*: the assignment count) | `rt_` publishes the new count at `rt_assign()` and `rt_free()`; `io_` observes it |
+| `m_acknowledged` | `TCrossThreadValue<std::uint64_t, IO>` | `io_` publishes it after `start_at()` and the fill; `rt_` observes it before every read. The handover of the RAB's read segment (contract 5) |
+| `m_lateFrames`, `m_missingFrames` | `TCrossThreadValue<std::uint64_t, RT>` | `rt_` adds after each read; the GUI observes them at a transport stop (Q2) |
 | `m_inFailureRun` | `bool` | `rt_` only: for one log line at the start of a run of failures |
 
 **A free assignment** is a count with no frame (`NoFrame`, *proposal*: a `frame_position_t` constant).
@@ -60,26 +60,178 @@
 | member | type | role: who writes, who reads |
 |---|---|---|
 | `m_description` | `const TStreamDescription` | written at making, read by every role |
-| `m_writer` | `std::unique_ptr<TAudioWriter>` | `io_` opens it (Q4: disk access through io), a failed open answered through the reply route; closes it at the end |
-| `m_rab` | `std::unique_ptr<TRandomAccessBuffer>` (32 ahead, 0 behind) | `io_` makes it before the first fill; `rt_` fills it; `io_` reads it |
+| `m_writer` | `std::unique_ptr<TAudioWriter>` | `io_` opens it at the add (Q4: disk access through io); a failed open refuses that track only (Q2 A), through the add's reply; `io_` closes it in `io_stop()` |
+| `m_rab` | `std::unique_ptr<TRandomAccessBuffer>` (32 ahead, 0 behind) | `io_` makes it at the add, before the add's reply; `rt_` fills it after the attach; `io_` reads it; `io_` gives it back to the pool in `io_stop()` (not the GUI when it deletes the take) |
 | `m_filling` | `std::optional<segment_position_t>` | `rt_` only: the segment the filler holds across cycles |
-| `m_droppedFrames` | `TCrossThreadValue<std::uint64_t, Rt>` | `rt_` adds at a drop; `TRecordingSession` observes it at the end of a take (Q2) |
+| the write position | one counter: `TAudioRecorder::m_captured` already is it (`TCrossThreadValue<qint64, RT>`), no second one | see its block below |
+| `m_droppedFrames` | `TCrossThreadValue<std::uint64_t, RT>` | `rt_` adds at a drop; `TRecordingSession` observes it at the end of a take (Q2) |
 | `m_inFailureRun` | `bool` | `rt_` only: one log line at the start of a run of drops |
-| `m_finished` | `TCrossThreadValue<bool, Io>` | `io_` publishes it when the file is closed; the GUI observes it through the end set's reply |
+
+**Where the counters live:** in the stream, not in the RAB. The RAB keeps no counter: `read()` returns each call's late and missing frames.
+- `m_droppedFrames`: `rt_write()` adds at a drop.
+- the missing count (`TCrossThreadValue<std::uint64_t, IO>`, *proposal*): `io_flush()` adds each `read()`'s missing frames.
+- `io_stop()` gives the RAB back to the pool; `finish_take()` reads the stream's counters after io's reply, so nothing it reads goes with the RAB.
+
+**The write position has no permit:** its writer is the audio thread for its whole life (`TCrossThreadValue<qint64, RT>`), so nothing is handed over; io only reads it, after the stop's forward. A stray `rt_write()` after the stop is caught by the RAB's filler permit, which `end_at()` takes back (the Debug test of a3): every `rt_write()` calls the RAB's filler functions, which assert the permit.
+
+**The write position's block** (Remon, 2026-11-29):
+```
+/// Who writes: the audio thread, each cycle, while the stream is attached
+///   to its track; from the cycle that applies the stop it writes no more.
+/// Guarantees: it counts every frame given to the RAB, the dropped ones too.
+/// Who reads: io in io_stop(); the GUI for the live length.
+/// Guarantees: io reads the last position: it reads after the stop's
+///   forward, which comes after the cycle that applied the stop.
+/// Ordered by the stop's applied route: written before the cycle that
+///   applies the stop, read after the forward.
+```
+
+**The RAB's `m_fillFrom`, now read by io too,** gets its block in step 10's RAB diff:
+```
+/// Who writes: the filler, in begin_fill().
+/// Who reads: the filler itself; io in end_at() at the stop.
+/// Guarantees: io reads the value of the last begin_fill().
+/// Ordered by the stop's applied route.
+```
 
 **Calls, by role:**
 
 - **gui:**
   - **`TRecordStream(TStreamDescription, TAudioEncodeSettings)`;**
   - **`gui_dropped_frames()`.**
+- **io:**
+  - **`io_open(context)`** (*proposal*), the add function, on a worker: open the writer, make the RAB from the pool; then io's reply to the add (`after_io()`). A failed open or a pool without memory refuses that track only (Remon, Q2 A; see §3.1, the refusal).
+  - **`io_flush(context)`,** the transfer's function, on a worker: `has_frames()` on the next segment, `read()`, write to the file; each `read()`'s missing frames are added to the stream's missing count. After a write failure it goes on emptying the RAB, so the dropped count stays equal to the missing count.
+  - **`io_stop(context)`,** a function of its own (no flag inside `io_flush()`), the stream's next transfer on a worker, after a running flush reported:
+    - read the write position (`observe()`), then `end_at(write position)`: the owner's call, which takes the filler's permit back itself and ends the half segment outside real time. The order of the two does not matter: the stop's forward orders both after the audio thread's last cycle;
+    - write the rest up to `end_frame()`, close the file;
+    - give the RAB back to the pool;
+    - the reply names the stream (`decisions.md`, 2026-11-21, `:654`); the session reads the written frames and the failure itself.
 - **rt:**
   - **`rt_write(channels, frameCount)`, the filler:**
     - per cycle `next_segment_to_fill()`, `begin_fill(segment, offset)`, `fill_samples()`, then `end_fill()` at a segment's end;
     - with no slot: `skip_to()`, the drop counted, and one log line at the start of a run.
   - **`rt_can_fill()`:** the freewheel question; `next_segment_to_fill()` has the segment of the next frame.
-  - **`rt_stop(endFrame)`:** `end_last_fill()` inside a segment, otherwise `set_end()`.
-- **io:**
-  - **`io_flush(context)`,** the transfer's function: `has_frames()` on the next segment, `read()`, write to the file up to `end_frame()`; at or past the end, close the file and publish finished. Its result carries the reader's `missingFrames`, which must equal the dropped count.
+  - **No `rt_stop()`:** the audio thread does nothing stop-specific.
+
+**The domains in the flows below,** one label per line:
+- **session:** `TRecordingSession` (core), on the GUI thread;
+- **io:** the scheduler (ioscheduler): it schedules a stream's functions on a worker and replies; its route half, as today;
+- **stream:** `TRecordStream` (core): what its functions do; the role in brackets is the thread they run on (`io_` and `rt_` name the role, not io's domain);
+- **audio:** the device and the messenger (audioruntime): a cycle, the apply of a real-time transaction, the return "applied";
+- **track:** the track's call graph (core), which calls the attached recorder's `rt_write()` each cycle.
+
+io reaches the stream's functions by a function pointer plus context and links nothing new.
+
+### 3.1 The start: one transaction (Remon, 2026-11-29)
+
+```
+session 1. Adds the writers to io, as one io transaction.
+io      2. Runs each stream's io_open() on a worker.
+stream     io_open() (role io): opens its file and makes its RAB
+           from the pool. A failed open or a pool without memory: that
+           track is refused (Q2 A); the others go on.
+io      3. Replies (after_io()).
+
+           Stop between 1 and 3 (Remon, 1 A):
+session    Remembers the stop. Nothing is attached yet, so there is no
+           take to end. At the reply it attaches nothing and removes the
+           writers, over the same route, after the reply. No take, no
+           empty file.
+
+session 4. Only at that reply: one real-time transaction that attaches
+           all recorders to their tracks. Every RAB exists.
+audio   5. Applies it at the start of a cycle.
+track      From that cycle on it calls rt_write(): that cycle is every
+           take's first frame.
+stream     rt_write() (role rt): the write position starts there, at 0.
+```
+
+**The latency:** the first L frames are dropped once, at the start, by the stream's `io_flush()` (role io): it reads from frame 0 and discards L (a read that starts at L would raise the read segment past the filler). The take's length is what the stream really wrote; nothing later corrects for latency. The GUI's live length (`TAudioRecorder::captured_length()`) is the one other place that knows L.
+
+**A refusal is per track** (Remon, Q2 A, for a failed open and for a pool without memory): at io's reply the session removes the failed writer, after the reply, and gives the user today's notice for that track (`tell_failure()`); the other recorders are attached in one transaction. The removal (the stream's, role io) closes its file, gives its RAB back if it has one, and deletes its empty file. The same route as a stop between 1 and 3.
+
+**A stop between 4 and 5:** the attach and the detach can be applied in the same cycle, which gives a take of 0 frames. Today's rule applies (Remon, Q1 A), as for a stop within the latency: the take stays in its track with length 0, in the undo step, and a load skips it. It is normal use, not an assert.
+
+**How the audio thread learns the RAB exists:** it does not look. The stream's io_open() writes the RAB's pointer before io's reply, and `rt_write()` reads it only after the attach is applied: the reply, the session and the transaction order it.
+
+**Why:** adding a writer directly but ending it as a forward broke "the same route for operations on the same object" (`doc/design/principles.md`): an end could come before its add, and the take would hang. Attaching after the reply means an end never comes before its add, every take starts in the same cycle, and the start and the stop are symmetric. io's route half stays as it is.
+
+### 3.2 While recording
+
+```
+track   Each cycle: calls rt_write() of each attached recorder.
+stream  rt_write() (role rt): fills the RAB and raises the write
+        position. With no free slot: skip_to(), the drop counted, one
+        log line at the start of a run.
+io      Schedules the stream's io_flush() on a worker when it has
+        segments to write.
+stream  io_flush() (role io): reads the RAB and writes the file. After a
+        write failure it goes on emptying the RAB, so the dropped count
+        stays equal to the missing count (a4).
+io      A write failure: the write-failure event to the session.
+```
+
+**One gap, two counts:** a drop is counted twice, from two sides: `rt_write()` counts it as dropped (`skip_to()`), and `io_flush()` counts the same frames as missing (`read()`). `finish_take()` reports the dropped count; the missing count is the check that both are equal (the tests), so one gap is never reported twice.
+
+### 3.3 The stop: one transaction (Q12, variant B; Remon, 2026-11-29)
+
+```
+session 1. One real-time transaction: the recorders leave their tracks
+           (the existing swap). Behind it one forward after applied to
+           io, naming the streams. An end goes only as a forward; a
+           direct end_inputs() is an assert (a2).
+audio   2. Applies it at the start of a cycle.
+track      From that cycle on it calls rt_write() no more. Every take
+           ends at the same frame.
+audio   3. The messenger returns "applied", and the forward goes to io.
+           Also on the Dummy driver: TAudioDevice.cpp:300.
+io      4. Schedules the stream's io_stop() on a worker, after a running
+           flush (a1).
+stream     io_stop(), on that worker (role io):
+           a. end_at(write position), the owner's call: it takes the
+              filler's permit back and ends the half segment, outside
+              real time
+           b. writes the rest up to end_frame() and closes the file
+           c. gives the RAB back to the pool (b5)
+           A stream without a RAB here is an assert in io_stop(); a take
+           of 0 frames is not (today's rule, Q1 A).
+io         d. Replies; the reply names the stream (:654).
+session 5. finish_take(): reads the frames and the failure at the stream
+           itself; the take's length is the frames written to the file,
+           with their rate named (d1).
+```
+
+### 3.4 A take that ends alone (a write failure)
+
+```
+io      The write-failure event goes to the session (3.2).
+session end_failed_take(): one real-time transaction with that one take,
+        and its forward.
+        Then steps 2 to 5 of the stop (3.3), for that one stream.
+```
+
+**The end only as a forward (a2), when:** today the application's one end set is already a forward (`TRecordingSession.cpp:149`); only the legacy tests send it directly (`tests/recording/test_audio_recorder.cpp:198`, `:300`, through `TIOScheduler::end_inputs()`), and `~TIOTransaction()` would send an end set directly if one were not forwarded (`TIOTransaction.cpp:35-41`). So the assert in `~TIOTransaction()` (an end set only in `after_applied()`, as the removal) comes in step 11, with the legacy writer and its tests; step 10's record stream is tested headless, without io's end set.
+
+**Why it is safe:** io acts only after "applied", and "applied" comes only after the audio thread let go: the order comes from the cause. The stream's `io_stop()` runs after a running flush, so no two io threads act on the stream at once (both have the role IO, so the permit's Debug check would not see it).
+
+**The rules for step 10 (from Fable's check, Remon 2026-11-29):**
+- the stop is the stream's own transfer, `io_stop()`, which io schedules on a worker after a running flush;
+- an end goes only as a forward, asserted;
+- a Debug test: `rt_write()` after the stop's forward hits the permit's assert;
+- the stream's `io_flush()` keeps emptying the RAB after a write failure;
+- the stream gives the RAB back in `io_stop()`, not the session when it deletes the take;
+- the take's length names its rate (today the final length comes from the opened file, at the file's rate);
+- a stream without a RAB at the stop is an assert, not a second path; a take of 0 frames is normal use (today's rule);
+- a failing driver needs no design of its own: the watchdog switches to the Dummy driver, which applies transactions (`TAudioDevice.cpp:978-1001`, `:300`).
+
+### 3.5 What B simplifies in the RAB (its own diff in step 10, Remon 2A)
+
+- `end_at()` becomes the owner's call that takes the filler's permit back itself, as `start_at()` does.
+- `m_endFrame` gets the owner as its only writer: a `TCrossThreadValue<frame_position_t, IO>`; the playback end is fixed at `start_at()`, the record end is written and read by io alone.
+- The end riding on the segment number goes, and with it `TSegmentSlots::segment_number_of()`; the end riding on the progress goes; `read()` reads the end once; `end_segment_after_progress()` goes.
+- The class comment's passage on the end gets shorter.
+- `test_stop_race` (an end stored while a reader reads) gives way to the Debug test above; the stop tests (inside a segment, on its edge, after a drop) stay.
 
 ## 4. Freewheel: the interface only (Q5)
 
@@ -103,7 +255,10 @@
 | the RAB's pointer | `io_` (at enter, before the acknowledge; at leave, after a free count) | `rt_` (after the acknowledge) | safe by cause: a free count is never acknowledged, so the audio thread no longer reads |
 | the RAB's own state | the filler and the reader (9b) | | as 9b |
 | late, missing, dropped | `rt_` (add) | GUI, `TRecordingSession` (observe at an event) | a counter; read at an event, no polling (Q2) |
-| finished | `io_` (publish) | the GUI, through the end set's reply | the existing route |
+| the record stream's RAB pointer | `io_` at the add, before the add's reply | `rt_` after the attach is applied | the reply, the GUI and the attach transaction order it (§3.1) |
+| the write position (`m_captured`) | `rt_` each cycle while attached | `io_` in `io_stop()`; the GUI for the live length | the stop's applied route (§3.3) |
+| the RAB's `m_fillFrom` | the filler (`rt_` for record) | `io_` in `end_at()` at the stop | the stop's applied route (§3.3) |
+| the end of a record stream | `io_` only (`end_at()` at the stop) | `io_` (the flush, the stop) | one io sequence: the stop runs after a running flush |
 
 ## 7. Tests (headless, generated WAV files, TSan)
 
@@ -118,7 +273,11 @@
   - the file has the take's full length, its own samples, zeros exactly at the drops;
   - the dropped count equals the reader's missing count;
   - both reported at the end of the take.
-- **Record, the stop:** inside a segment, on an edge, after a drop.
+- **Record, the stop:** inside a segment, on an edge, after a drop; io ends the RAB in `io_stop()` after the forward, at the write position.
+- **Record, the start:** the attach only after the add's reply, every take's first frame the same cycle; a stop before the reply leaves no take and no file.
+- **Record, after the stop:** in Debug an `rt_write()` after the stop's forward hits the permit's assert.
+- **Record, a write failure:** the take ends alone; io went on emptying the RAB, so the dropped count equals the missing count.
+- **The RAB, headless:** `end_at(0)` on a fresh RAB (an end before any fill: the progress at 0, `has_frames()` false, `end_frame()` 0).
 - **Freewheel:** the questions false, then true after io filled (the wait hook called, no wait implemented).
 - **The role asserts** fire in Debug for a call on the wrong thread.
 - **Two threads under TSan,** for both streams: assigns, frees and re-enters at random.

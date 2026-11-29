@@ -447,7 +447,7 @@ int main(int argc, char** argv)
 {
     // This test runs the peak builds itself, as io does without a scheduler
     // thread: its thread takes the role io (TThreadRole.h)
-    t_set_thread_role(TThreadRole::Io);
+    t_set_thread_role(TThreadRole::IO);
     const TestSeed seed(argc, argv, 20261018);
     s_random.seed(seed.seed());
     QTemporaryDir dir;

@@ -26,9 +26,9 @@
 enum class TThreadRole : std::uint8_t
 {
     None,  ///< not set yet
-    Gui,   ///< the GUI thread
-    Io,    ///< io: its scheduler thread and every worker of its pool
-    Rt,    ///< the audio thread, also in freewheel
+    GUI,   ///< the GUI thread
+    IO,    ///< io: its scheduler thread and every worker of its pool
+    RT,    ///< the audio thread, also in freewheel
 };
 
 #ifndef NDEBUG
