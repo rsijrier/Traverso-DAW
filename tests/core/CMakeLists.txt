@@ -61,6 +61,16 @@ target_include_directories(traverso_clip_placement_test PRIVATE ${CMAKE_SOURCE_D
 target_link_libraries(traverso_clip_placement_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
 add_test(NAME clip_placement COMMAND traverso_clip_placement_test)
 
+# Headless test of the one rule for reading a clip's source in a cycle
+# (TClipPlacement::part_in_cycle(); Remon, 2026-11-30, 1 A): against the
+# definition in exact integers, the old design as a second check, and a
+# control that the test can see the two-roundings bug
+add_executable(traverso_part_in_cycle_test test_part_in_cycle.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TClipPlacement.h ${CMAKE_SOURCE_DIR}/src/core/TClipPlacement.cpp)
+target_include_directories(traverso_part_in_cycle_test PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
+target_link_libraries(traverso_part_in_cycle_test PRIVATE traverso_compiler_settings traversosupport Qt6::Core)
+add_test(NAME part_in_cycle COMMAND traverso_part_in_cycle_test)
+
 # Headless test of TClipPosition: both parts set at once, one
 # locationChanged() per range change, the placement read inside the signal
 # (timeline contract work order, step 2). TLocation is built in
