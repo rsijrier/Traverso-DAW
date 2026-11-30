@@ -52,7 +52,7 @@ The plan is ready; what is still open belongs to 10b and 11. Before the full ste
 
 **A free assignment** is a count with no frame (`NoFrame`, *proposal*: a `frame_position_t` constant).
 
-**The stream's frames are output frames** (Remon, 2026-11-29): the stream has an output rate, the audio device's, given at its making and fixed for the stream (a change of the device's rate stops and starts the audio thread). Every frame of `rt_jump()` and `rt_read()` is an output frame; the reader (audiofileio) translates it to the file's own frames with `TTimeRef`, and solves the rounding of a sample rate conversion itself. The source's length is in the file's own frames at its sample rate (`TStreamDescription::fileSampleRate`), so it is not compared with a jump's frame: io asserts the jump's frame against the reader's output length at the start, where that length is known.
+**The stream's frames are output frames** (Remon, 2026-11-29 and 2026-11-30): the stream has an output rate (the record stream an input rate), given by its owner at its making and fixed for the stream (a change of rate resets the graph and its buffers). The stream knows nothing of a project and looks no rate up; its owner gives it the project's rate, the rate between the files and the audio device. Its RAB holds frames at that rate; the reader (audiofileio) translates them to the file's own frames with `TTimeRef`, and solves the rounding of a sample rate conversion itself. Positions reach the stream as time (Remon, 1 A: `rt_jump()`, `rt_enter()` and `rt_read()` take a `TTimeRef`, the read also a frame count), by the one rule of `TClipPlacement::part_in_cycle()`; the stream maps the time onto its RAB's grid. Until that is built, the `rt_` calls take output frames. The source's length is in the file's own frames at its sample rate (`TStreamDescription::fileSampleRate`), so it is not compared with a jump's frame: io asserts the jump's frame against the reader's output length at the start, where that length is known.
 
 **The jump's frame and the reader's output length use the same rounding** (Remon's question, 2026-11-29): the reader's output length is `TTimeRef::frame_at_or_after(length, rate)` (`TAudioReader.cpp:100-101`), rounded up; a track that computes its frame with `TTimeRef::frame_nearest()` for a location inside the file never exceeds it. So the start's assert (`frame <= output_frame_count()`) fires only if the track rounds otherwise: a rule for step 11's track, which turns a jump into `rt_jump()`.
 
@@ -118,13 +118,22 @@ io      2. Schedules the stream's io_serve() on a worker (urgent: a seek
 stream     io_serve() (role io), start: opens the reader and makes the RAB,
            or, in a stream already open, reuses the reader and calls
            start_at() on its RAB; fills; acknowledges the count.
-track   3. Each cycle: rt_read().
-stream     rt_read() (role rt):
-           - not yet acknowledged: zeros, counted as WAITING (expected,
-             not a failure);
-           - acknowledged: read() from the RAB; late and missing from
-             read().
+transport 3. Holds at p (Remon, 2026-11-30, as the old seek did): each
+           cycle the audio thread asks every stream that covers p
+           rt_has_frames() for the cycle's range; until all say yes the
+           transport stays at p and the output is silence. A stream whose
+           start failed says yes (its frames are missing anyway). A jump
+           inside every stream's RAB window is answered yes in the same
+           cycle: a seamless seek, no hold.
+track   4. From the first cycle all say yes: rt_read() on every stream,
+           all together: every track sounds from the same cycle on.
+stream     rt_read() (role rt): read() from the RAB; late and missing from
+           read(). A read before the confirmation still gives zeros
+           counted as WAITING, but with the hold the track does not read
+           then; the counter stays a safety net.
 ```
+
+**The seek holds the transport** (Remon, 2026-11-30): the user expects that after a seek everything sounds, not some tracks first and others later. The question is the one freewheel asks (T34) and JACK's slow-sync answers: `rt_has_frames()`, one rule for all three. A known jump (a region list, a loop) can be filled ahead later (findings: seamless jumps).
 
 **P2. Steady playback: an enter, with the enter margin**
 ```
@@ -488,7 +497,7 @@ session end_failed_take(): one real-time transaction with that one take,
 
 ## 5. The description, `TStreamDescription` (*proposal*; Remon, Q2, 2026-11-29)
 
-- **One shared description without a length:** immutable, from the GUI: the source (`AudioSourceId`), the file, the channels, the file's own sample rate (`fileSampleRate`; not the device's or the output rate). A plain struct.
+- **One shared description without a length:** immutable, from the GUI: the source (`AudioSourceId`), the file, the channels, the file's own sample rate (`fileSampleRate`; not the stream's output rate). A plain struct.
 - **Beside it, per stream (composition, no base class):**
   - the playback stream keeps the source's length, in its own frames at the file's rate (Q7);
   - the record stream keeps its encode settings (`TAudioEncodeSettings`); its length is not known at the start, and it has no length field, so no field has two meanings.

@@ -12,7 +12,7 @@
 //   carry the source's output frame nearest to s (half a frame to the later
 //   one), which a stream finds as frame_nearest(position) plus the frames
 //   since offset.
-// Checked over device rates, cycle sizes (also one that changes every
+// Checked over cycle rates, cycle sizes (also one that changes every
 // cycle), fractions of a frame for the seek, the clip's start, its source
 // start and its length, a clip that started before the seek, a split at a
 // fraction, and 24 hours of cycles. Then two comparisons: the old design's

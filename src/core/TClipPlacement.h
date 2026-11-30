@@ -73,7 +73,7 @@ struct TClipPlacement
 
     /**
      * The clip's part of the cycle that starts at transport time
-     * @p cycleStart and lasts @p cycleFrames frames at the device's
+     * @p cycleStart and lasts @p cycleFrames frames at the cycle's
      * @p rate, or nothing. The one rule for every read of a clip's source,
      * so a read, a jump and the freewheel question cannot differ by a frame:
      * - a bus frame belongs to the clip when its upper edge (its time plus

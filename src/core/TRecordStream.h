@@ -30,8 +30,9 @@ class TLockedMemoryPool;
  * (rtmemory), with no base class and no logic of another domain: it knows
  * nothing of the take, the track or the recording session. The take owns
  * it; the recorder is the gate that puts it in the track's call graph. Its
- * frames are input frames, at the input rate it was made with (the audio
- * device's); the writer converts to the file's rate.
+ * frames are input frames, at the input rate its owner gave it at its
+ * making (it looks no rate up); the writer converts to the file's rate when
+ * the two differ.
  *
  * Three roles; the rt_ and io_ calls assert theirs in Debug:
  * - the owner (the GUI) makes and destroys it, and reads its counters and
@@ -68,8 +69,8 @@ public:
      * @param description the file to write: its name, channels and the
      *        file's own sample rate (the settings' rate).
      * @param settings the file's format.
-     * @param inputRate the rate of the frames rt_write() gets, the audio
-     *        device's; the writer converts to the file's rate.
+     * @param inputRate the rate of the frames rt_write() gets, given by the
+     *        owner; the writer converts to the file's rate when the two differ.
      * @param latencyDropFrames the recording latency's frames, dropped once
      *        at the start, before the frames go to the file (TRecordingLatency).
      * @param pool borrowed: it outlives the stream.
@@ -84,7 +85,7 @@ public:
     TRecordStream& operator=(const TRecordStream&) = delete;
 
     const TStreamDescription& description() const { return m_description; }
-    /// The rate of the frames it is given and counts in, the device's.
+    /// The rate of the frames it is given and counts in (inputRate).
     std::uint32_t input_rate() const { return m_inputRate; }
 
     // The audio thread

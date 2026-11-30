@@ -634,7 +634,7 @@ static void test_start_failed(const QTemporaryDir& dir, const QString& mono)
 
 static void test_output_rate(const QString& file44)
 {
-    // A 44.1 kHz file at the device's 48 kHz: the reader converts, the
+    // A 44.1 kHz file at an output rate of 48 kHz: the reader converts, the
     // stream's frames are output frames
     TLockedMemoryPool pool;
     Rings rings;

@@ -50,8 +50,8 @@ struct TPlaybackStreamTuning
  * It composes a description (the file), a reader (audiofileio) and a RAB
  * (rtmemory), with no base class and no logic of another domain: it knows
  * nothing of the clip, the schedule or the timeline. Its frames are output
- * frames, at the output rate it was made with (the audio device's): every
- * frame given to rt_jump() and rt_read() is one. The reader (audiofileio)
+ * frames, at the output rate its owner gave it at its making (it looks no
+ * rate up): every frame given to rt_jump() and rt_read() is one. The reader (audiofileio)
  * translates them to the file's own frames with TTimeRef, the rounding of
  * a sample rate conversion included.
  *
@@ -97,9 +97,9 @@ public:
      * request.
      * @param sourceLength the source's length in the file's own frames, at
      *        its sample rate.
-     * @param outputRate the rate the stream gives its frames at, the audio
-     *        device's; it does not change for this stream (a change of the
-     *        device's rate stops and starts the audio thread).
+     * @param outputRate the rate the stream gives its frames at, given by
+     *        the owner; it does not change for this stream (a change of rate
+     *        resets the graph and its buffers).
      * @param resamplerChoice the resampler the reader converts the file to @p outputRate with.
      * @param pool borrowed: it outlives the stream, which takes its RAB's
      *        memory from it and gives it back.

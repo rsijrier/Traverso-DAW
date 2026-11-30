@@ -27,6 +27,6 @@ struct TStreamDescription
     /// Its channels.
     std::uint32_t channels = 0;
     /// The file's own sample rate, in frames per second, as the file stores
-    /// it: not the device's or the output rate (the reader converts).
+    /// it: not the stream's output rate (the reader converts).
     std::uint32_t fileSampleRate = 0;
 };

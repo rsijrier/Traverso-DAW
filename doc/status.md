@@ -978,6 +978,13 @@ Other open tasks:
   cycle of the export, also when no track gives sound (`TSheet::process()`
   returns early then, before the master); the file names of exports must
   not meet those of earlier ones after a reload.
+  - **Failures during an export** (Remon, 2026-11-30; noted, not built):
+    a disk fault aborts the export and tells the user why, as far as the
+    error says it (a stalled device's timeout, the writer's own message). A
+    source that is missing (a removed file, a device not connected) and
+    falls inside the export's range must be communicated to the user; how
+    (a check before the export starts, the user choosing) is decided with
+    this task.
 - **T42 Project file converter**: upgrade when the version is bumped; removes the
   default fades of older versions.
 - **T157 One glide core for `TGainRamp` and `TGainSmoother`** (Remon,

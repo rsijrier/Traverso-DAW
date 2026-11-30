@@ -260,7 +260,7 @@ TStreamTransferResult TPlaybackStream::start(frame_position_t frame)
         if (m_reader->channel_count() != m_description.channels || m_reader->file_rate() != m_description.fileSampleRate) {
             return start_failed(TStreamTransferResult::Outcome::StartFailed, false);
         }
-        // Output frames at the device's rate: the reader converts, and
+        // Output frames at the stream's output rate: the reader converts, and
         // translates them to the file's own frames (TTimeRef)
         if (m_outputRate != m_reader->file_rate() && !m_reader->set_output_rate_and_resampler(m_outputRate, m_resamplerChoice)) {
             return start_failed(TStreamTransferResult::Outcome::StartFailed, false);
