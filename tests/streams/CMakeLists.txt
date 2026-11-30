@@ -33,7 +33,7 @@ add_test(NAME stream_rings COMMAND traverso_stream_rings_test)
 # the tests after it still run
 set_tests_properties(stream_rings PROPERTIES TIMEOUT 120)
 
-# Headless test of the playback stream's thin slice (step 10, the plan's §0):
+# Headless test of the playback stream (step 10, the plan's §2):
 # its own sources, not traversocore; the transfers run in the test's loop,
 # not on io. Linux only: the read assert's case uses fork()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -42,7 +42,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(traverso_playback_stream_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
     target_link_libraries(traverso_playback_stream_test PRIVATE traverso_compiler_settings traverso_test_common traversortmemory traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
     add_test(NAME playback_stream COMMAND traverso_playback_stream_test)
+
+    # The same test with NDEBUG in every build, so the Release-only paths
+    # (the recovery after NeedsStart) run in the Debug and sanitizer builds
+    # too. rtmemory's own sources, not traversortmemory: the RAB's write
+    # permit has another layout under NDEBUG, so the RAB is compiled with
+    # the same flag as the stream that holds it
+    add_executable(traverso_playback_stream_ndebug_test test_playback_stream.cpp
+                   ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.h ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.cpp
+                   ${CMAKE_SOURCE_DIR}/src/rtmemory/TLockedMemoryPlatform.cpp ${CMAKE_SOURCE_DIR}/src/rtmemory/TLockedMemoryPool.cpp
+                   ${CMAKE_SOURCE_DIR}/src/rtmemory/TSegmentSlots.cpp ${CMAKE_SOURCE_DIR}/src/rtmemory/TRandomAccessBuffer.cpp)
+    target_compile_definitions(traverso_playback_stream_ndebug_test PRIVATE NDEBUG)
+    target_include_directories(traverso_playback_stream_ndebug_test PRIVATE ${TRAVERSO_CORE_INCLUDES} ${CMAKE_SOURCE_DIR}/src/rtmemory)
+    target_link_libraries(traverso_playback_stream_ndebug_test PRIVATE traverso_compiler_settings traverso_test_common traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
+    add_test(NAME playback_stream_ndebug COMMAND traverso_playback_stream_ndebug_test)
 endif()
+
+# Headless test of the playback stream's log line (one warning per run of
+# failures): its own executable, so the session log holds only its lines
+add_executable(traverso_playback_stream_log_test test_playback_stream_log.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.h ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.cpp)
+target_include_directories(traverso_playback_stream_log_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+target_link_libraries(traverso_playback_stream_log_test PRIVATE traverso_compiler_settings traverso_test_common traversortmemory traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
+add_test(NAME playback_stream_log COMMAND traverso_playback_stream_log_test)
 
 # Headless test of a playback start when the pool refuses its memory: the
 # pool's own sources on the test platform layer of rtmemory's tests (a map

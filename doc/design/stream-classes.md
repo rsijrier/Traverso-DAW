@@ -79,9 +79,9 @@ No limit on the request needs a guard: the only limit on a source's length is th
     - Debug: asserts that `frame` is exactly where the stream expects the next read (`m_nextReadFrame`). Every request sets it (`rt_jump()`, `rt_enter()`, and the shortcut inside the window), every read moves it on (Remon, 2026-11-29, B; Fable reached the same). An unannounced jump fires here, at the read where the question is asked wrongly, also a small jump inside the window that NeedsStart never sees, and a first read after a jump at another frame than the jump's;
     - not acknowledged: zeros, counted as waiting after `rt_jump()` (expected), as late after `rt_enter()` (io missed its enter margin: a failure that stays visible);
     - otherwise the RAB's `read()`: its late and missing frames added, and its NeedsStart zeros counted as missing (the RAB leaves them to the stream);
-    - NeedsStart: a broken contract, not normal use (see §2.1, P4): an assert in Debug; in Release the zeros count as missing and a new request of the enter kind follows (`rt_enter()`, commented as the recovery after NeedsStart);
+    - NeedsStart: a broken contract, not normal use (see §2.1, P4): an assert in Debug; in Release the zeros count as missing and a new request of the enter kind follows, made by `rt_read()` itself at the frame where the next read starts (the recovery after NeedsStart; not through `rt_enter()`, whose precondition is a free stream);
     - a run of failures (late or missing) starts: one `TLOG_RT_W`.
-  - **`rt_has_frames(frame, frameCount)`:** the freewheel question; the RAB's `has_frames()` after the acknowledge, false before it.
+  - **`rt_has_frames(frame, frameCount)`:** the freewheel question, asked at the frame where the next read starts: false before the acknowledge; true after a failed start (the read gives all it ever will, as the RAB counts a segment that never comes as there); otherwise the RAB's `has_frames()`, which raises the RAB's read segment as the read does.
 - **io:**
   - **`io_serve(context)`** (*proposal*), the one entry io calls (Q6/Q8: a function pointer plus context). It serves the newest request, so several quick seeks cost one start; inside it three named steps, chosen by the newest request (Remon, 2026-11-29):
     - **start** (a new count with a frame): open the reader if it is not open, make the RAB from the pool if there is none (`make()`, a failure answered through the reply route); `start_at(frame, the reader's output frames)`; fill; acknowledge. On a jump in a stream that is already open: no new open and no new RAB; the reader is reused (it seeks) and `start_at()` is called on the RAB it has;
@@ -179,8 +179,9 @@ stream     rt_read() (role rt): read() gives NeedsStart. It does so only
              request came in between) fires first, also for a small
              unannounced jump inside the window.
            - Release, the safety net: the zeros count as missing, then a
-             new request of the enter kind (rt_enter(), commented as the
-             recovery after NeedsStart): its silence counts as late.
+             new request of the enter kind, made by rt_read() itself at
+             the frame where the next read starts (the recovery after
+             NeedsStart): its silence counts as late.
 io         Then as P1, step 2.
 ```
 

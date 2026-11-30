@@ -56,21 +56,24 @@ struct TPlaybackStreamTuning
  *
  * Three roles; the rt_ and io_ calls assert theirs in Debug:
  * - the owner (the GUI) makes and destroys it;
- * - the audio thread asks for frames (rt_jump(), rt_free()) and reads them
- *   (rt_read());
+ * - the audio thread asks for frames (rt_jump(), rt_enter(), rt_free()),
+ *   reads them (rt_read()) and asks whether they are there
+ *   (rt_has_frames());
  * - io serves the newest request (io_serve()), through a function pointer
  *   plus context (serve()), so io links nothing of it.
  *
  * A request is a count with its frame. io serves only the newest one, and
  * confirms it with how its start ended; the audio thread reads the RAB only
  * under a count io confirmed as started. Until then its reads are zeros,
- * counted as waiting; after a failed start, as missing. While playing, the
+ * counted as waiting after a jump and as late after an enter; after a
+ * failed start, as missing. While playing, the
  * stream rings io once each time its fill level ahead drops below
  * Tuning::refillBelow, and io fills to full.
  *
- * Step 10's thin slice (the plan's §0) has the jump (P1), the read and the
- * refill (P3), the counters and the read assert; the enter (P2) and the
- * recovery after NeedsStart (P4) come after it.
+ * Built: the jump (P1), the enter (P2), the read and the refill (P3), the
+ * recovery after NeedsStart (P4), the release (P5), the counters with one
+ * log line per run of failures, the read assert, and the freewheel
+ * question. The schedule's changes (P6) are step 11's.
  */
 class TPlaybackStream
 {
@@ -138,6 +141,18 @@ public:
      */
     void rt_jump(frame_position_t frame) T_REALTIME_SAFE;
 
+    /**
+     * A clip ahead comes into reach during steady playback: io starts the
+     * stream at output frame @p frame, an enter margin before the first read
+     * there (the plan's P2). Its reads until io confirms it are zeros
+     * counted as late, not waiting: io missed its margin, a failure that
+     * stays visible. No shortcut inside the window: an enter is the request
+     * of a stream that does not play.
+     * @pre the stream is free: before its first request, or after
+     * rt_free() (asserts); 0 <= @p frame, inside the source.
+     */
+    void rt_enter(frame_position_t frame) T_REALTIME_SAFE;
+
     /// The stream is not read any more: a request with no frame, never
     /// confirmed. @post no rt_read() until the next request.
     void rt_free() T_REALTIME_SAFE;
@@ -145,15 +160,35 @@ public:
     /**
      * @p frameCount frames from @p frame into @p destination, one pointer
      * per channel. Before io confirms the newest request: zeros, counted as
-     * waiting. Confirmed as failed (no file, no memory): zeros, counted as
-     * missing, until the next request, which tries again. Otherwise the
-     * RAB's read: its late and missing frames counted.
+     * waiting after a jump, as late after an enter. Confirmed as failed (no
+     * file, no memory): zeros, counted as missing, until the next request,
+     * which tries again. Otherwise the RAB's read: its late and missing
+     * frames counted.
+     * A frame below the kept segments (NeedsStart) means the track did not
+     * report a jump: an assert in Debug; in Release its zeros count as
+     * missing, and the stream makes a request of the enter kind itself, at
+     * the frame where the next read starts (the plan's P4).
      * @pre a request with a frame came, no rt_free() after it; Debug: @p frame
      * is exactly where the stream expects the next read: the frame of the
      * last request (also a jump inside the window), or where the previous
      * read ended.
      */
     void rt_read(frame_position_t frame, nframes_t frameCount, audio_sample_t* const* destination) T_REALTIME_SAFE;
+
+    /**
+     * The freewheel question (the plan's §4): whether a read of
+     * @p frameCount frames from @p frame now gives all it ever will. False
+     * while io has not confirmed the newest request. True after a failed
+     * start: the read gives zeros counted as missing, and no wait makes it
+     * better (as the RAB counts a segment that never comes as there).
+     * Otherwise the RAB's has_frames(), which raises the RAB's read segment
+     * to @p frame, as the read that follows does. It waits for nothing; the
+     * wait is T34's.
+     * @pre a request with a frame came, no rt_free() after it; Debug:
+     * @p frame is where the next read starts (asserts), so the raise does
+     * not pass a frame the stream still reads.
+     */
+    bool rt_has_frames(frame_position_t frame, nframes_t frameCount) T_REALTIME_SAFE;
 
     // io
 
@@ -202,12 +237,13 @@ public:
     std::uint64_t missing_frames() const { return m_missingFrames.observe(); }
 
 private:
-    /// The kind of the newest request (the plan's m_requestKind). Enter
-    /// comes with P2.
+    /// The kind of the newest request (the plan's m_requestKind).
     enum class RequestKind : std::uint8_t
     {
         Free,
-        Jump,  ///< its silence until io confirms it is waiting
+        Jump,   ///< its silence until io confirms it is waiting
+        Enter,  ///< rt_enter(), or the recovery after NeedsStart: its
+                ///< silence until io confirms it is late
     };
     /// How io's start of the confirmed request ended.
     enum class StartOutcome : std::uint8_t
@@ -226,6 +262,9 @@ private:
         Started,  ///< io confirmed it as started: m_rab is its RAB
     };
     Confirmation rt_confirmation() T_REALTIME_SAFE;
+    /// Counts a read's late and missing frames, and logs one warning at
+    /// the start of a run of reads that have any (not one per cycle).
+    void rt_count_failures(frame_position_t frame, std::uint64_t late, std::uint64_t missing) T_REALTIME_SAFE;
 
     TStreamTransferResult start(frame_position_t frame);
     /// Confirms the newest request as failed, with @p outcome.
@@ -268,7 +307,8 @@ private:
 
     /// The newest request's count (the plan's m_assignment): 0 before the
     /// first request, one more per request. Its frame is in m_requestFrames.
-    /// Who writes: the audio thread (rt_jump(), rt_free()).
+    /// Who writes: the audio thread (rt_jump(), rt_enter(), rt_free(), and
+    ///   rt_read() for the recovery after NeedsStart).
     /// Guarantees: a new request only after the audio thread's last read of
     ///   the RAB under the previous one; after its publish the audio thread
     ///   touches nothing of the stream in that call.
@@ -286,7 +326,8 @@ private:
     /// Guarantees: a free count is never confirmed. With m_startOutcome
     ///   Started, the RAB, its pointer and its first segments are there for
     ///   the audio thread from this count on.
-    /// Who reads: the audio thread, before every read and jump.
+    /// Who reads: the audio thread, before every read, jump and
+    ///   rt_has_frames().
     /// Guarantees: when it equals the audio thread's own count, m_startOutcome
     ///   says how io's start for that count ended.
     TCrossThreadValue<std::uint64_t, TThreadRole::IO> m_acknowledged{NoCount};
@@ -319,7 +360,7 @@ private:
     /// Guarantees: io changes them only for a count the audio thread no
     ///   longer reads under (a new count, observed).
     /// Who reads: io; the audio thread the RAB only (rt_jump()'s shortcut,
-    ///   rt_read()).
+    ///   rt_read(), rt_has_frames(); the last two raise its read segment).
     /// Guarantees: the audio thread reads the RAB only after it observed
     ///   m_acknowledged equal to its own count.
     /// Stored before m_acknowledged's publish(), observed after
@@ -331,6 +372,9 @@ private:
     RequestKind m_requestKind = RequestKind::Free;
     /// The next drop below Tuning::refillBelow rings io.
     bool m_refillArmed = true;
+    /// The last read had late or missing frames: the next one with them
+    /// does not log again. A new request ends the run.
+    bool m_inFailureRun = false;
 #ifndef NDEBUG
     /// Where the next read must start: set by every request, moved by every
     /// read

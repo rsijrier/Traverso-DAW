@@ -5,6 +5,7 @@
 
 #include "TAudioReader.h"
 #include "TLockedMemoryPool.h"
+#include "TLog.h"
 #include "TThreadRole.h"
 #include "TTimeRef.h"
 
@@ -49,6 +50,7 @@ void TPlaybackStream::new_request(frame_position_t frame) T_REALTIME_SAFE
     // the request and the owner destroy the stream, so the ring goes
     // through a copy of the wake (which the owner keeps, not the stream)
     m_refillArmed = true;
+    m_inFailureRun = false;
     const Wake wake = m_wake;
     // The frame first, then its count: io observes the count, then the frame
     m_requestFrames[count % 2].publish(frame);
@@ -85,6 +87,18 @@ void TPlaybackStream::rt_jump(frame_position_t frame) T_REALTIME_SAFE
     new_request(frame);
 }
 
+void TPlaybackStream::rt_enter(frame_position_t frame) T_REALTIME_SAFE
+{
+    T_ASSERT_THREAD_ROLE(TThreadRole::RT);
+    assert(frame >= 0);
+    assert(m_requestKind == RequestKind::Free && "an enter of a stream that plays: a jump, or a free first");
+#ifndef NDEBUG
+    m_nextReadFrame = frame;
+#endif
+    m_requestKind = RequestKind::Enter;
+    new_request(frame);
+}
+
 void TPlaybackStream::rt_free() T_REALTIME_SAFE
 {
     T_ASSERT_THREAD_ROLE(TThreadRole::RT);
@@ -113,27 +127,35 @@ void TPlaybackStream::rt_read(frame_position_t frame, nframes_t frameCount, audi
         for (std::uint32_t channel = 0; channel < m_description.channels; ++channel) {
             std::memset(destination[channel], 0, frameCount * sizeof(audio_sample_t));
         }
-        if (confirmation == Confirmation::Waiting) {
+        if (confirmation == Confirmation::Waiting && m_requestKind == RequestKind::Jump) {
             // io has not confirmed the jump yet: expected silence
             m_waitingFrames.add(frameCount);
+            rt_count_failures(frame, 0, 0);
+        } else if (confirmation == Confirmation::Waiting) {
+            // An enter not confirmed by its first read: io missed its margin
+            rt_count_failures(frame, frameCount, 0);
         } else {
             // io could not start (no file, no memory): a failure, not a
             // wait. The next request tries again; nothing here retries
-            m_missingFrames.add(frameCount);
+            rt_count_failures(frame, 0, frameCount);
         }
         return;
     }
 
     const TRandomAccessBuffer::ReadResult result = m_rab->read(frame, frameCount, destination);
     if (result.outcome == TRandomAccessBuffer::Outcome::NeedsStart) {
-        // A frame below the kept segments: the track did not report a jump
-        // (the plan's P4; its recovery request comes after the slice)
+        // A frame below the kept segments: the track did not report a jump.
+        // In Release the safety net: these zeros are missing, and a request
+        // of the enter kind where the next read starts; its silence until
+        // io confirms it counts as late (the plan's P4). The RAB is not read
+        // again under the old count
         assert(false && "NeedsStart: a jump the track did not report");
-        m_missingFrames.add(frameCount);
+        rt_count_failures(frame, 0, frameCount);
+        m_requestKind = RequestKind::Enter;
+        new_request(frame + frame_position_t(frameCount));
         return;
     }
-    m_lateFrames.add(result.lateFrames);
-    m_missingFrames.add(result.missingFrames);
+    rt_count_failures(frame, result.lateFrames, result.missingFrames);
 
     // The refill: one ring when the fill level ahead drops below the
     // threshold, armed again only once it was at or above it. io fills to
@@ -146,6 +168,36 @@ void TPlaybackStream::rt_read(frame_position_t frame, nframes_t frameCount, audi
     } else {
         m_refillArmed = true;
     }
+}
+
+bool TPlaybackStream::rt_has_frames(frame_position_t frame, nframes_t frameCount) T_REALTIME_SAFE
+{
+    T_ASSERT_THREAD_ROLE(TThreadRole::RT);
+    assert(m_requestKind != RequestKind::Free && "a question with no request, or after a free");
+    assert(frame == m_nextReadFrame && "a question at another frame than the next read's");
+    switch (rt_confirmation()) {
+    case Confirmation::Waiting:
+        return false;
+    case Confirmation::Failed:
+        // The read gives zeros counted as missing; waiting changes nothing
+        return true;
+    case Confirmation::Started:
+        break;
+    }
+    return m_rab->has_frames(frame, frameCount);
+}
+
+void TPlaybackStream::rt_count_failures(frame_position_t frame, std::uint64_t late, std::uint64_t missing) T_REALTIME_SAFE
+{
+    m_lateFrames.add(late);
+    m_missingFrames.add(missing);
+    const bool failed = late > 0 || missing > 0;
+    if (failed && !m_inFailureRun) {
+        // One line per run: the counters carry the amount, the log when it began
+        TLOG_RT_W("playback", "playback stream: late or missing frames from output frame {} on ({} late, {} missing)", frame, late,
+                  missing);
+    }
+    m_inFailureRun = failed;
 }
 
 // io

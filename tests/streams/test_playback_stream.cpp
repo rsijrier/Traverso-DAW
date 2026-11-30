@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Remon Sijrier
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Headless test of the playback stream's thin slice (step 10, the plan's
-// §0): the jump (P1), the read and the refill (P3), the counters and the
-// read assert. The transfers run in a small loop of the test, not on io.
+// Headless test of the playback stream (step 10, the plan's §2): the jump
+// (P1), the enter (P2), the read and the refill (P3), the recovery after
+// NeedsStart (P4), the release (P5), the counters, the read assert and the
+// freewheel question. The transfers run in a small loop of the test, not on
+// io.
 // - A jump, then reads until io confirms it: zeros, counted as waiting;
 //   then the file's own frames.
 // - A jump inside the window (ahead, and back inside the kept segments): no
@@ -16,14 +18,22 @@
 //   io serves the newest at its own frame; the next jump starts.
 // - Requests with no pause while io serves on the ring (also under TSan):
 //   a request that meets io reading is served at its own ring.
+// - An enter (P2): late zeros before the confirmation, then the file; a
+//   re-enter after a free waits for its own confirmation.
+// - The freewheel question: false before the confirmation, then the RAB's;
+//   true after a failed start.
+// - A jump before an enter is confirmed: waiting; a jump inside the window
+//   after a confirmed enter: the file at once.
+// - NeedsStart in Release (P4): missing, then the stream's own request,
+//   late, then the file.
 // - A failed start (no file, a file unlike its description): confirmed
 //   as failed, the reads are missing, the next jump tries again; a read
 //   error: its segment counted missing.
 // - A file at another rate than the output's: output frames, converted.
 // - The refill's rings per second of playback, per threshold.
 // - The read assert (Debug): an unreported jump aborts.
-// - Two threads (also under TSan): the audio thread reads and jumps, io
-//   serves only when the stream rings.
+// - Two threads (also under TSan): the audio thread reads, jumps, leaves
+//   and enters; io serves only when the stream rings.
 // Under RTSan the real-time calls (rt_jump(), rt_read(), the ring) are
 // checked by the sanitizer itself.
 
@@ -400,6 +410,135 @@ static void test_many_requests(const QString& file)
     finish(stream);
 }
 
+// An enter (P2): its reads before io confirms are late, not waiting; then
+// the file. A re-enter after a served free waits for its own confirmation
+static void test_enter(const QString& file)
+{
+    TLockedMemoryPool pool;
+    Rings rings;
+    TPlaybackStream stream(description(file), Frames, Rate, ResamplerChoice, pool, {&Rings::ring, &rings});
+    t_set_thread_role(TThreadRole::RT);
+    Out out;
+    const frame_position_t at = 4 * S + 9;
+    stream.rt_enter(at);
+    check(rings.count == 1, "enter: one ring for the request");
+    read(stream, at, out);
+    check(out.is_zero() && stream.late_frames() == Cycle && stream.waiting_frames() == 0,
+          "enter: a read before io confirms is late zeros, not waiting");
+    serve(stream);
+    read(stream, at + Cycle, out);
+    check(out.is_file(at + Cycle) && stream.late_frames() == Cycle, "enter: after the confirmation, the file's frames");
+
+    stream.rt_free();
+    serve(stream);
+    check(pool.buffers_in_use() == 0, "re-enter: the free served first, the RAB given back");
+    stream.rt_enter(10 * S);
+    read(stream, 10 * S, out);
+    check(out.is_zero() && stream.late_frames() == 2 * Cycle, "re-enter: waits for its own confirmation (late)");
+    serve(stream);
+    read(stream, 10 * S + Cycle, out);
+    check(out.is_file(10 * S + Cycle), "re-enter: then the file's frames");
+    finish(stream);
+}
+
+// The freewheel question at the next read's frame: false until io
+// confirmed, then the RAB's answer; true after a failed start (the read
+// gives all it ever will)
+static void test_has_frames(const QTemporaryDir& dir, const QString& file)
+{
+    TLockedMemoryPool pool;
+    Rings rings;
+    {
+        TPlaybackStream stream(description(file), Frames, Rate, ResamplerChoice, pool, {&Rings::ring, &rings});
+        t_set_thread_role(TThreadRole::RT);
+        Out out;
+        stream.rt_jump(0);
+        check(!stream.rt_has_frames(0, Cycle), "has frames: false before io confirmed");
+        serve(stream);
+        check(stream.rt_has_frames(0, Cycle), "has frames: true once io filled");
+        read(stream, 0, out);
+        check(out.is_file(0), "has frames: the read that follows gives the file");
+        // Outside the window: a new request, so false again until io confirms
+        stream.rt_jump(60 * S);
+        check(!stream.rt_has_frames(60 * S, Cycle), "has frames: false after a jump outside the window");
+        serve(stream);
+        check(stream.rt_has_frames(60 * S, Cycle), "has frames: true once io confirmed the jump");
+        finish(stream);
+    }
+    {
+        TPlaybackStream stream(description(dir.filePath(QStringLiteral("none.tscenario"))), Frames, Rate, ResamplerChoice, pool,
+                               {&Rings::ring, &rings});
+        t_set_thread_role(TThreadRole::RT);
+        stream.rt_jump(0);
+        serve(stream);
+        check(stream.rt_has_frames(0, Cycle), "has frames: true after a failed start (no wait makes it better)");
+        finish(stream);
+    }
+}
+
+// A jump before an enter is confirmed counts as waiting (the jump's kind);
+// a jump inside the window after a confirmed enter reads at once
+static void test_enter_then_jump(const QString& file)
+{
+    TLockedMemoryPool pool;
+    Rings rings;
+    TPlaybackStream stream(description(file), Frames, Rate, ResamplerChoice, pool, {&Rings::ring, &rings});
+    t_set_thread_role(TThreadRole::RT);
+    Out out;
+    stream.rt_enter(0);
+    stream.rt_jump(8 * S);
+    read(stream, 8 * S, out);
+    check(out.is_zero() && stream.waiting_frames() == Cycle && stream.late_frames() == 0,
+          "enter, then jump before io: the silence is waiting, not late");
+    serve(stream);
+    read(stream, 8 * S + Cycle, out);
+    check(out.is_file(8 * S + Cycle), "enter, then jump: the jump's frames");
+    finish(stream);
+
+    stream.rt_enter(2 * S);
+    serve(stream);
+    read(stream, 2 * S, out);
+    const int rung = rings.count;
+    stream.rt_jump(6 * S + 5);
+    read(stream, 6 * S + 5, out);
+    check(rings.count == rung && out.is_file(6 * S + 5) && stream.waiting_frames() == Cycle && stream.late_frames() == 0,
+          "confirmed enter, then a jump inside the window: no request, the file at once");
+    finish(stream);
+}
+
+// NeedsStart in Release (P4): a read far behind the kept segments, with no
+// jump reported, gives missing zeros, then the stream's own request of the
+// enter kind at the next read's frame: late zeros until io confirms, then
+// the file. In Debug the read assert fires first (test_read_assert)
+static void test_needs_start_recovery(const QString& file)
+{
+#ifndef NDEBUG
+    (void)file;
+    std::printf("NeedsStart recovery: skipped (Debug asserts instead)\n");
+#else
+    TLockedMemoryPool pool;
+    Rings rings;
+    TPlaybackStream stream(description(file), Frames, Rate, ResamplerChoice, pool, {&Rings::ring, &rings});
+    t_set_thread_role(TThreadRole::RT);
+    Out out;
+    stream.rt_jump(40 * S);
+    serve(stream);
+    read(stream, 40 * S, out);
+    const int rung = rings.count;
+    // Unreported: back to 0, far below the kept segments
+    read(stream, 0, out);
+    check(out.is_zero() && stream.missing_frames() == Cycle && rings.count == rung + 1,
+          "NeedsStart recovery: missing zeros, and a request of the stream's own");
+    read(stream, Cycle, out);
+    check(out.is_zero() && stream.late_frames() == Cycle && stream.waiting_frames() == 0,
+          "NeedsStart recovery: late zeros until io confirms");
+    serve(stream);
+    read(stream, 2 * Cycle, out);
+    check(out.is_file(2 * Cycle), "NeedsStart recovery: then the file's frames where reading is");
+    finish(stream);
+#endif
+}
+
 // The audio thread makes requests with no pause while io serves on the
 // ring: a request made during io's reads is not served then (Outdated), and
 // its ring brings io back. The last request is served at its own frame
@@ -617,6 +756,37 @@ static void test_read_assert(const QString& file)
     int status = 0;
     waitpid(child, &status, 0);
     check(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, "read assert: an unreported jump inside the window aborts");
+
+    // A read after a free (P5: the audio thread reads no more), and an
+    // enter of a stream that plays
+    for (int which = 0; which < 2; ++which) {
+        std::fflush(stdout);
+        pid_t other = fork();
+        if (other == 0) {
+            death_test_child_begins();
+            prctl(PR_SET_DUMPABLE, 0);
+            std::freopen("/dev/null", "w", stderr);
+            TLockedMemoryPool pool;
+            Rings rings;
+            TPlaybackStream stream(description(file), Frames, Rate, ResamplerChoice, pool, {&Rings::ring, &rings});
+            t_set_thread_role(TThreadRole::RT);
+            stream.rt_jump(0);
+            serve(stream);
+            Out out;
+            read(stream, 0, out);
+            if (which == 0) {
+                stream.rt_free();
+                read(stream, Cycle, out);
+            } else {
+                stream.rt_enter(Cycle);
+            }
+            _exit(0);
+        }
+        int otherStatus = 0;
+        waitpid(other, &otherStatus, 0);
+        check(WIFSIGNALED(otherStatus) && WTERMSIG(otherStatus) == SIGABRT,
+              which == 0 ? "read assert: a read after a free aborts" : "enter assert: an enter of a stream that plays aborts");
+    }
 #endif
 }
 
@@ -675,8 +845,8 @@ static void test_two_threads(const QString& file)
             // The audio thread's pace, faster than real time: io gets turns
             std::this_thread::sleep_for(std::chrono::microseconds(50));
         }
-        // A jump: near ahead, near back, far
-        switch (jump % 3) {
+        // A jump (near ahead, near back, far), or a leave and an enter
+        switch (jump % 4) {
         case 0:
             frame = std::min<frame_position_t>(Frames - 20 * S, frame + 4 * S + 33);
             break;
@@ -687,7 +857,12 @@ static void test_two_threads(const QString& file)
             frame = frame_position_t(random() % std::uint32_t(Frames - 20 * S));
             break;
         }
-        stream.rt_jump(frame);
+        if (jump % 4 == 3) {
+            stream.rt_free();
+            stream.rt_enter(frame);
+        } else {
+            stream.rt_jump(frame);
+        }
     }
     stream.rt_free();
     done.store(true, std::memory_order_release);
@@ -721,6 +896,10 @@ int main()
     test_free_then_jump(file);
     test_many_requests(file);
     test_requests_while_io_reads(file);
+    test_enter(file);
+    test_has_frames(dir, file);
+    test_enter_then_jump(file);
+    test_needs_start_recovery(file);
     test_start_failed(dir, mono);
     test_output_rate(file44);
     test_read_error(faulty);
