@@ -38,6 +38,8 @@ add_library(traversocore STATIC
     TRecordingSettings.h TRecordingSettings.cpp
     TAudioRecorder.h TAudioRecorder.cpp
     TAudioTake.h TAudioTake.cpp
+    TStreamDescription.h TStreamTransferResult.h
+    TPlaybackStream.h TPlaybackStream.cpp
     TTakeName.h TTakeName.cpp
     TRecordingSession.h TRecordingSession.cpp
     TBusTrack.cpp
@@ -107,6 +109,8 @@ target_link_libraries(traversocore
 )
 # Its stream readers use byteio's types through audiofileio's headers
 target_link_libraries(traversocore PRIVATE traversobyteio)
+# The playback and record streams compose a RAB (step 10)
+target_link_libraries(traversocore PRIVATE traversortmemory)
 
 # Every == on floats reported (cmake/CompilerFlags.cmake, TRAVERSO_WARN_FLOAT_EQUAL)
 if(TRAVERSO_WARN_FLOAT_EQUAL)

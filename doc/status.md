@@ -3283,6 +3283,25 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   preview in the GUI, and the clip plays at its old place until the drop
   (`doc/design/stream-classes.md` §2.1, P6). Audio that follows the mouse
   while dragging would be a feature of its own, not part of step 11.
+- **T235 The resampler's warm-up after a seek** (2026-11-29, found by step
+  10's slice; rank: Remon to place). A 44.1 kHz file read as 48 kHz output
+  frames: after a start (a seek of the reader) the first output frames
+  differ from the converted signal by up to about 860 file frames on a ramp
+  (`tests/streams/test_playback_stream.cpp`, test_output_rate); from about
+  frame 300 on the difference is 0.002 file frames, also over segment edges.
+  On audio that is a transient at every start of a resampled stream. The
+  RAB research §3.7 named it as the seam where play meets a seek, and put
+  the fix in audiofileio (a warm-up of some frames before the seek target),
+  not in the RAB or the stream. Not measured on music, not heard.
+- **T236 The two-thread playback test depends on its pace** (2026-11-29,
+  Fable's review of step 10's slice; rank: Remon to place). In
+  `tests/streams/test_playback_stream.cpp`, test_two_threads, the check
+  "most cycles are the file's frames" (`fileCycles > cycles / 2`) holds
+  only because the audio thread sleeps 50 µs per cycle, so io gets turns.
+  Under a heavy load io may get fewer turns, and the check can fail while
+  the stream is right (a test that fails now and then, as T141). Proposal,
+  awaiting Remon: drop that check and keep the exact ones (every frame the
+  file's or a counted zero, nothing missing), or pace by the stream's ring.
 - **T141 The test `transport_position` failed once** (low; Remon,
   2026-11-11: a test that fails now and then teaches everyone to ignore
   failing tests, a silent failure). Seen once on branch `track-steps-poc`

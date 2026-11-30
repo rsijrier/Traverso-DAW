@@ -32,3 +32,37 @@ add_test(NAME stream_rings COMMAND traverso_stream_rings_test)
 # A crash under TSan can hang in its report: the timeout ends the run, so
 # the tests after it still run
 set_tests_properties(stream_rings PROPERTIES TIMEOUT 120)
+
+# Headless test of the playback stream's thin slice (step 10, the plan's §0):
+# its own sources, not traversocore; the transfers run in the test's loop,
+# not on io. Linux only: the read assert's case uses fork()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(traverso_playback_stream_test test_playback_stream.cpp
+                   ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.h ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.cpp)
+    target_include_directories(traverso_playback_stream_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+    target_link_libraries(traverso_playback_stream_test PRIVATE traverso_compiler_settings traverso_test_common traversortmemory traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
+    add_test(NAME playback_stream COMMAND traverso_playback_stream_test)
+endif()
+
+# Headless test of a playback start when the pool refuses its memory: the
+# pool's own sources on the test platform layer of rtmemory's tests (a map
+# fails when the test says so), not traversortmemory. Linux only, as that
+# layer
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(traverso_playback_stream_no_memory_test test_playback_stream_no_memory.cpp
+                   ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.h ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.cpp
+                   ${CMAKE_SOURCE_DIR}/src/rtmemory/TLockedMemoryPool.cpp ${CMAKE_SOURCE_DIR}/src/rtmemory/TRandomAccessBuffer.cpp
+                   ${CMAKE_SOURCE_DIR}/src/rtmemory/TSegmentSlots.cpp ${CMAKE_SOURCE_DIR}/tests/rtmemory/failing_memory_platform.cpp)
+    target_include_directories(traverso_playback_stream_no_memory_test PRIVATE ${TRAVERSO_CORE_INCLUDES}
+                               ${CMAKE_SOURCE_DIR}/src/rtmemory ${CMAKE_SOURCE_DIR}/tests/rtmemory)
+    target_link_libraries(traverso_playback_stream_no_memory_test PRIVATE traverso_compiler_settings traverso_test_common traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
+    add_test(NAME playback_stream_no_memory COMMAND traverso_playback_stream_no_memory_test)
+endif()
+
+# A measurement, not a ctest: a jump with N playback streams, the audio
+# thread paced in real time, a simulated open of 30 ms (step-10 plan §0).
+# Run by hand; its numbers depend on the machine
+add_executable(traverso_playback_jump_measure EXCLUDE_FROM_ALL measure_playback_jump.cpp
+               ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.h ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.cpp)
+target_include_directories(traverso_playback_jump_measure PRIVATE ${TRAVERSO_CORE_INCLUDES})
+target_link_libraries(traverso_playback_jump_measure PRIVATE traverso_compiler_settings traversortmemory traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)

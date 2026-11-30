@@ -61,7 +61,7 @@ public:
      * @pre channels > 0, slotCount > 0, and a channel's buffer divides a pool region.
      * @return the buffers, or nothing when the pool has no memory.
      */
-    static std::optional<std::vector<TLockedMemoryPool::Buffer>> take_buffers(TLockedMemoryPool& pool, std::uint32_t channels,
+    [[nodiscard]] static std::optional<std::vector<TLockedMemoryPool::Buffer>> take_buffers(TLockedMemoryPool& pool, std::uint32_t channels,
                                                                               std::uint32_t slotCount) T_BLOCKING;
 
     using FillerPermit = TCrossThreadWritePermit<TRABFillerWrites>;

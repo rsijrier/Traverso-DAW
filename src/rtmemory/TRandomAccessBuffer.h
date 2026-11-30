@@ -106,6 +106,11 @@ public:
         nframes_t lateFrames = 0;     ///< zeros because their segment was not filled yet
         nframes_t missingFrames = 0;  ///< zeros a filler left: a segment that never comes, or the frames of a
                                       ///< whole segment around a cut (a drop, a read error)
+        /// The fill level ahead: the segments the filler has passed, from
+        /// the read segment on (its progress minus the read segment, at the
+        /// read's start), so a reader can ask for a refill when it drops.
+        /// read() loads the progress anyway: it costs nothing more.
+        std::uint32_t segmentsFilledAhead = 0;
     };
 
     /**

@@ -186,7 +186,10 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
   - io's contract fits in one paragraph: it runs transfers on workers in priority order and idle tasks in the free time, and it replies when a set is done;
   - io knows source time and a priority per transfer only, for example urgent (a writer's flush, a seek while playing), normal (a refill) and idle. It knows no song, no transport, and no playing or recording (the rule that io knows source time only);
   - a stream's life in io is a state table (state × event → state + action), tested headless, like `TIOPlanner`. T207 is a test case: a removal while a step runs has its own state, so it can never be taken for "ready";
-  - requests and sets get one type per kind, so that no field has two meanings (the cause of T207 is `FillSet::waiting`, which means three things).
+  - requests and sets get one type per kind, so that no field has two meanings (the cause of T207 is `FillSet::waiting`, which means three things);
+  - **io's health** (Remon, 2026-11-29): io notices and reports by itself that it does not answer. An io that hangs is a state of the system, not of one stream;
+  - **io orders its work by deadline** (Remon, 2026-11-29, from step 10's N-stream measurement): a confirmed stream's refill before a start whose frame is due later, so a refill no longer waits behind a storm of starts. The "deadline plus hysteresis" item of the findings list;
+  - **the acceptance measurement:** a jump with N playback streams (N = 8, 30, 64, 128) on a real compressed file, the audio thread paced in real time, as step 10's `tests/streams/measure_playback_jump.cpp`. It checks the condition: no late frames as long as the storm of starts (N / workers × the cost of one start: the open plus the decodes before the confirmation) is shorter than what a confirmed stream holds (K × 42.7 ms). The refill threshold (`refillBelow`) is measured again there, since refills can also wait behind a storm.
 - **Open for the 10b research:** whether a playback seek is a transfer of its own or a restart.
 - **Open for Remon (ask-first, not decided):** whether the sets (`FillSet`) go with the stream half or stay in the route half.
 

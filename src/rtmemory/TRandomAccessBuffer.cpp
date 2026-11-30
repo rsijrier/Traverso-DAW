@@ -106,6 +106,7 @@ TRandomAccessBuffer::ReadResult TRandomAccessBuffer::read(frame_position_t frame
     const frame_position_t endFrame = m_endFrame.observe_after(m_fillProgress);
     // The read segment before any copy: the filler empties only segments left behind it
     const segment_position_t readSegment = raise_read_segment(frame);
+    result.segmentsFilledAhead = progress > readSegment ? std::uint32_t(progress - readSegment) : 0;
 
     if (frame < endFrame && segment_of(frame) < lowest_readable_segment(readSegment)) {
         for (std::uint32_t channel = 0; channel < channels(); ++channel) {
