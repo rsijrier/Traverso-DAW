@@ -103,6 +103,20 @@ static void test_writer(const QTemporaryDir& dir)
     check((*writer)->close().has_value(), "a second close() does nothing and is no error");
     const TAudioFileResult late = (*writer)->write(buffer, 1000);
     check(late.frames == 0 && late.error && late.error->code == TAudioFileError::Code::WriteFailed, "a write after close(): WriteFailed");
+
+    // discard(): the rollback of a file that should never have been
+    const QString discardedPath = dir.filePath(QStringLiteral("discarded.wav"));
+    auto discarded = TAudioWriter::open(settings, discardedPath, 48000);
+    if (!discarded) {
+        check(false, "a writer to discard opens");
+        return;
+    }
+    (void)(*discarded)->write(buffer, 1000);
+    const bool made = QFile::exists(discardedPath);
+    const TAudioFileStatus gone = (*discarded)->discard();
+    check(made && gone.has_value() && !QFile::exists(discardedPath), "discard(): the file this writer made is removed");
+    const TAudioFileStatus again = (*discarded)->discard();
+    check(!again && again.error().code == TAudioFileError::Code::RemoveFailed, "discard() of a file that is gone already: RemoveFailed");
 }
 
 // A full disk (/dev/full: it opens, every write fails with ENOSPC): the

@@ -38,8 +38,9 @@ add_library(traversocore STATIC
     TRecordingSettings.h TRecordingSettings.cpp
     TAudioRecorder.h TAudioRecorder.cpp
     TAudioTake.h TAudioTake.cpp
-    TStreamDescription.h TStreamTransferResult.h
+    TStreamDescription.h TStreamTransferResult.h TStreamWake.h
     TPlaybackStream.h TPlaybackStream.cpp
+    TRecordStream.h TRecordStream.cpp
     TTakeName.h TTakeName.cpp
     TRecordingSession.h TRecordingSession.cpp
     TBusTrack.cpp

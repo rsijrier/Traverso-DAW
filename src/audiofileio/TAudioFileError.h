@@ -29,7 +29,9 @@ struct TAudioFileError
         CannotOpen,
         ReadFailed,
         SeekFailed,
-        WriteFailed
+        WriteFailed,
+        // A file to discard stayed (TAudioWriter::discard())
+        RemoveFailed
     };
 
     Code code;

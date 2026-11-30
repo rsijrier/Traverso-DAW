@@ -16,6 +16,8 @@ the Free Software Foundation; either version 2 of the License, or
 #include "gdither.h"
 #include "TLog.h"
 
+#include <QFile>
+
 #include <vector>
 
 std::expected<std::unique_ptr<TAudioWriter>, TAudioFileError> TAudioWriter::open(const TAudioEncodeSettings& settings, const QString& fileName,
@@ -50,13 +52,14 @@ std::expected<std::unique_ptr<TAudioWriter>, TAudioFileError> TAudioWriter::open
     if (TAudioFileStatus opened = encoder->open(fileName); !opened) {
         return std::unexpected(std::move(opened.error()));
     }
-    return std::unique_ptr<TAudioWriter>(new TAudioWriter(settings, std::move(encoder), std::move(resampler), inputSampleRate));
+    return std::unique_ptr<TAudioWriter>(new TAudioWriter(settings, fileName, std::move(encoder), std::move(resampler), inputSampleRate));
 }
 
-TAudioWriter::TAudioWriter(const TAudioEncodeSettings& settings, std::unique_ptr<TAudioEncoder> encoder, std::unique_ptr<TAudioResampler> resampler,
-                           uint inputSampleRate)
+TAudioWriter::TAudioWriter(const TAudioEncodeSettings& settings, const QString& fileName, std::unique_ptr<TAudioEncoder> encoder,
+                           std::unique_ptr<TAudioResampler> resampler, uint inputSampleRate)
     : m_encoder(std::move(encoder))
     , m_settings(settings)
+    , m_fileName(fileName)
     , m_inputSampleRate(inputSampleRate)
     , m_resampler(std::move(resampler))
     , m_dither(nullptr)
@@ -107,6 +110,18 @@ TAudioFileStatus TAudioWriter::close()
     // error is the one told
     TAudioFileStatus closed = m_encoder->close();
     return flushed ? closed : flushed;
+}
+
+TAudioFileStatus TAudioWriter::discard()
+{
+    // Whether the file was complete does not matter: it goes. Closed first,
+    // so no handle holds it (a removal of an open file fails on Windows)
+    (void)close();
+    QFile file(m_fileName);
+    if (!file.remove()) {
+        return std::unexpected(TAudioFileError{TAudioFileError::Code::RemoveFailed, file.errorString()});
+    }
+    return {};
 }
 
 TAudioFileResult TAudioWriter::write(const TAudioBuffer& fileIOBuffer, nframes_t frameCount)

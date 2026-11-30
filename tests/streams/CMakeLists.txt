@@ -73,6 +73,7 @@ add_test(NAME playback_stream_log COMMAND traverso_playback_stream_log_test)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(traverso_playback_stream_no_memory_test test_playback_stream_no_memory.cpp
                    ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.h ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.cpp
+                   ${CMAKE_SOURCE_DIR}/src/core/TRecordStream.h ${CMAKE_SOURCE_DIR}/src/core/TRecordStream.cpp
                    ${CMAKE_SOURCE_DIR}/src/rtmemory/TLockedMemoryPool.cpp ${CMAKE_SOURCE_DIR}/src/rtmemory/TRandomAccessBuffer.cpp
                    ${CMAKE_SOURCE_DIR}/src/rtmemory/TSegmentSlots.cpp ${CMAKE_SOURCE_DIR}/tests/rtmemory/failing_memory_platform.cpp)
     target_include_directories(traverso_playback_stream_no_memory_test PRIVATE ${TRAVERSO_CORE_INCLUDES}
@@ -88,3 +89,15 @@ add_executable(traverso_playback_jump_measure EXCLUDE_FROM_ALL measure_playback_
                ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.h ${CMAKE_SOURCE_DIR}/src/core/TPlaybackStream.cpp)
 target_include_directories(traverso_playback_jump_measure PRIVATE ${TRAVERSO_CORE_INCLUDES})
 target_link_libraries(traverso_playback_jump_measure PRIVATE traverso_compiler_settings traversortmemory traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
+
+# Headless test of the record stream (step 10, the plan's §3): its own
+# sources, not traversocore; the transfers run in the test's loop, the file
+# is a WAV read back. Linux only: the write-after-stop case uses fork()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(traverso_record_stream_test test_record_stream.cpp
+                   ${CMAKE_SOURCE_DIR}/src/core/TRecordStream.h ${CMAKE_SOURCE_DIR}/src/core/TRecordStream.cpp)
+    target_include_directories(traverso_record_stream_test PRIVATE ${TRAVERSO_CORE_INCLUDES})
+    target_link_libraries(traverso_record_stream_test PRIVATE traverso_compiler_settings traverso_test_common traversortmemory traversoaudiofileio traversobyteio traversodsp traversosupport Qt6::Core)
+    add_test(NAME record_stream COMMAND traverso_record_stream_test)
+    set_tests_properties(record_stream PROPERTIES TIMEOUT 120)
+endif()

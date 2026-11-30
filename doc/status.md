@@ -516,7 +516,7 @@ Other open tasks:
     - **On the Dummy driver:** the process callback is taken out of the
       real driver for the export. A Dummy driver is started and runs the
       export range in freewheel, then the callback goes back to the real
-      driver. A driver's own freewheel (JACK) is not needed for it.
+      driver. A driver's own freewheel (JACK, PipeWire) is supported as well (Remon, 2026-11-30: the design input below).
     - **The export goes through the call graph:** the mix is routed into an
       audio recorder, with a start and stop over a range.
   - **From the RAB PoC (`poc/rab`):** a freewheeling read waits on its
@@ -524,6 +524,47 @@ Other open tasks:
     watchdog when no one asks io for the next refill, because io refills
     once a tick and the waiting read blocks the cycle. The export's cycle
     must tick io before it reads (or the stream must reach io).
+  - **Design input: io is the pulse (research and Remon, 2026-11-30).**
+    Freewheel is for the export: a client blocks the graph's callback
+    until its cycle is done, also when that needs io. No frame may be late
+    in an export (a late frame is a corrupt file).
+    - **Where the wait is:** one place for every driver, at the start of
+      `TAudioDevice::run_cycle()`, after the messenger is applied (so it sees
+      this cycle's position) and before the call graph, only when not real
+      time: a small named function with `T_BLOCKING_BY_DESIGN(...)`, the
+      "bounded wait" of `realtime-audio-path.md` §5. Not in the stream's read
+      or write, and not in the track: both would block inside the real-time
+      path, mid-cycle, one stream at a time.
+    - **io gives the beat, the song decides:** io signals one wake after each
+      finished transfer while freewheel runs (a new route, 10b's); the song
+      answers a readiness callback, registered as the process callbacks are,
+      by asking its streams for the cycle's range (`rt_has_frames()`,
+      `rt_can_fill()`); the audio thread runs the cycle only on a yes. io
+      knows no cycles; the streams answer and do not wait. Throughput is
+      io's: refills follow the fill level, so io works ahead and the cycle
+      waits only when io really falls behind. A look-ahead of K periods
+      lowers the number of wakes (a tuning, K = 1 first).
+    - **Every driver the same:** the null driver's thread, JACK's and
+      PipeWire's are threads that knock as fast as they can; the wait behind
+      `run_cycle()` decides when the cycle goes. The null driver's thread
+      stays (io's thread would run the call graph on an io worker and learn
+      cycles; an export thread of its own would be a second loop).
+      Native freewheel is supported: JACK's today, PipeWire's needs its
+      driver (`supports_free_wheeling()` is false there).
+    - **The watchdog:** in freewheel a long wait for io is normal, so
+      Traverso's watchdog (today it switches to the Dummy driver,
+      `TAudioDevice.cpp:1016`) takes the wait's own timeout as its deadline,
+      not the cycle period. When io gives no beat in time, the export stops
+      with an error and writes no zeros.
+    - **A check for free:** in an export no stream counts a late frame; one
+      that does is a bug in the pulse, reported as a failed export.
+    - **Rejected:** a cycle that runs held (transport still, nothing
+      written) while io is not ready: it polls through cycles and every
+      client must honour "held"; rerunning a late cycle: plugins, transport
+      and recorders cannot roll back; io running the transfers on the
+      export's thread: no parallel workers, a second way to run transfers.
+    - **Not checked:** how long jackd and PipeWire let a client block in
+      freewheel; the export's timeout must stay below it.
   - **New code must not stand in the way of this:** freewheel and the
     export stay this task.
 - **T35 Split `TSheet::transport_control()`** into an audio-thread callback and a
@@ -3293,6 +3334,20 @@ From the platform header (`src/support/TPlatform.h`, 2026-10-30):
   RAB research §3.7 named it as the seam where play meets a seek, and put
   the fix in audiofileio (a warm-up of some frames before the seek target),
   not in the RAB or the stream. Not measured on music, not heard.
+- **T237 A take after a crash can overwrite the crashed take's file**
+  (2026-11-30, Fable's conceptual review of the library question; rank:
+  Remon to place; found by reading, not reproduced). After a crash during
+  a recording the take's file is the user's only copy, and the project does
+  not know it (`doc/design/recording-data-safety.md`). The take number is
+  saved only with the project (`TAudioTrack.cpp:90`, `:130`, `:169`), and
+  the session saves after the last take (`TRecordingSession.cpp:254-258`),
+  so the next take on that track can get the same file name. The WAV
+  writer opens with `QIODevice::WriteOnly`, which truncates
+  (`src/audiofileio/encode/SFAudioWriter.cpp:87`), and nothing on the
+  recording path checks whether the file exists, against
+  `doc/design/object-ids.md:334` ("an existing file is never overwritten").
+  Proposal, awaiting Remon: the create refuses an existing file (or picks
+  the next free name); the WavPack writer's open mode is to be checked too.
 - **T236 The two-thread playback test depends on its pace** (2026-11-29,
   Fable's review of step 10's slice; rank: Remon to place). In
   `tests/streams/test_playback_stream.cpp`, test_two_threads, the check

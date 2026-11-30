@@ -10,6 +10,7 @@
 #include "TResamplerChoice.h"
 #include "TStreamDescription.h"
 #include "TStreamTransferResult.h"
+#include "TStreamWake.h"
 #include "TTypes.h"
 
 #include <cstdint>
@@ -81,17 +82,9 @@ public:
     /// The frame of a free request: no frame, nothing to read.
     static constexpr frame_position_t NoFrame = -1;
 
-    /// How the stream tells io that a transfer is due: a function pointer
-    /// plus context, the same form as the transfer (serve()). The audio
-    /// thread calls it, so its type is real-time safe (Clang checks every
-    /// function given for it). Its route to io is 10b's question; step 10's
-    /// tests give their loop's wake.
-    using Ring = void (*)(void* context) T_REALTIME_SAFE;
-    struct Wake
-    {
-        Ring ring = nullptr;
-        void* context = nullptr;
-    };
+    /// How the stream tells io that a transfer is due (TStreamWake.h).
+    using Ring = TStreamRing;
+    using Wake = TStreamWake;
 
     /// The parameters of the refill and the start (TPlaybackStreamTuning).
     using Tuning = TPlaybackStreamTuning;

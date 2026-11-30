@@ -44,8 +44,9 @@ class TAudioResampler;
  * destroyed without close() closes in its destructor (release builds), on
  * the thread that destroys it.
  *
- * The only user is TBufferedAudioStreamWriter (recordings, imports, merges,
- * exports); the codec writers know nothing of rates or planar buffers.
+ * Its users: TBufferedAudioStreamWriter (recordings, imports, merges,
+ * exports) and TRecordStream (the recordings from step 11 on, on io's
+ * workers); the codec writers know nothing of rates or planar buffers.
  */
 class TAudioWriter
 {
@@ -77,14 +78,20 @@ public:
     // header), or why not (WriteFailed). The writer writes no more after; a
     // second close() does nothing and is no error.
     [[nodiscard]] TAudioFileStatus close();
+    // The rollback of a file that should never have been: closes the writer
+    // without caring whether the file is complete, then removes the file
+    // this writer made. For a recording that could not start (a stop before
+    // io's reply): the caller hears whether the file went, so it can roll
+    // its own state back. RemoveFailed when the file stays.
+    [[nodiscard]] TAudioFileStatus discard();
 
     uint input_rate() const { return m_inputSampleRate; }
     uint file_rate() const { return m_settings.sampleRate; }
     uint channel_count() const { return m_settings.channelCount; }
 
 private:
-    TAudioWriter(const TAudioEncodeSettings& settings, std::unique_ptr<TAudioEncoder> encoder, std::unique_ptr<TAudioResampler> resampler,
-                 uint inputSampleRate);
+    TAudioWriter(const TAudioEncodeSettings& settings, const QString& fileName, std::unique_ptr<TAudioEncoder> encoder,
+                 std::unique_ptr<TAudioResampler> resampler, uint inputSampleRate);
 
     // write() without the stop after a failure
     TAudioFileResult write_frames(const TAudioBuffer& fileIOBuffer, nframes_t frameCount);
@@ -100,6 +107,8 @@ private:
 
     std::unique_ptr<TAudioEncoder>                  m_encoder;
     TAudioEncodeSettings                            m_settings;
+    // The file this writer made, for discard()
+    QString                                         m_fileName;
 
     // The rate of the audio handed to write(); the file's rate and its
     // channels are the settings'

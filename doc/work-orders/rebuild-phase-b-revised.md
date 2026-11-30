@@ -154,7 +154,7 @@ The question and what to deliver: §8 below (Remon, 2026-11-28). Research only, 
   - the description holds the source's own frames at the file's rate; io passes the RAB's end in output frames at `start_at()`;
   - io opens the record stream's writer and makes its RAB; a failed open comes back through the existing reply route;
   - the audio thread keeps no assignment state;
-  - real time against freewheel chosen in the stream; step 10 gives the interface only (`rt_has_frames()`, the record stream's can-fill question, a hook for the wait), the wait itself is T34;
+  - real time against freewheel is not chosen in the stream (Remon, 2026-11-30); step 10 gives the interface only (`rt_has_frames()`, the record stream's can-fill question); the wait, which blocks, is T34's, not the stream's (Remon, 2026-11-30: no wait hook in the stream);
   - counters on the stream (late, missing, dropped), read at an event (the GUI at a transport stop, `TRecordingSession` at the end of a take), plus one real-time log line at the start of a run of failures; with a test;
   - the record stream keeps sync at a drop.
 - **Option b's enter and leave check, headless:** the audio thread's comparison of the position with the next-change time per track, and the schedule's recomputation of that time at the apply of a new schedule (§7.1), built and tested without users.
@@ -201,6 +201,8 @@ It also delivers:
 - **The contracts the switch must keep, each with a test:** as the observable behaviour, not the mechanism, so the decisions on the end (10b: the writer's end) and on the seek (a jump outside the RAB's window is a new start; the seek count leaves the stream) stay open where they are taken:
   - `TRecordingSession`: the stop flow; the writer's finishing (everything put in before the stop is written, then the file closes); the empty take; the normalization range;
   - the reader: the seek (a seek plays from its target); freewheel.
+- **The recording session's new start** (Remon, 2026-11-30): io opens the take's file (the record stream's `io_open()`), and the session attaches the recorders, adds the clips and registers the sources only at io's reply, for the tracks io opened. A stop before the reply, or a refusal after the open, is the rollback of a start that could not happen: the stream's `io_remove()` removes the file (`TAudioWriter::discard()`) and reports it; at the reply the session drops that take and gives the take number back to the track if it is still the last one given out (otherwise a gap, never a reused name; T237). Today the GUI thread opens the file and attaches before io replies (`TAudioRecorder::create()`, `TRecordingSession::start()`).
+- **The library of audio files** (Fable's conceptual review, Remon 2026-11-30): the clip holds the id of the source it shows and owns nothing of the file; the library is the catalogue (id, path, facts, origin, "its file is complete") and counts the clips' ids; peaks are their own domain keyed by the id; disk effects are io's, decided by the coordinator of the change. Open for Remon from the same review: whether a "recording" state is saved and what a load does with it; that `:43` (a stream holds no copies of the source's facts) and `stream-classes.md` §5 (channels and rate in the description) disagree; deleting a file with audio stays T173's.
 - **The design of a change of rate or buffer size** as a stop and start of the audio thread (the placeholder before the switch).
 - **The legacy-mechanism checklist:** per mechanism what replaces it, or that it goes:
   - slot queues and their recycling;
