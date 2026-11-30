@@ -33,10 +33,11 @@
 // - The write permits (Debug): a filler call on the reader's role, the
 //   owner writing after the handover and a start from another role assert;
 //   each role on its side does not.
-// - The stop (end_at(), one call that picks by the buffer's state): with a
-//   fill going on inside its segment (also with io reading right at the
-//   stop), on the segment's start and end edges, and in a fill resumed after
-//   a drop; with no fill going on on a segment's edge and after a drop.
+// - The stop (end_at(), the owner's call that picks by the buffer's state):
+//   with a fill going on inside its segment, on the segment's start and end
+//   edges, and in a fill resumed after a drop; with no fill going on on a
+//   segment's edge and after a drop. In Debug a filler call after the stop
+//   asserts (the stop took the filler's permit back).
 
 #include "TRandomAccessBuffer.h"
 #include "TSegmentSlots.h"
@@ -376,7 +377,7 @@ static void test_zeros_around_a_cut()
     check(cut.result.missingFrames == 100 + (S - 1000), "cut: the zeros around the cut counted as missing");
 }
 
-// The end set by the filler at the stop, inside the last segment (a fill going on)
+// The end set at the stop (the owner's end_at()), inside the last segment (a fill going on)
 static void test_end_set_later()
 {
     TLockedMemoryPool pool;
@@ -404,6 +405,21 @@ static void test_end_set_later()
     check(right, "end: its frames up to the end, zeros past it");
     check(last.result.missingFrames == 0, "end: the frames past the end are not counted as missing");
     check(!rab->next_segment_to_fill(), "end: nothing to fill past the end");
+}
+
+// A stop before any fill (a take of 0 frames): the end at 0, everything
+// past it there as zeros, nothing to fill
+static void test_stop_before_any_fill()
+{
+    TLockedMemoryPool pool;
+    std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, OneThread);
+    start(*rab, 0);
+    rab->end_at(0);
+    check(rab->end_frame() == 0 && rab->has_frames(0, S) && !rab->next_segment_to_fill(),
+          "stop before any fill: the end at 0, past it there, nothing to fill");
+    Read past(*rab, 0, S);
+    check(past.result.outcome == Outcome::Complete && past.result.missingFrames == 0 && past.result.lateFrames == 0,
+          "stop before any fill: a read is zeros, not counted");
 }
 
 // The stop with a fill going on, on the edges of its segment and in a fill
@@ -473,8 +489,8 @@ static void test_stop_branches()
 
 // A stop on a segment's edge: a take of exactly k·2048 frames, io asks
 // for segment k before the stop. After the stop segment k is past the end:
-// zeros, not counted, Complete, has_frames() true; io learns the end after
-// the read and writes the file only up to it
+// zeros, not counted, Complete, has_frames() true; io, which set the end,
+// writes the file only up to it
 static void test_stop_on_an_edge()
 {
     TLockedMemoryPool pool;
@@ -491,7 +507,7 @@ static void test_stop_on_an_edge()
     check(past.result.outcome == Outcome::Complete && past.result.missingFrames == 0 && past.result.lateFrames == 0
               && past.all_written() && past.left[0] == 0.0f,
           "edge: a read past the end is zeros, not counted, complete");
-    check(rab->end_frame() == at_segment(4), "edge: io learns the end after the read: the file stops at 4 segments");
+    check(rab->end_frame() == at_segment(4), "edge: the end io set: the file stops at 4 segments");
     check(!rab->next_segment_to_fill(), "edge: nothing to fill past the end");
     // Past the end, also after a step back below the lowest readable segment
     Read further(*rab, at_segment(5), S);
@@ -750,6 +766,43 @@ static void test_debug_checks()
               rab->start_at(at_segment(4));
           }),
           "permits: each role on its side, and the owner after it, do not assert");
+    check(aborts([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, WriterRoles);
+              rab->start_at(0);
+              t_set_thread_role(TThreadRole::RT);
+              rab->begin_fill(0);
+              rab->end_fill(0);
+              t_set_thread_role(TThreadRole::IO);
+              rab->end_at(at_segment(1, 100));
+              t_set_thread_role(TThreadRole::RT);
+              rab->skip_to(2);
+          }),
+          "permits: a filler call after the stop asserts (the stop took the permit back)");
+    check(exits_cleanly([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, WriterRoles);
+              rab->start_at(0);
+              t_set_thread_role(TThreadRole::RT);
+              rab->begin_fill(0);
+              t_set_thread_role(TThreadRole::IO);
+              rab->end_at(at_segment(0, 700));
+          }),
+          "permits: the stop from the owner after the filler's last call does not assert");
+    check(exits_cleanly([] {
+              TLockedMemoryPool pool;
+              std::unique_ptr<Rab> rab = Rab::make(pool, 1, 32, 0, WriterRoles);
+              rab->start_at(0);
+              t_set_thread_role(TThreadRole::RT);
+              rab->begin_fill(0);
+              rab->end_fill(0);
+              t_set_thread_role(TThreadRole::IO);
+              rab->end_at(at_segment(1, 100));
+              std::vector<audio_sample_t> out(2 * S);
+              audio_sample_t* destination[1] = {out.data()};
+              (void)rab->read(0, 2 * S, destination);
+          }),
+          "permits: the stop with no fill going on after an audio-thread filler, then io's read, do not assert");
 #endif
 }
 
@@ -757,77 +810,6 @@ static void test_debug_checks()
 static audio_sample_t take_sample(frame_position_t frame, std::uint32_t channel)
 {
     return audio_sample_t(frame + 1) + 0.5f * audio_sample_t(channel);
-}
-
-// The stop of a recording, many times over: the filler fills a short take
-// and ends it inside its last segment; the reader reads that segment again
-// and again right at the stop. Each time the file must have the take's
-// length, and no frame of the take may read as missing (nothing was
-// dropped). A reader that sees the last segment whole while the end is not
-// yet known would count its tail as missing and write the segment whole.
-static void test_stop_race()
-{
-    TLockedMemoryPool pool;
-    std::mt19937 random(3);
-    long falseMissing = 0, wrongLength = 0;
-    constexpr int Stops = 2000;
-    for (int stop = 0; stop < Stops; ++stop) {
-        std::unique_ptr<Rab> rab = Rab::make(pool, 2, 32, 0, WriterRoles);
-        rab->start_at(0);
-        const frame_position_t take = at_segment(2, 1 + nframes_t(random() % (S - 1)));
-        std::atomic<bool> go{false};
-        std::atomic<bool> lastRead{false};
-        std::thread filler([&] {
-            t_set_thread_role(TThreadRole::RT);
-            for (segment_position_t segment = 0; segment < 2; ++segment) {
-                fill(*rab, segment);
-            }
-            const auto filled = nframes_t(take - at_segment(2));
-            rab->begin_fill(2);
-            for (std::uint32_t channel = 0; channel < 2; ++channel) {
-                audio_sample_t* samples = rab->fill_samples(2, channel);
-                for (nframes_t i = 0; i < filled; ++i) {
-                    samples[i] = content(at_segment(2, i), channel, s_start);
-                }
-            }
-            go.store(true, std::memory_order_relaxed);
-            rab->end_at(take);
-            // The stop's worst moment: io reads the last segment before the
-            // filler does anything more (had the stop published the segment's
-            // number before the end, io found the segment whole with no end
-            // known)
-            while (!lastRead.load(std::memory_order_acquire)) {
-                std::this_thread::yield();
-            }
-        });
-        // The reader: segments 0 and 1, then the last one as soon as it can,
-        // with the end it sees after the read
-        frame_position_t length = 0;
-        long missing = 0;
-        for (segment_position_t segment = 0; segment < 3;) {
-            if (segment == 2 && !go.load(std::memory_order_relaxed)) {
-                std::this_thread::yield();
-                continue;
-            }
-            if (!rab->has_frames(at_segment(segment), S)) {
-                continue;
-            }
-            Read read(*rab, at_segment(segment), S);
-            missing += read.result.missingFrames;
-            const frame_position_t end = rab->end_frame();
-            length = end == Rab::NoEnd ? at_segment(segment + 1) : std::min(end, at_segment(segment + 1));
-            if (segment == 2) {
-                lastRead.store(true, std::memory_order_release);
-            }
-            ++segment;
-        }
-        filler.join();
-        falseMissing += missing;
-        wrongLength += length != take;
-    }
-    std::printf("stop: %d stops, %ld false missing frames, %ld wrong lengths\n", Stops, falseMissing, wrongLength);
-    check(falseMissing == 0, "stop: no frame of the take reads as missing at the stop");
-    check(wrongLength == 0, "stop: the reader always sees the take's length");
 }
 
 // The requirement of 9b (Remon, 2026-11-28): when io cannot keep up for a
@@ -839,8 +821,8 @@ static void test_stop_race()
 // audio thread) writes cycles of 32 to 511 frames, forward. When it has no
 // slot for a cycle's segment it drops those frames, records them, and skips
 // to that segment; filling resumes inside a segment with zeros before the
-// resume point. At the stop it ends the last, partial segment and sets the
-// end. The reader (as io) reads segment by segment into the file (every
+// resume point. At the stop io (the reader's thread here, after the filler
+// let go) ends the last, partial segment and sets the end. The reader (as io) reads segment by segment into the file (every
 // other segment after has_frames(), the others by reading again while
 // late), and stalls three times until the filler is 72 segments past it,
 // more than the 32 ahead. The reader's waits spin with a yield: a stress test.
@@ -856,6 +838,14 @@ static void test_writer_catches_up()
     std::atomic<frame_position_t> fillerAt{0};
     std::atomic<segment_position_t> readerAt{0};
     std::atomic<bool> stalling{false};
+    // The test's stand-in for the stop's forward: the filler's last call is
+    // done.
+    // Who writes: the filler thread, once, after its last fill.
+    // Guarantees: stored after every write of the filler.
+    // Who reads: the reader thread (as io), before each read.
+    // Guarantees: true: the filler acts no more, so io may stop the buffer.
+    std::atomic<bool> fillerDone{false};
+    bool stopped = false;
     long missingFrames = 0;
     frame_position_t fileEnd = Rab::NoEnd;
     bool readPastTheTake = false;
@@ -906,8 +896,9 @@ static void test_writer_catches_up()
                 std::this_thread::yield();
             }
         }
-        // One call, with or without a fill going on
-        rab->end_at(take);
+        // The audio thread lets go; the stop itself is io's (the stop's
+        // forward after applied, here this flag)
+        fillerDone.store(true, std::memory_order_release);
     });
 
     std::thread reader([&] {
@@ -915,11 +906,17 @@ static void test_writer_catches_up()
         const segment_position_t stalls[] = {40, 150, 300};
         segment_position_t segment = 0;
         while (true) {
+            // The stop, io's own transfer: no read runs during it, and the
+            // filler let go (one call, with or without a fill going on)
+            if (!stopped && fillerDone.load(std::memory_order_acquire)) {
+                rab->end_at(take);
+                stopped = true;
+            }
             const frame_position_t end = rab->end_frame();
             if (end != Rab::NoEnd && at_segment(segment) >= end) {
                 break;
             }
-            // A reader that never learns the end would read on past the take
+            // A reader that never sets the end would read on past the take
             if (at_segment(segment) >= take) {
                 readPastTheTake = true;
                 break;
@@ -945,7 +942,7 @@ static void test_writer_catches_up()
                 continue;
             }
             missingFrames += read.missingFrames;
-            // io writes the file only up to the end it learns after the read
+            // io writes the file only up to the end it set
             fileEnd = rab->end_frame();
             ++segment;
             readerAt.store(segment, std::memory_order_relaxed);
@@ -1146,6 +1143,7 @@ int main()
     test_missing();
     test_zeros_around_a_cut();
     test_end_set_later();
+    test_stop_before_any_fill();
     test_stop_branches();
     test_stop_on_an_edge();
     test_stop_after_a_drop();
@@ -1155,7 +1153,6 @@ int main()
     test_debug_checks();
     test_two_threads();
     test_writer_catches_up();
-    test_stop_race();
 
     std::printf("%s\n", failures == 0 ? "all ok" : "FAILURES");
     return failures == 0 ? 0 : 1;

@@ -68,7 +68,7 @@ A buffer of one stream's audio around a read position, built from the contracts 
   - the filler's progress: a segment below it that is not whole is missing (zeros, counted in `missingFrames`, the read Complete);
   - zeros around a cut, and the valid frames per slot, so that every silent frame is counted;
   - the end set at the stop (`end_at()`, since 2026-11-29; first `end_last_fill()` and `set_end()`);
-  - frames at or past the end are zeros, not counted. io learns the end from `end_frame()` after each read and writes the file only up to it.
+  - frames at or past the end are zeros, not counted. The writer's io sets the end itself (`end_at()`, the stop) and writes the file only up to it.
 - **The requirement and its test:** when io cannot keep up for a while and then catches up, the file has the take's full length, every frame at its own position, and zeros exactly where io could not keep up.
 
 ### Step 9c. The library rtmemory — done
@@ -125,7 +125,7 @@ Remon's answers of 2026-11-28 (decision log) settle its design:
   1. **The plan, for Remon's OK:** name, API, guarantees and the Debug assert of (a) and (b). It covers every field whose writer changes:
      - the read segment (the owner in `start_at()`, then the reader after the acknowledge);
      - the fill progress (the owner, then the filler);
-     - the end (the owner, or the filler once in `end_at()`);
+     - the end (the owner only: `start_at()`, or once `end_at()`, the writer's stop);
      - the slots in `empty_all()` (the owner, while neither role acts).
      It also confirms that `TSegmentSlots`' `m_filling` needs no exchange: with one filler per instance, `my_value()`, the assert and `publish()` do the same. The one-fill-at-a-time check stays an assert: the role does not catch a second `begin_fill()` on the same thread. The owner's `filling()` becomes an `observe()`.
   2. **Convert `TRandomAccessBuffer` and `TSegmentSlots`** mechanically, each ordering kept; `m_filling` stays in Release (making it Debug-only is a decision of its own).
@@ -282,7 +282,7 @@ Against the baseline before it.
   - scrubbing works as seeking (Remon, 2026-11-28: the RAB stays forward-only; a jump within the window reads directly, a jump further is a new start);
   - reverse play is T221 (the RAB in mirrored frames, a backward mode of the audiofileio reader).
 - **Today's findings list (Remon, 2026-11-28),** kept here until each has its task:
-  - the RAB's end (`m_endFrame`) has two write routes since `end_at()` (the owner in `start_at()`, the filler in `end_at()`) and rides on two values (the progress, the last segment's number): whether that can be simpler, later (Remon, 2026-11-29);
+  - the RAB's end (`m_endFrame`) has the owner as its only writer since variant B (`end_at()` is io's call at the stop) and rides on nothing (the plan §3.5, built 2026-11-30);
   - named forms for the recurring patterns among the inventory's "fits none" (Remon, 2026-11-29): a meter the reader takes and zeroes, a one-shot event, a first-comes guard; proposed later, each with the uses it would cover (`doc/design/atomics-inventory.md`). The sequence lock is not among them;
   - a deadline plus hysteresis;
   - the range window and signed speed;

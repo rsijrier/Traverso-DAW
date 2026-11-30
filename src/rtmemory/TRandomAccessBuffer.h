@@ -34,7 +34,8 @@ struct TRABReaderWrites;
  * both roles' calls are real-time safe:
  * - the reader stream: io fills, the audio thread reads;
  * - the writer: the audio thread fills, io reads (to the file).
- * The owner (making, start_at(), destroying) acts while neither role does.
+ * The owner (making, start_at(), end_at(), destroying) acts while neither
+ * role does.
  *
  * Who owns a segment, by position:
  * - The read segment is the highest segment a read or has_frames() started
@@ -61,12 +62,14 @@ struct TRABReaderWrites;
  *   handover (for the reader stream the stream's acknowledge, a value the
  *   stream publishes; its next assign() through the existing route hands
  *   it back).
- * - The progress and the end: the owner in start_at(); the filler after.
- *   The end comes with the stop (end_at()): with a fill going on it is
- *   stored before the last segment's number, with none before the progress
- *   is raised. A reader that finds that segment whole, or the progress
- *   raised, sees the end; on a stop on a segment's edge it sees it at its
- *   next read.
+ * - The progress: the owner in start_at(); the filler after; the owner
+ *   again at the stop (end_at()).
+ * - The end: the owner only, in start_at() (the playback's known end) or
+ *   end_at() (the writer's stop). end_at() takes both permits back, as
+ *   start_at() does: the filler must act no more after it, and no reader
+ *   read while it runs. The caller's route orders both (the writer's stop
+ *   runs as io's own transfer, after the audio thread let go); Debug
+ *   asserts the filler, and TSan sees a reader that breaks it.
  *
  * In freewheel the reader reads only once has_frames() is true, so a read
  * there is never late; the wait for the filler is not this buffer's (T34).
@@ -159,12 +162,34 @@ public:
     /**
      * Starts the buffer at @p frame: every slot empty, the read segment, the
      * start segment and the filler's progress at the segment of @p frame,
-     * and @p endFrame as the end (NoEnd: the filler sets it later).
+     * and @p endFrame as the end (NoEnd: the stop sets it later, end_at()).
      * @pre neither role acts (for the reader stream: the stream's count is
      *      not acknowledged; the stream is to assert it);
      *      0 <= frame <= endFrame.
      */
     void start_at(frame_position_t frame, frame_position_t endFrame = NoEnd);
+
+    /**
+     * The stop: the stream ends at @p endFrame. It takes both permits back
+     * (the filler must act no more and no reader read: Debug asserts the
+     * filler, TSan sees a reader), keeps the filler's and hands the
+     * reader's over again at its end, and picks by the buffer's state:
+     * - a fill going on: ends that fill at @p endFrame, as the last one;
+     *   also with @p endFrame on the segment's end edge;
+     * - no fill going on (a stop on a segment's edge, or after a drop): the
+     *   progress moves to the end.
+     * Not real-time: io runs it, outside the audio thread.
+     * @pre the filler no longer acts, and no reader reads while it runs:
+     *      the caller's route orders both (the writer: the stop's forward
+     *      after applied, then io's own transfer).
+     * @pre the end is NoEnd (asserts); @p endFrame >= 0; the filler wrote
+     *      the frames of the fill going on up to @p endFrame (the buffer
+     *      cannot check it: a slot is not cleared).
+     * @pre with a fill going on: @p endFrame lies from the fill's first
+     *      frame up to the segment's end edge. With no fill going on: the
+     *      end's segment is at or above the progress (asserts).
+     */
+    void end_at(frame_position_t endFrame);
 
     // The reader
 
@@ -172,9 +197,9 @@ public:
      * Copies @p frameCount frames from @p frame on into @p destination, one
      * array per channel, and raises the read segment to the segment of @p frame.
      * Every frame of the destination is written, whatever the outcome.
-     * Frames at or past the end are zeros, not counted (the reader may ask
-     * before it can know the end); io writes the file only up to
-     * end_frame(), which it learns after each read.
+     * Frames at or past the end are zeros, not counted. The writer's io
+     * sets the end itself (end_at()) and reads the rest after it, up to
+     * end_frame().
      * @pre the reader holds the read segment (the handover); frame >= 0;
      *      the request's last segment lies below max(the read segment, the
      *      segment of @p frame) + segmentsAhead, the segments the filler fills.
@@ -194,9 +219,8 @@ public:
      */
     bool has_frames(frame_position_t frame, nframes_t frameCount) T_REALTIME_SAFE;
 
-    /// The end frame: NoEnd until it is known. The reader learns it after its
-    /// reads: after the one that found the last segment whole (a stop with a
-    /// fill going on), or the one at or past the end (a stop with none).
+    /// The end frame: NoEnd until it is known (start_at() or end_at(), the
+    /// owner's).
     frame_position_t end_frame() const T_REALTIME_SAFE { return m_endFrame.observe(); }
 
     // The filler
@@ -235,25 +259,6 @@ public:
     /// the progress moves to it. @pre no fill going on.
     void skip_to(segment_position_t segment) T_REALTIME_SAFE;
 
-    /**
-     * The stop: the stream ends at @p endFrame. One call for every stop; the
-     * buffer picks by its own state:
-     * - a fill going on: ends that fill at @p endFrame, as the last one. The
-     *   end is stored before the segment's number, so a reader that finds
-     *   the segment whole knows the end. Also with @p endFrame on the
-     *   segment's end edge.
-     * - no fill going on (a stop on a segment's edge, or after a drop): sets
-     *   the end, then the progress moves to it.
-     * @pre the end is NoEnd; @p endFrame >= 0; the filler wrote the frames
-     *      of the fill going on up to @p endFrame (the buffer cannot check
-     *      it: a slot is not cleared).
-     * @pre with a fill going on: @p endFrame lies from the fill's first
-     *      frame up to the segment's end edge. With no fill going on: the
-     *      end's segment is at or above the progress (nothing in it ended,
-     *      given up or skipped past).
-     */
-    void end_at(frame_position_t endFrame) T_REALTIME_SAFE;
-
     /// The segments on a row from the read segment that a read can take
     /// (whole or missing), at most segmentsAhead; segments past the end count
     /// too. Any thread (it only observes): a meter of the fill.
@@ -276,14 +281,8 @@ private:
     }
     /// One past the last segment that holds frames before @p endFrame.
     static segment_position_t end_segment_of(frame_position_t endFrame) T_REALTIME_SAFE;
-    /// One past the end's segment, for the filler: its own end.
-    segment_position_t end_segment() const T_REALTIME_SAFE { return end_segment_of(m_endFrame.my_value()); }
-    /// One past the end's segment, for any other thread, after it observed
-    /// the progress (the end is stored before the progress's publish()).
-    segment_position_t end_segment_after_progress() const T_REALTIME_SAFE
-    {
-        return end_segment_of(m_endFrame.observe_after(m_fillProgress));
-    }
+    /// One past the end's segment.
+    segment_position_t end_segment() const T_REALTIME_SAFE { return end_segment_of(m_endFrame.observe()); }
     /// Whether @p segment lies below the segments kept behind @p readSegment.
     bool left_behind(segment_position_t segment, segment_position_t readSegment) const T_REALTIME_SAFE
     {
@@ -293,15 +292,25 @@ private:
     void raise_progress(segment_position_t segment) T_REALTIME_SAFE;
 
     /// The permit to write each side's values: the owner (io) holds both from
-    /// making until the handover at the end of start_at(), and again in each
-    /// later start_at(). The Debug check sees roles, not threads: with the
+    /// making until the handover at the end of start_at(), again in each
+    /// later start_at(), and during end_at(); the filler's it keeps after
+    /// end_at(). The Debug check sees roles, not threads: with the
     /// filler io (the reader stream), a second io thread acting as the owner
     /// while the filler fills passes it (TSan sees it). Empty in Release, so
     /// they take no room there (GCC and Clang; MSVC ignores no_unique_address).
     [[no_unique_address]] TCrossThreadWritePermit<TRABFillerWrites> m_fillerPermit;
     [[no_unique_address]] TCrossThreadWritePermit<TRABReaderWrites> m_readerPermit;
 
-    /// Where a fill begun at firstFrame began (begin_fill()), for end_fill()'s valid frames. The filler's own
+    /// Where a fill begun at firstFrame began (begin_fill()), for end_fill()'s
+    /// valid frames.
+    /// Who writes: the filler, in begin_fill().
+    /// Guarantees: the first frame of the fill going on.
+    /// Who reads: the filler itself (end_fill()); the owner in end_at() at
+    ///   the stop.
+    /// Guarantees: the owner reads the value of the last begin_fill().
+    /// Ordered by the stop's route: written before the filler let go, read
+    ///   after the owner took its permit back. A plain member: no thread
+    ///   reads it while another writes it.
     nframes_t m_fillFrom = 0;
 
     TSegmentSlots m_slots;
@@ -309,7 +318,7 @@ private:
     const std::uint32_t m_segmentsBehind;
 
     // The values the two roles share. The owner writes each in start_at(),
-    // while neither role acts. The roles see what it wrote from their first
+    // while neither role acts, and the filler's again in end_at(). The roles see what it wrote from their first
     // access on: the handover makes sure (the stream's acknowledge, or the
     // writer's start).
 
@@ -339,12 +348,12 @@ private:
     /// The filler's progress: one past the last segment whose fill it
     /// ended, gave up or skipped; it only grows.
     /// Who writes: the owner in start_at(); then the filler, after the
-    ///   handover (raise_progress(): after end_fill(), cancel_fill(),
-    ///   skip_to() and end_at()).
+    ///   handover (raise_progress(): after end_fill(), cancel_fill() and
+    ///   skip_to()); the owner again in end_at(), after taking the permit
+    ///   back.
     /// Guarantees: every segment below it is final: whole (its number
     ///   written before), given up or skipped; nothing below it comes any
-    ///   more. An end set by end_at() with no fill going on is written before
-    ///   it.
+    ///   more.
     /// Who reads: the reader (read(), has_frames()), before any segment's
     ///   number; any thread in segments_filled_ahead().
     /// Guarantees: a segment below it that is not whole is missing (zeros,
@@ -353,19 +362,17 @@ private:
     TCrossThreadHeldValue<segment_position_t, TRABFillerWrites> m_fillProgress{m_fillerPermit, 0};
 
     /// The end: one past the stream's last frame, or NoEnd until it is known.
-    /// Who writes: the owner in start_at() (the known end, or NoEnd); then
-    ///   the filler once, at the stop: end_at().
-    /// Guarantees: it is set once (asserted). With no fill going on, end_at()
-    ///   publishes it, then raises the progress.
-    /// Who reads: the reader (read(); has_frames() through
-    ///   end_segment_after_progress(); end_frame()); any thread in
-    ///   segments_filled_ahead(); the filler its own (end_segment(), in
-    ///   next_segment_to_fill()).
-    /// Guarantees: frames at or past the end are zeros, not counted.
-    /// Stored before the progress's publish() (end_at() with no
-    ///   fill going on), observed after its observe() (read(), has_frames()).
-    /// Stored before the last segment's number's publish()
-    ///   (end_at() with a fill going on, then end_fill()), observed after its
-    ///   observe() (read(), when it finds the segment whole).
-    TCrossThreadHeldValue<frame_position_t, TRABFillerWrites> m_endFrame{m_fillerPermit, NoEnd};
+    /// Who writes: the owner only: in start_at() (the known end, or NoEnd),
+    ///   or once in end_at(), the writer's stop.
+    /// Guarantees: it is set once after a start (asserted).
+    /// Who reads: the filler (end_segment(), next_segment_to_fill(),
+    ///   end_fill()'s assert) and the reader (read(), has_frames(),
+    ///   end_frame()); any thread in segments_filled_ahead(), a meter that
+    ///   may see the end a moment late.
+    /// Guarantees: frames at or past the end are zeros, not counted. The
+    ///   roles see start_at()'s end from their first access on (the
+    ///   handover's route); end_at()'s end is read only by the owner's own
+    ///   thread and those its route orders after it, since the filler acts
+    ///   no more and no reader reads during the stop.
+    TCrossThreadValue<frame_position_t, TThreadRole::IO> m_endFrame{NoEnd};
 };

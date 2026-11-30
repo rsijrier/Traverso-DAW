@@ -14,7 +14,8 @@
 
 /// The group of the values the filler writes (TCrossThreadWritePermit): the
 /// slots' numbers and valid frames, the fill going on, and the RAB's
-/// progress and end.
+/// progress. The owner writes them while it holds the permit (the RAB's
+/// start_at() and end_at()).
 struct TRABFillerWrites;
 
 /**
@@ -116,13 +117,6 @@ public:
         return m_slotSegment[slot_of(segment)].my_value();
     }
 
-    /// The number of @p segment's slot, the publishing value of a value stored before it (the
-    /// RAB's end at the stop).
-    const SegmentNumber& segment_number_of(segment_position_t segment) const T_REALTIME_SAFE
-    {
-        return m_slotSegment[slot_of(segment)];
-    }
-
     /**
      * Copies @p frameCount frames of @p segment from @p offset on, for every
      * channel, to @p destination from @p at on. The reader.
@@ -151,7 +145,8 @@ public:
     void cancel_fill(segment_position_t segment) T_REALTIME_SAFE;
     /// Whether a fill is going on.
     bool filling() const T_REALTIME_SAFE { return m_filling.my_value() != NoSegment; }
-    /// The segment being filled, or NoSegment. The filler (the RAB's stop).
+    /// The segment being filled, or NoSegment. The filler, or the owner
+    /// holding the filler's permit (the RAB's stop).
     segment_position_t filling_segment() const T_REALTIME_SAFE { return m_filling.my_value(); }
     /// Every slot empty. @pre no fill going on; neither role acts; the owner
     /// holds the filler's permit.
@@ -169,7 +164,8 @@ private:
     /// Per slot the number of the segment it holds whole, or NoSegment.
     /// Who writes: the owner (making, empty_all(): NoSegment); then the
     ///   filler, after the handover: begin_fill() (NoSegment) and end_fill()
-    ///   (the segment's number, after its samples and valid frames).
+    ///   (the segment's number, after its samples and valid frames); the
+    ///   owner again in the RAB's end_at(), the last fill's end_fill().
     /// Guarantees: a number is written only once the segment's samples and
     ///   valid frames are. begin_fill() sets NoSegment; the segment the slot
     ///   held is left behind, which the reader no longer reads (the RAB's
@@ -182,7 +178,8 @@ private:
 
     /// Per slot the valid frames of its segment: from in the low 16 bits, to
     /// in the high.
-    /// Who writes: the owner (making); then the filler, in end_fill().
+    /// Who writes: the owner (making); then the filler, in end_fill(); the
+    ///   owner in the RAB's end_at(), the last fill's end_fill().
     /// Guarantees: the frames [from, to) of the whole segment hold real
     ///   audio; the rest are zeros a fill wrote (a drop, a short read).
     /// Who reads: the reader (valid_frames()), to count the zeros as missing.
@@ -192,14 +189,16 @@ private:
     TCrossThreadHeldArray<std::uint32_t, TRABFillerWrites> m_slotValid;
 
     /// The segment being filled, or NoSegment.
-    /// Who writes: the filler only: begin_fill() (the segment), end_fill()
-    ///   and cancel_fill() (NoSegment).
+    /// Who writes: the filler: begin_fill() (the segment), end_fill() and
+    ///   cancel_fill() (NoSegment); the owner holding the filler's permit in
+    ///   the RAB's end_at() (end_fill(): NoSegment).
     /// Guarantees: one fill at a time, and every call of a fill names its
     ///   segment (asserted); it protects no other data.
-    /// Who reads: the filler its own: the asserts, and the RAB's stop
-    ///   (filling_segment(), in end_at(): a fill going on takes the fill's
-    ///   branch, also with the end on the segment's end edge); the owner
-    ///   (empty_all()'s assert, in start_at()).
+    /// Who reads: the filler its own: the asserts; the owner after taking
+    ///   the filler's permit back: the RAB's stop (filling_segment(), in
+    ///   end_at(): a fill going on takes the fill's branch, also with the
+    ///   end on the segment's end edge) and empty_all()'s assert, in
+    ///   start_at().
     /// Guarantees: the stop ends the fill that is going on, never another;
     ///   the owner's assert catches a fill not ended or cancelled before
     ///   start_at().

@@ -532,7 +532,7 @@ session end_failed_take(): one real-time transaction with that one take,
 - **Record, after the stop:** in Debug an `rt_write()` after the stop's forward hits the permit's assert.
 - **Record, a write failure:** the take ends alone; io went on emptying the RAB, so the dropped count equals the missing count.
 - **Playback, an unannounced jump (Debug):** a read that does not continue the previous one, with no `rt_jump()` between, fires `rt_read()`'s assert, also inside the window (a child process).
-- **The RAB, headless:** `end_at(0)` on a fresh RAB (an end before any fill: the progress at 0, `has_frames()` false, `end_frame()` 0).
+- **The RAB, headless:** `end_at(0)` on a fresh RAB (an end before any fill: the progress at 0, `has_frames()` true, since segments at or past the end are there as zeros, `end_frame()` 0).
 - **Freewheel:** the questions false, then true after io filled (the wait hook called, no wait implemented).
 - **The role asserts** fire in Debug for a call on the wrong thread.
 - **Two threads under TSan,** for both streams: assigns, frees and re-enters at random.

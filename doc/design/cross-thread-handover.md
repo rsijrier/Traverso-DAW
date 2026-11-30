@@ -16,7 +16,7 @@
 
 1. **The roles differ per buffer.** For playback io fills and the audio thread reads. For record the audio thread fills and io reads.
 2. **The permit to write moves.** The owner (io) writes everything in `start_at()`, while neither role acts. After the handover, the filler writes its fields and the reader writes the read segment.
-   - The permit comes back to the owner at the next `start_at()`: for playback after the stream's next assignment, which tells the reader to stop.
+   - The permit comes back to the owner at the next `start_at()`: for playback after the stream's next assignment, which tells the reader to stop. The writer's stop (`end_at()`) takes both back too: it keeps the filler's and hands the reader's over again at its end.
    - So it moves several times, owner → holder → owner, and not once.
 
 ## 2. The fields
@@ -24,12 +24,12 @@
 | field | its writers (one at a time) | its readers | the accesses now |
 |---|---|---|---|
 | `m_readSegment` | the owner (`start_at()`); then the reader (`raise_read_segment()`) | the filler | the owner: a relaxed store; the reader: a relaxed load of its own, then a release store; the filler: an acquire load |
-| `m_fillProgress` | the owner; then the filler (`raise_progress()`) | the reader | the owner: relaxed; the filler: its own relaxed load, a release store; the reader: an acquire load |
-| `m_endFrame` | the owner; then the filler once (`end_at()`) | the reader; the filler (`end_segment()`) | the owner: relaxed; the filler in `end_at()`: relaxed with a fill going on (published by the segment's number after it), release with none; the reader: relaxed after an acquire of the progress or of a segment's number, and acquire in `end_frame()` |
+| `m_fillProgress` | the owner; then the filler (`raise_progress()`); the owner again in `end_at()` | the reader | the owner: relaxed; the filler: its own relaxed load, a release store; the reader: an acquire load |
+| `m_endFrame` | the owner only: `start_at()`, and once `end_at()` (the writer's stop, variant B) | the reader; the filler (`end_segment()`) | the owner: `publish()`; the filler and the reader: `observe()`. No reader reads during `end_at()` and the filler acts no more after it: the stop's route orders both |
 | `m_startSegment` | the owner only | the reader (`lowest_readable_segment()`) | relaxed both; ordered by the handover |
 | the slots' segment numbers (`m_slotSegment[]`) | the owner (`empty_all()`, making); then the filler (`begin_fill()`, `end_fill()`) | the reader | the owner: relaxed; the filler: its own relaxed load, release stores; the reader: acquire (`holds()`), relaxed in `segment_in_slot_of()` (the filler's own) |
 | the slots' valid frames (`m_slotValid[]`) | the owner (making); then the filler (`end_fill()`, before the segment's number) | the reader | the filler: relaxed, published by the segment's number after it; the reader: relaxed after the acquire of that number |
-| `m_filling` | the filler only | the filler its own (its asserts; `skip_to()` and the stop through `filling()`); the owner (`empty_all()`'s assert) | the filler: an exchange, relaxed loads and stores; the owner: relaxed |
+| `m_filling` | the filler; the owner in `end_at()` (the last fill's end) | the filler its own (its asserts; `skip_to()` and the stop through `filling()`); the owner (`empty_all()`'s assert) | the filler: an exchange, relaxed loads and stores; the owner: relaxed |
 
 ## 3. The proposal
 
@@ -69,18 +69,19 @@ A value whose writer is whoever holds its write permit now.
 
 | permit | its values |
 |---|---|
-| the filler's | `m_fillProgress`, `m_endFrame`, the slots' segment numbers and valid frames, `m_filling` |
+| the filler's | `m_fillProgress`, the slots' segment numbers and valid frames, `m_filling` |
 | the reader's | `m_readSegment` |
-| the owner's only (a fixed `TCrossThreadValue`) | `m_startSegment` |
+| the owner's only (a fixed `TCrossThreadValue`) | `m_startSegment`, `m_endFrame` |
 
 - **`start_at()`:** takes back both permits, empties and sets everything, then hands both over. That says in code what the header now says in words.
+- **`end_at()`, the writer's stop:** takes back the filler's permit and keeps it: the filler acts no more. It ends the fill going on, or raises the progress, as the owner.
 - **`TSegmentSlots`** gets the filler's permit from the RAB, because the slots are the filler's storage.
 
 ### 3.5 `m_filling`
 
 - **No exchange.** One filler per buffer, so `my_value()`, the assert `== NoSegment` and a store do what the exchange did.
 - **The one-fill-at-a-time assert stays.** The role does not catch a second `begin_fill()` on the same thread.
-- **The filler's reads** (`filling()`, `filling_segment()`, which `end_at()` uses to pick its branch: decision of 2026-11-29) are `my_value()`; **the owner's read** in `empty_all()`'s assert is an `observe()`.
+- **The filler's reads** (`filling()`, `filling_segment()`) are `my_value()`; `end_at()` reads `filling_segment()` as the owner, after taking the filler's permit back. **The owner's read** in `empty_all()`'s assert is an `observe()`.
 - **`m_filling` stays in Release:** `end_at()` picks its branch by it (Remon, 2026-11-29); the option to make it Debug-only lapsed.
 
 ### 3.6 The orderings, by Remon's readability rule of 2026-11-29
@@ -93,12 +94,10 @@ A value whose writer is whoever holds its write permit now.
 **The RAB with these verbs:**
 - **The owner's stores in `start_at()`** become `publish()`: stronger than today's relaxed stores, and the same x86 instruction. No value is then carried by the handover itself.
 - **`store_before(publishingValue, v)`** for a value written before its publishing value's `publish()`:
-  - the valid frames before the segment's number (`TSegmentSlots::end_fill()`);
-  - the end before the last segment's number (`end_at()` with a fill going on).
+  - the valid frames before the segment's number (`TSegmentSlots::end_fill()`).
 - **`observe_after(publishingValue)`** for a value read after its publishing value's `observe()`:
-  - the valid frames after the segment's number (`TSegmentSlots::valid_frames()`);
-  - the end after the progress or the segment's number (`read()`, and `end_segment_after_progress()` in `has_frames()` and `segments_filled_ahead()`).
-  - `end_segment()` splits into the filler's own (`my_value()`) and the reader's (`observe_after()`).
+  - the valid frames after the segment's number (`TSegmentSlots::valid_frames()`).
+- **The end rides on nothing** since variant B: the owner sets it while no reader reads, so `read()`, `has_frames()` and `segments_filled_ahead()` observe it once.
 - **The reader's load of `m_startSegment`** becomes `observe()`.
 - **The compile-time check:** `observe_after(publishingValue)` compiles only for a publishing value with the same writer role (`TCrossThreadValue`) or the same permit (`TCrossThreadHeldValue`, a tag type per permit). `store_before(publishingValue, v)` names its publishing value at the call too, with the same check (Remon, 2026-11-29).
 
